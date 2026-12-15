@@ -1,0 +1,205 @@
+import { NextResponse } from "next/server";
+import { withAuth } from "@/lib/auth";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { broadcast } from "@/lib/realtime";
+import { groupTopic, userTopic } from "@/lib/topics";
+
+export const runtime = "nodejs";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function getMembership(groupId: string, userId: string) {
+  const { data } = await supabaseAdmin
+    .from("chat_group_members")
+    .select("user_id, role")
+    .eq("group_id", groupId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  return data;
+}
+
+async function fetchDetail(groupId: string) {
+  const { data: group, error: gErr } = await supabaseAdmin
+    .from("chat_groups")
+    .select("id, name, description, avatar_url, created_by, created_at, is_default")
+    .eq("id", groupId)
+    .maybeSingle();
+  if (gErr || !group) return { group: null as any, members: [] as any[] };
+
+  const { data: rows } = await supabaseAdmin
+    .from("chat_group_members")
+    .select(
+      "user_id, role, joined_at, users!chat_group_members_user_id_fkey(id,name,role)"
+    )
+    .eq("group_id", groupId);
+
+  const members = (rows ?? []).map((r: any) => ({
+    user_id: r.user_id,
+    role: r.role,
+    joined_at: r.joined_at,
+    name: r.users?.name ?? "—",
+    user_role: r.users?.role ?? "",
+  }));
+  return { group, members };
+}
+
+async function fetchMemberIds(groupId: string): Promise<string[]> {
+  const { data } = await supabaseAdmin
+    .from("chat_group_members")
+    .select("user_id")
+    .eq("group_id", groupId);
+  return (data ?? []).map((r: any) => r.user_id);
+}
+
+async function signalInbox(userIds: string[], by: string) {
+  await Promise.all(userIds.map((uid) => broadcast(userTopic(uid), "inbox", { by })));
+}
+
+// GET /api/groups/[id] — detail + anggota (harus anggota)
+export const GET = withAuth(async (_req, ctx, user) => {
+  const { id } = (await ctx.params) as { id: string };
+  if (!UUID.test(id)) {
+    return NextResponse.json({ success: false, message: "ID grup tidak valid" }, { status: 400 });
+  }
+  const me = await getMembership(id, user.id);
+  if (!me) {
+    return NextResponse.json({ success: false, message: "Bukan anggota grup" }, { status: 403 });
+  }
+  const { group, members } = await fetchDetail(id);
+  if (!group) {
+    return NextResponse.json({ success: false, message: "Grup tidak ditemukan" }, { status: 404 });
+  }
+  return NextResponse.json({
+    success: true,
+    group: { ...group, my_role: me.role },
+    members,
+  });
+});
+
+// PATCH /api/groups/[id] — owner-only; action: rename | add_members | remove_member
+export const PATCH = withAuth(async (req, ctx, user) => {
+  const { id } = (await ctx.params) as { id: string };
+  if (!UUID.test(id)) {
+    return NextResponse.json({ success: false, message: "ID grup tidak valid" }, { status: 400 });
+  }
+
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ success: false, message: "Body tidak valid" }, { status: 400 });
+  }
+  const action = body?.action;
+
+  const me = await getMembership(id, user.id);
+  const { data: g } = await supabaseAdmin
+    .from("chat_groups")
+    .select("id, created_by")
+    .eq("id", id)
+    .maybeSingle();
+  if (!g) {
+    return NextResponse.json({ success: false, message: "Grup tidak ditemukan" }, { status: 404 });
+  }
+  const isOwner = me?.role === "owner" || g.created_by === user.id;
+  if (!isOwner) {
+    return NextResponse.json({ success: false, message: "Hanya owner yang boleh atur grup" }, { status: 403 });
+  }
+
+  if (action === "rename") {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) return NextResponse.json({ success: false, message: "Nama kosong" }, { status: 400 });
+    if (name.length > 60)
+      return NextResponse.json({ success: false, message: "Nama maks 60 karakter" }, { status: 400 });
+    const { error } = await supabaseAdmin.from("chat_groups").update({ name }).eq("id", id);
+    if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } else if (action === "add_members") {
+    const ids: string[] = Array.isArray(body.member_ids)
+      ? body.member_ids.filter((x: any) => typeof x === "string" && UUID.test(x))
+      : [];
+    if (ids.length === 0)
+      return NextResponse.json({ success: false, message: "Pilih minimal 1 anggota" }, { status: 400 });
+    const rows = Array.from(new Set(ids)).map((uid) => ({
+      group_id: id,
+      user_id: uid,
+      role: "member",
+      added_by: user.id,
+    }));
+    const { error } = await supabaseAdmin
+      .from("chat_group_members")
+      .upsert(rows, { onConflict: "group_id,user_id", ignoreDuplicates: true });
+    if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } else if (action === "remove_member") {
+    const uid = typeof body.user_id === "string" ? body.user_id : "";
+    if (!UUID.test(uid))
+      return NextResponse.json({ success: false, message: "user_id tidak valid" }, { status: 400 });
+    if (uid === g.created_by)
+      return NextResponse.json({ success: false, message: "Pembuat grup tidak bisa dikeluarkan" }, { status: 400 });
+    const { error } = await supabaseAdmin
+      .from("chat_group_members")
+      .delete()
+      .eq("group_id", id)
+      .eq("user_id", uid);
+    if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } else {
+    return NextResponse.json({ success: false, message: "Action tidak dikenal" }, { status: 400 });
+  }
+
+  const memberIds = await fetchMemberIds(id);
+  await broadcast(groupTopic(id), "members", { by: user.id });
+  await signalInbox(memberIds, user.id);
+
+  const { group, members } = await fetchDetail(id);
+  return NextResponse.json({
+    success: true,
+    group: group ? { ...group, my_role: me?.role ?? "owner" } : null,
+    members,
+  });
+});
+
+// DELETE /api/groups/[id] — created_by=me → dissolve; selain itu → keluar grup
+export const DELETE = withAuth(async (_req, ctx, user) => {
+  const { id } = (await ctx.params) as { id: string };
+  if (!UUID.test(id)) {
+    return NextResponse.json({ success: false, message: "ID grup tidak valid" }, { status: 400 });
+  }
+  const me = await getMembership(id, user.id);
+  if (!me) {
+    return NextResponse.json({ success: false, message: "Bukan anggota grup" }, { status: 403 });
+  }
+  const { data: g } = await supabaseAdmin
+    .from("chat_groups")
+    .select("id, created_by")
+    .eq("id", id)
+    .maybeSingle();
+  if (!g) {
+    return NextResponse.json({ success: false, message: "Grup tidak ditemukan" }, { status: 404 });
+  }
+
+  const memberIdsBefore = await fetchMemberIds(id);
+
+  if (g.created_by === user.id) {
+    // bersihkan dulu dependensi biar FK aman
+    await supabaseAdmin.from("group_message_reads").delete().eq("group_id", id);
+    await supabaseAdmin.from("chat_group_last_read").delete().eq("group_id", id);
+    await supabaseAdmin.from("group_messages").delete().eq("group_id", id);
+    await supabaseAdmin.from("chat_group_members").delete().eq("group_id", id);
+    const { error } = await supabaseAdmin.from("chat_groups").delete().eq("id", id);
+    if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+
+    await broadcast(groupTopic(id), "members", { by: user.id, dissolved: true });
+    await signalInbox(memberIdsBefore, user.id);
+    return NextResponse.json({ success: true, dissolved: true });
+  }
+
+  // leave group
+  const { error } = await supabaseAdmin
+    .from("chat_group_members")
+    .delete()
+    .eq("group_id", id)
+    .eq("user_id", user.id);
+  if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+
+  await broadcast(groupTopic(id), "members", { by: user.id, left: user.id });
+  await signalInbox(memberIdsBefore, user.id);
+  return NextResponse.json({ success: true, left: true });
+});
