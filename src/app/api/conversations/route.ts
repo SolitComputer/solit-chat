@@ -15,6 +15,8 @@ type ConvItem = {
   unread_count: number;
   pinned_at?: string | null;
   archived_at?: string | null;
+  last_outgoing?: boolean;
+  last_status?: "sent" | "delivered" | "read";
 };
 
 function previewFrom(m: {
@@ -108,6 +110,9 @@ export const GET = withAuth(async (req, _ctx, user) => {
       unread_count: v.unread,
       pinned_at: st?.pinned_at ?? null,
       archived_at: st?.archived_at ?? null,
+      last_outgoing: v.last.sender_id === user.id,
+      last_status:
+        v.last.sender_id === user.id ? (v.last.is_read ? "read" : "delivered") : undefined,
     });
   });
 
@@ -174,6 +179,8 @@ export const GET = withAuth(async (req, _ctx, user) => {
         unread_count: unreadPerGroup.get(g.id) ?? 0,
         pinned_at: st?.pinned_at ?? null,
         archived_at: st?.archived_at ?? null,
+        last_outgoing: last ? last.sender_id === user.id : false,
+        last_status: last && last.sender_id === user.id ? "delivered" : undefined,
       });
     }
   }

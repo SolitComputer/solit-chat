@@ -11,7 +11,7 @@ export default function ChatShell({ children }: { children: React.ReactNode }) {
       <aside
         className={`${
           hasChatOpen ? "hidden md:flex" : "flex"
-        } w-full md:w-[380px] md:min-w-[320px] md:max-w-[420px] flex-col border-r border-slate-200 bg-white`}
+        } w-full md:w-[440px] md:min-w-[400px] md:max-w-[500px] flex-col border-r border-slate-200 bg-white`}
       >
         <Sidebar />
       </aside>

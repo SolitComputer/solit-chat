@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
+import Ticks from "@/components/Ticks";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import { userTopic } from "@/lib/topics";
 import { acquireTopic } from "@/lib/realtimeManager";
@@ -20,9 +21,13 @@ type Conv = {
   unread_count: number;
   pinned_at?: string | null;
   archived_at?: string | null;
+  last_outgoing?: boolean;
+  last_status?: "sent" | "delivered" | "read";
 };
 
 type Me = { id: string; name: string; role: string; profile_photo_url?: string | null };
+
+type Filter = "all" | "unread" | "group";
 
 export default function Sidebar() {
   const [me, setMe] = useState<Me | null>(null);
@@ -30,9 +35,11 @@ export default function Sidebar() {
   const [archivedCount, setArchivedCount] = useState(0);
   const [viewArchived, setViewArchived] = useState(false);
   const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
   const [showNewChat, setShowNewChat] = useState(false);
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [fabOpen, setFabOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const pathname = usePathname();
   const router = useRouter();
@@ -69,10 +76,23 @@ export default function Sidebar() {
     return () => release();
   }, [me?.id, load]);
 
-  const filtered = useMemo(
-    () => convs.filter((c) => c.name.toLowerCase().includes(q.toLowerCase().trim())),
-    [convs, q]
+  const unreadChats = useMemo(
+    () => convs.filter((c) => c.unread_count > 0).length,
+    [convs]
   );
+
+  const filtered = useMemo(() => {
+    const term = q.toLowerCase().trim();
+    return convs.filter((c) => {
+      if (term && !c.name.toLowerCase().includes(term)) return false;
+      // Chip filter hanya berlaku di daftar chat normal (bukan arsip)
+      if (!viewArchived) {
+        if (filter === "unread" && c.unread_count <= 0) return false;
+        if (filter === "group" && c.type !== "group") return false;
+      }
+      return true;
+    });
+  }, [convs, q, filter, viewArchived]);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -134,209 +154,421 @@ export default function Sidebar() {
     setRowMenu({ x: rect.right, y: rect.bottom, conv: c });
   }
 
+  const chips: { key: Filter; label: string; count?: number }[] = [
+    { key: "all", label: "Semua" },
+    { key: "unread", label: "Belum Dibaca", count: unreadChats },
+    { key: "group", label: "Grup" },
+  ];
+
   return (
-    <>
-      <div className="bg-[#0f172a] text-white px-3 py-2.5 flex items-center gap-2 shadow-sm">
-        {me ? (
-          <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={40} />
-        ) : (
-          <div className="w-10 h-10 rounded-full bg-white/10 animate-pulse" />
-        )}
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-medium truncate">{me?.name ?? "..."}</div>
-          <div className="text-[11px] text-cyan-200 truncate">{me?.role ?? ""}</div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowNewGroup(true)}
-          title="Grup Baru"
-          className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/80"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-            <circle cx="9" cy="7" r="4" />
-            <path d="M23 11h-6M20 8v6" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowNewChat(true)}
-          title="Chat Baru"
-          className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/80"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-          </svg>
-        </button>
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((x) => !x)}
-            title="Menu"
-            className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/80"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <circle cx="12" cy="5" r="2" />
-              <circle cx="12" cy="12" r="2" />
-              <circle cx="12" cy="19" r="2" />
-            </svg>
-          </button>
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 mt-1 w-44 bg-white rounded-md shadow-lg border z-20 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setViewArchived((v) => !v);
-                  }}
-                  className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
-                >
-                  {viewArchived ? "Kembali ke chat" : `Arsip (${archivedCount})`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    logout();
-                  }}
-                  className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-red-600"
-                >
-                  Keluar
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="px-3 py-2 bg-white border-b border-slate-100">
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder={viewArchived ? "Cari di arsip..." : "Cari atau mulai chat"}
-          className="w-full bg-slate-100 rounded-lg px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"
-        />
-      </div>
-
-      {viewArchived && (
+    <div className="flex h-full w-full">
+      {/* ===== RAIL IKON KIRI — DESKTOP ONLY ===== */}
+      <div className="hidden md:flex w-[64px] shrink-0 bg-[#0f172a] flex-col items-center py-3 border-r border-black/20">
+        {/* Chats */}
         <button
           type="button"
           onClick={() => setViewArchived(false)}
-          className="w-full text-left bg-amber-50 border-b border-amber-200 px-3 py-2 text-xs text-amber-800 flex items-center gap-2"
+          title="Chats"
+          aria-label="Chats"
+          className={`w-11 h-11 rounded-xl flex items-center justify-center transition ${
+            !viewArchived ? "bg-[#0e7490] text-white" : "text-white/55 hover:bg-white/10 hover:text-white"
+          }`}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="15 18 9 12 15 6" />
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
           </svg>
-          Terarsip ({archivedCount}) · tap buat kembali
         </button>
-      )}
 
-      <nav className="flex-1 overflow-y-auto bg-white">
-        {filtered.length === 0 && (
-          <div className="p-6 text-center text-sm text-slate-400">
-            {viewArchived ? "Arsip kosong." : "Belum ada percakapan."}
+        {/* Arsip */}
+        <button
+          type="button"
+          onClick={() => setViewArchived(true)}
+          title="Arsip"
+          aria-label="Arsip"
+          className={`relative mt-1 w-11 h-11 rounded-xl flex items-center justify-center transition ${
+            viewArchived ? "bg-[#0e7490] text-white" : "text-white/55 hover:bg-white/10 hover:text-white"
+          }`}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="21 8 21 21 3 21 3 8" />
+            <rect x="1" y="3" width="22" height="5" />
+            <line x1="10" y1="12" x2="14" y2="12" />
+          </svg>
+          {archivedCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#06b6d4] text-white text-[10px] font-semibold flex items-center justify-center">
+              {archivedCount > 99 ? "99+" : archivedCount}
+            </span>
+          )}
+        </button>
+
+        <div className="flex-1" />
+
+        {/* Profil user (dipindah ke sini dari header) */}
+        {me && (
+          <div title={`${me.name}${me.role ? " · " + me.role : ""}`} className="mb-2">
+            <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={38} />
           </div>
         )}
-        {filtered.map((c) => {
-          const href = c.type === "dm" ? `/dm/${c.id}` : `/group/${c.id}`;
-          const active = pathname === href;
-          return (
-            <Link
-              key={`${c.type}:${c.id}`}
-              href={href}
-              onContextMenu={(e) => onRowContextMenu(e, c)}
-              onTouchStart={(e) => onRowTouchStart(e, c)}
-              onTouchEnd={clearLong}
-              onTouchMove={clearLong}
-              onTouchCancel={clearLong}
-              className={`group relative flex items-center gap-3 px-3 py-2.5 border-b border-slate-100 transition hover:bg-slate-50 ${
-                active ? "bg-cyan-50" : ""
-              }`}
+
+        {/* Logout */}
+        <button
+          type="button"
+          onClick={logout}
+          title="Keluar"
+          aria-label="Keluar"
+          className="w-11 h-11 rounded-xl flex items-center justify-center text-white/55 hover:bg-white/10 hover:text-red-400 transition"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+        </button>
+      </div>
+
+      {/* ===== KOLOM DAFTAR CHAT ===== */}
+      <div className="relative flex-1 flex flex-col min-w-0 h-full bg-white">
+        {/* Header */}
+        <div className="bg-[#0f172a] text-white px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]">
+          {/* Judul — mobile pakai brand (ala WA), desktop ringkas "Chats" */}
+          <div className="flex-1 min-w-0 flex items-center">
+            <div className="md:hidden text-xl font-bold truncate">
+              {viewArchived ? "Arsip" : "Solit Chat"}
+            </div>
+            <div className="hidden md:block text-lg font-semibold truncate">
+              {viewArchived ? "Arsip" : "Chats"}
+            </div>
+          </div>
+
+          {/* Grup Baru — desktop only (mobile lewat menu ⋮) */}
+          <button
+            type="button"
+            onClick={() => setShowNewGroup(true)}
+            title="Grup Baru"
+            className="hidden md:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-white/80 transition"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 11h-6M20 8v6" />
+            </svg>
+          </button>
+
+          {/* Chat Baru — desktop only (mobile lewat FAB) */}
+          <button
+            type="button"
+            onClick={() => setShowNewChat(true)}
+            title="Chat Baru"
+            className="hidden md:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-white/80 transition"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+            </svg>
+          </button>
+
+          {/* Menu ⋮ */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((x) => !x)}
+              title="Menu"
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/80 transition"
             >
-              <div className="relative">
-                <Avatar
-                  id={c.type === "dm" ? c.id : `group:${c.id}`}
-                  name={c.name}
-                  photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : null}
-                  size={48}
-                  shape={c.type === "group" ? "square" : "circle"}
-                />
-                {c.type === "group" && (
-                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-slate-200 text-[#0e7490]">
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-                      <circle cx="9" cy="7" r="4" />
-                      <path d="M23 21v-2a4 4 0 00-3-3.87" />
-                      <path d="M16 3.13a4 4 0 010 7.75" />
-                    </svg>
-                  </span>
-                )}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="font-medium text-[15px] truncate flex items-center gap-1">
-                    {c.pinned_at && (
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#0e7490" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                        <line x1="12" y1="17" x2="12" y2="22" />
-                        <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
-                      </svg>
-                    )}
-                    <span className="truncate">{c.name}</span>
-                  </div>
-                  <div
-                    className={`text-[11px] shrink-0 ${
-                      c.unread_count > 0 ? "text-[#0e7490] font-medium" : "text-slate-400"
-                    }`}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="5" r="2" />
+                <circle cx="12" cy="12" r="2" />
+                <circle cx="12" cy="19" r="2" />
+              </svg>
+            </button>
+            {menuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                <div className="absolute right-0 mt-1 w-44 bg-white rounded-md shadow-lg border z-20 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-red-600"
                   >
-                    {formatConvTime(c.last_time)}
-                  </div>
+                    Keluar
+                  </button>
                 </div>
-                <div className="flex items-center justify-between gap-2 mt-0.5">
-                  <div className="text-[13px] text-slate-500 truncate">
-                    {c.last_message || "—"}
-                  </div>
-                  {c.unread_count > 0 && (
-                    <span className="bg-[#06b6d4] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-sm">
-                      {c.unread_count > 99 ? "99+" : c.unread_count}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Search — pill + ikon (ala WA) */}
+        <div className="px-3 py-2 bg-white border-b border-slate-100">
+          <div className="relative">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+            </span>
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={viewArchived ? "Cari di arsip..." : "Cari atau mulai chat"}
+              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"
+            />
+          </div>
+        </div>
+
+        {/* Chip filter — mobile & desktop, scroll horizontal */}
+        {!viewArchived && (
+          <div className="flex items-center gap-2 px-3 py-2 bg-white border-b border-slate-100 overflow-x-auto [&::-webkit-scrollbar]:hidden">
+            {chips.map((chip) => {
+              const activeChip = filter === chip.key;
+              return (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={() => setFilter(chip.key)}
+                  className={`shrink-0 px-3 py-1 rounded-full text-[13px] font-medium transition ${
+                    activeChip ? "bg-[#0e7490] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {chip.label}
+                  {chip.count ? (
+                    <span className={`ml-1.5 ${activeChip ? "text-cyan-100" : "text-[#0e7490]"}`}>
+                      {chip.count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Banner arsip (dipakai mobile; desktop ditandai lewat rail) */}
+        {viewArchived && (
+          <button
+            type="button"
+            onClick={() => setViewArchived(false)}
+            className="w-full text-left bg-amber-50 border-b border-amber-200 px-3 py-2 text-xs text-amber-800 flex items-center gap-2 md:hidden"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+            Terarsip ({archivedCount}) · tap buat kembali
+          </button>
+        )}
+
+        {/* List */}
+        <nav className="flex-1 overflow-y-auto bg-white">
+          {/* Baris "Diarsipkan" di atas (mobile only, ala WA Android) */}
+          {!viewArchived && archivedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setViewArchived(true)}
+              className="md:hidden w-full flex items-center gap-3 px-3 py-3 border-b border-slate-100 hover:bg-slate-50 text-left"
+            >
+              <span className="w-12 flex items-center justify-center text-[#0e7490] shrink-0">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="21 8 21 21 3 21 3 8" />
+                  <rect x="1" y="3" width="22" height="5" />
+                  <line x1="10" y1="12" x2="14" y2="12" />
+                </svg>
+              </span>
+              <span className="flex-1 text-[15px] font-medium text-slate-700">Diarsipkan</span>
+              <span className="text-[12px] text-slate-400">{archivedCount}</span>
+            </button>
+          )}
+
+          {filtered.length === 0 && (
+            <div className="p-6 text-center text-sm text-slate-400">
+              {viewArchived
+                ? "Arsip kosong."
+                : filter === "unread"
+                ? "Tidak ada chat belum dibaca."
+                : filter === "group"
+                ? "Belum ada grup."
+                : "Belum ada percakapan."}
+            </div>
+          )}
+          {filtered.map((c) => {
+            const href = c.type === "dm" ? `/dm/${c.id}` : `/group/${c.id}`;
+            const active = pathname === href;
+            return (
+              <Link
+                key={`${c.type}:${c.id}`}
+                href={href}
+                onContextMenu={(e) => onRowContextMenu(e, c)}
+                onTouchStart={(e) => onRowTouchStart(e, c)}
+                onTouchEnd={clearLong}
+                onTouchMove={clearLong}
+                onTouchCancel={clearLong}
+                className={`group relative flex items-center gap-3 px-3 py-2.5 border-b border-slate-100 transition hover:bg-slate-50 ${
+                  active ? "bg-cyan-50" : ""
+                }`}
+              >
+                <div className="relative">
+                  <Avatar
+                    id={c.type === "dm" ? c.id : `group:${c.id}`}
+                    name={c.name}
+                    photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : null}
+                    size={48}
+                    shape={c.type === "group" ? "square" : "circle"}
+                  />
+                  {c.type === "group" && (
+                    <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-slate-200 text-[#0e7490]">
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M23 21v-2a4 4 0 00-3-3.87" />
+                        <path d="M16 3.13a4 4 0 010 7.75" />
+                      </svg>
                     </span>
                   )}
                 </div>
-              </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="font-medium text-[15px] truncate flex items-center gap-1">
+                      {c.pinned_at && (
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#0e7490" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                          <line x1="12" y1="17" x2="12" y2="22" />
+                          <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
+                        </svg>
+                      )}
+                      <span className="truncate">{c.name}</span>
+                    </div>
+                    <div
+                      className={`text-[11px] shrink-0 ${
+                        c.unread_count > 0 ? "text-[#0e7490] font-medium" : "text-slate-400"
+                      }`}
+                    >
+                      {formatConvTime(c.last_time)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-0.5">
+                    <div className="flex items-center gap-1 min-w-0 text-[13px] text-slate-500">
+                      {c.last_outgoing && (
+                        <span className="hidden md:inline-flex shrink-0">
+                          <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
+                        </span>
+                      )}
+                      <span className="truncate">{c.last_message || "—"}</span>
+                    </div>
+                    {c.unread_count > 0 && (
+                      <span className="bg-[#06b6d4] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-sm">
+                        {c.unread_count > 99 ? "99+" : c.unread_count}
+                      </span>
+                    )}
+                  </div>
+                </div>
 
-              {/* Chevron ⋮ (hover-only di desktop) */}
+                {/* Chevron ⋮ (hover-only di desktop) */}
+                <button
+                  type="button"
+                  onClick={(e) => openRowMenu(e, c)}
+                  className="opacity-0 group-hover:opacity-100 transition w-7 h-7 rounded-full bg-white/70 hover:bg-white shadow-sm flex items-center justify-center text-slate-500 absolute right-2 top-1/2 -translate-y-1/2"
+                  title="Opsi"
+                  aria-label="Opsi"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="12" cy="5" r="2" />
+                    <circle cx="12" cy="12" r="2" />
+                    <circle cx="12" cy="19" r="2" />
+                  </svg>
+                </button>
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* FAB + menu (Chat Baru / Grup Baru / Arsip) — mobile only */}
+        {fabOpen && (
+          <div
+            className="md:hidden fixed inset-0 z-20"
+            onClick={() => setFabOpen(false)}
+          />
+        )}
+        <div className="md:hidden absolute bottom-5 right-5 z-30 flex flex-col items-end gap-3">
+          {fabOpen && (
+            <div className="flex flex-col items-end gap-3 mb-1">
+              {/* Chat Baru */}
               <button
                 type="button"
-                onClick={(e) => openRowMenu(e, c)}
-                className="opacity-0 group-hover:opacity-100 transition w-7 h-7 rounded-full bg-white/70 hover:bg-white shadow-sm flex items-center justify-center text-slate-500 absolute right-2 top-1/2 -translate-y-1/2"
-                title="Opsi"
-                aria-label="Opsi"
+                onClick={() => {
+                  setFabOpen(false);
+                  setShowNewChat(true);
+                }}
+                className="flex items-center gap-2 active:scale-95 transition"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                  <circle cx="12" cy="5" r="2" />
-                  <circle cx="12" cy="12" r="2" />
-                  <circle cx="12" cy="19" r="2" />
-                </svg>
+                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow">Chat Baru</span>
+                <span className="w-11 h-11 rounded-full bg-white text-[#0e7490] shadow-lg flex items-center justify-center">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+                  </svg>
+                </span>
               </button>
-            </Link>
-          );
-        })}
-        {!viewArchived && archivedCount > 0 && (
+              {/* Grup Baru */}
+              <button
+                type="button"
+                onClick={() => {
+                  setFabOpen(false);
+                  setShowNewGroup(true);
+                }}
+                className="flex items-center gap-2 active:scale-95 transition"
+              >
+                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow">Grup Baru</span>
+                <span className="w-11 h-11 rounded-full bg-white text-[#0e7490] shadow-lg flex items-center justify-center">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M23 11h-6M20 8v6" />
+                  </svg>
+                </span>
+              </button>
+              {/* Arsip */}
+              <button
+                type="button"
+                onClick={() => {
+                  setFabOpen(false);
+                  setViewArchived((v) => !v);
+                }}
+                className="flex items-center gap-2 active:scale-95 transition"
+              >
+                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow">
+                  {viewArchived ? "Kembali ke Chat" : `Arsip${archivedCount ? ` (${archivedCount})` : ""}`}
+                </span>
+                <span className="w-11 h-11 rounded-full bg-white text-[#0e7490] shadow-lg flex items-center justify-center">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="21 8 21 21 3 21 3 8" />
+                    <rect x="1" y="3" width="22" height="5" />
+                    <line x1="10" y1="12" x2="14" y2="12" />
+                  </svg>
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Tombol FAB utama (pensil → berubah jadi ✕ pas kebuka) */}
           <button
             type="button"
-            onClick={() => setViewArchived(true)}
-            className="w-full text-left px-4 py-3 text-sm text-slate-600 hover:bg-slate-50 border-t border-slate-100 flex items-center gap-2"
+            onClick={() => setFabOpen((x) => !x)}
+            title="Menu"
+            aria-label="Menu baru"
+            className="w-14 h-14 rounded-2xl bg-[#0e7490] hover:bg-[#0b5c72] active:scale-95 text-white shadow-lg flex items-center justify-center transition"
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="21 8 21 21 3 21 3 8" />
-              <rect x="1" y="3" width="22" height="5" />
-              <line x1="10" y1="12" x2="14" y2="12" />
-            </svg>
-            Terarsip ({archivedCount})
+            {fabOpen ? (
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            ) : (
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
+              </svg>
+            )}
           </button>
-        )}
-      </nav>
+        </div>
+      </div>
 
       {rowMenu && (
         <ContextMenu
@@ -371,6 +603,6 @@ export default function Sidebar() {
           }}
         />
       )}
-    </>
+    </div>
   );
 }

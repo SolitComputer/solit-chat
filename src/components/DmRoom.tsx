@@ -442,6 +442,18 @@ export default function DmRoom({ userId }: { userId: string }) {
             <div className="text-[15px] font-medium truncate">{other?.name ?? "..."}</div>
             <div className="text-[11px] text-cyan-200 truncate">{other?.role ?? ""}</div>
           </div>
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            title="Cari"
+            aria-label="Cari"
+            className="hidden md:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-white/80 transition"
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+          </button>
           <HeaderMenu items={headerMenuItems()} />
         </div>
       )}
@@ -520,7 +532,7 @@ export default function DmRoom({ userId }: { userId: string }) {
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
-        className="relative flex-1 overflow-y-auto px-4 py-3"
+        className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
       >
         {loading && (
           <div className="text-center text-xs text-slate-500">Memuat pesan...</div>

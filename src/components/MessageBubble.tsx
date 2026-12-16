@@ -140,7 +140,9 @@ export default function MessageBubble({
   const bubbleBase = mine
     ? "bg-gradient-to-br from-[#cffafe] to-[#e0f2fe] text-slate-900"
     : "bg-white text-slate-900";
-  const bubbleClass = `relative max-w-[78%] rounded-xl px-2 py-1.5 text-[14px] shadow-sm ring-1 ${
+  const bubbleClass = `relative max-w-[78%] md:max-w-[65%] rounded-2xl ${
+    mine ? "rounded-tr-sm" : "rounded-tl-sm"
+  } px-2 py-1.5 text-[14px] shadow-sm ring-1 ${
     mine ? "ring-cyan-100" : "ring-slate-200"
   } ${bubbleBase} ${selected ? "ring-2 ring-[#0891b2]" : ""} ${
     highlight ? "ring-2 ring-amber-400 bg-amber-50/80" : ""
