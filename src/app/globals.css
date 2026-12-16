@@ -7,22 +7,21 @@ body {
   height: 100%;
 }
 body {
-  @apply bg-[#efeae2] text-gray-900;
+  @apply bg-slate-100 text-slate-900;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif,
     "Apple Color Emoji", "Segoe UI Emoji";
 }
 
-/* Scrollbar ala WhatsApp */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cfd3d6;
+  background: #cbd5e1;
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #a9adb0;
+  background: #94a3b8;
 }
 ::-webkit-scrollbar-track {
   background: transparent;

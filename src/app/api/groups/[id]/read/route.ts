@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { broadcast } from "@/lib/realtime";
-import { groupTopic, userTopic } from "@/lib/topics";
 
 export const runtime = "nodejs";
 
@@ -35,7 +33,6 @@ export const POST = withAuth(async (_req, ctx, user) => {
     return NextResponse.json({ success: false, message: lrErr.message }, { status: 500 });
   }
 
-  // Insert read record untuk pesan yang belum di-read user ini (pesan orang lain)
   const { data: msgs } = await supabaseAdmin
     .from("group_messages")
     .select("id")
@@ -56,11 +53,6 @@ export const POST = withAuth(async (_req, ctx, user) => {
       return NextResponse.json({ success: false, message: rErr.message }, { status: 500 });
     }
   }
-
-  await Promise.all([
-    broadcast(groupTopic(id), "read", { by: user.id }),
-    broadcast(userTopic(user.id), "inbox", { by: user.id }),
-  ]);
 
   return NextResponse.json({ success: true });
 });

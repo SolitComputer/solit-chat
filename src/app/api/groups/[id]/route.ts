@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { broadcast } from "@/lib/realtime";
-import { groupTopic, userTopic } from "@/lib/topics";
 
 export const runtime = "nodejs";
 
@@ -49,10 +47,6 @@ async function fetchMemberIds(groupId: string): Promise<string[]> {
     .select("user_id")
     .eq("group_id", groupId);
   return (data ?? []).map((r: any) => r.user_id);
-}
-
-async function signalInbox(userIds: string[], by: string) {
-  await Promise.all(userIds.map((uid) => broadcast(userTopic(uid), "inbox", { by })));
 }
 
 // GET /api/groups/[id] — detail + anggota (harus anggota)
@@ -145,14 +139,12 @@ export const PATCH = withAuth(async (req, ctx, user) => {
   }
 
   const memberIds = await fetchMemberIds(id);
-  await broadcast(groupTopic(id), "members", { by: user.id });
-  await signalInbox(memberIds, user.id);
-
   const { group, members } = await fetchDetail(id);
   return NextResponse.json({
     success: true,
     group: group ? { ...group, my_role: me?.role ?? "owner" } : null,
     members,
+    member_ids: memberIds,
   });
 });
 
@@ -178,28 +170,20 @@ export const DELETE = withAuth(async (_req, ctx, user) => {
   const memberIdsBefore = await fetchMemberIds(id);
 
   if (g.created_by === user.id) {
-    // bersihkan dulu dependensi biar FK aman
     await supabaseAdmin.from("group_message_reads").delete().eq("group_id", id);
     await supabaseAdmin.from("chat_group_last_read").delete().eq("group_id", id);
     await supabaseAdmin.from("group_messages").delete().eq("group_id", id);
     await supabaseAdmin.from("chat_group_members").delete().eq("group_id", id);
     const { error } = await supabaseAdmin.from("chat_groups").delete().eq("id", id);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-
-    await broadcast(groupTopic(id), "members", { by: user.id, dissolved: true });
-    await signalInbox(memberIdsBefore, user.id);
-    return NextResponse.json({ success: true, dissolved: true });
+    return NextResponse.json({ success: true, dissolved: true, member_ids: memberIdsBefore });
   }
 
-  // leave group
   const { error } = await supabaseAdmin
     .from("chat_group_members")
     .delete()
     .eq("group_id", id)
     .eq("user_id", user.id);
   if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-
-  await broadcast(groupTopic(id), "members", { by: user.id, left: user.id });
-  await signalInbox(memberIdsBefore, user.id);
-  return NextResponse.json({ success: true, left: true });
+  return NextResponse.json({ success: true, left: true, member_ids: memberIdsBefore });
 });

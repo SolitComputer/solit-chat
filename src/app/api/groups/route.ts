@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { broadcast } from "@/lib/realtime";
-import { userTopic } from "@/lib/topics";
 
 export const runtime = "nodejs";
 
@@ -25,7 +23,8 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   return NextResponse.json({ success: true, groups });
 });
 
-// POST /api/groups — bikin grup baru.
+// POST /api/groups — bikin grup baru. Response berisi member_ids supaya client
+// bisa broadcast inbox ke tiap anggota.
 export const POST = withAuth(async (req, _ctx, user) => {
   let body: any;
   try {
@@ -78,17 +77,13 @@ export const POST = withAuth(async (req, _ctx, user) => {
     .from("chat_group_members")
     .insert(members);
   if (mErr) {
-    // rollback
     await supabaseAdmin.from("chat_groups").delete().eq("id", group.id);
     return NextResponse.json({ success: false, message: mErr.message }, { status: 500 });
   }
 
-  // Sinyal ke sidebar semua anggota
-  await Promise.all(
-    [user.id, ...uniqMembers].map((uid) =>
-      broadcast(userTopic(uid), "inbox", { by: user.id })
-    )
-  );
-
-  return NextResponse.json({ success: true, group: { ...group, my_role: "owner" } });
+  return NextResponse.json({
+    success: true,
+    group: { ...group, my_role: "owner" },
+    member_ids: [user.id, ...uniqMembers],
+  });
 });

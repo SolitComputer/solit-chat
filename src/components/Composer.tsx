@@ -1,43 +1,108 @@
 "use client";
-import { useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import AttachPopup from "@/components/AttachPopup";
+import GifPicker, { GifItem } from "@/components/GifPicker";
+import PollModal from "@/components/PollModal";
 import { formatBytes } from "@/lib/format";
+import type { BubbleMsg } from "@/lib/chatTypes";
+import { avatarColor } from "@/lib/avatar";
 
 export type OutgoingAttachment = {
-  path: string;
-  type: "image" | "file";
+  url: string; // storage path OR full external URL (gif)
+  type: "image" | "file" | "video" | "gif";
   name: string;
   size: number;
 };
 
-type Props = {
-  disabled?: boolean;
-  onSend: (
-    text: string,
-    attachment: OutgoingAttachment | null
-  ) => Promise<void> | void;
+export type ComposerHandle = {
+  focus: () => void;
 };
 
-export default function Composer({ disabled, onSend }: Props) {
+type Props = {
+  disabled?: boolean;
+  replyTo: BubbleMsg | null;
+  onCancelReply: () => void;
+  editing: BubbleMsg | null;
+  onCancelEdit: () => void;
+  onSaveEdit: (newText: string) => Promise<void>;
+  onSend: (
+    text: string,
+    attachment: OutgoingAttachment | null,
+    pollId: string | null
+  ) => Promise<void>;
+};
+
+const Composer = forwardRef<ComposerHandle, Props>(function Composer(
+  {
+    disabled,
+    replyTo,
+    onCancelReply,
+    editing,
+    onCancelEdit,
+    onSaveEdit,
+    onSend,
+  },
+  ref
+) {
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [err, setErr] = useState<string | null>(null);
 
-  function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
+  const [showAttach, setShowAttach] = useState(false);
+  const [showGif, setShowGif] = useState(false);
+  const [showPoll, setShowPoll] = useState(false);
+
+  const fileRef = useRef<HTMLInputElement>(null);
+  const captureRef = useRef<HTMLInputElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+
+  // Enter edit mode → pre-fill text
+  useEffect(() => {
+    if (editing) {
+      setText(editing.content ?? "");
+      setFile(null);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+      setErr(null);
+      textRef.current?.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing?.id]);
+
+  // Auto-focus on mount & reply context change
+  useEffect(() => {
+    if (!disabled) textRef.current?.focus();
+  }, [disabled, replyTo?.id]);
+
+  useImperativeHandle(ref, () => ({
+    focus: () => textRef.current?.focus(),
+  }));
+
+  function pickFileAccept(accept: string, capture?: "environment" | "user") {
+    const input = capture ? captureRef.current : fileRef.current;
+    if (!input) return;
+    input.accept = accept;
+    if (capture && input === captureRef.current) {
+      input.setAttribute("capture", capture);
+    }
+    input.value = "";
+    input.click();
+  }
+
+  function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null;
+    if (!f) return;
     setFile(f);
     setErr(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    if (f && f.type.startsWith("image/")) {
+    if (f.type.startsWith("image/")) {
       setPreviewUrl(URL.createObjectURL(f));
     } else {
       setPreviewUrl(null);
     }
-    // reset input biar bisa pilih file sama lagi kalau dibatalin
-    e.target.value = "";
   }
 
   function clearFile() {
@@ -49,8 +114,27 @@ export default function Composer({ disabled, onSend }: Props) {
   async function handleSend() {
     if (sending || uploading || disabled) return;
     const content = text.trim();
+
+    // Mode edit: text only
+    if (editing) {
+      if (!content) {
+        setErr("Pesan kosong");
+        return;
+      }
+      setSending(true);
+      try {
+        await onSaveEdit(content);
+        setText("");
+      } catch (e: any) {
+        setErr(e?.message || "Gagal menyimpan");
+      } finally {
+        setSending(false);
+      }
+      textRef.current?.focus();
+      return;
+    }
+
     if (!content && !file) return;
-    setErr(null);
 
     let attachment: OutgoingAttachment | null = null;
     if (file) {
@@ -65,9 +149,12 @@ export default function Composer({ disabled, onSend }: Props) {
           setUploading(false);
           return;
         }
+        let kind: OutgoingAttachment["type"] = "file";
+        if (file.type.startsWith("image/")) kind = "image";
+        else if (file.type.startsWith("video/")) kind = "video";
         attachment = {
-          path: d.path,
-          type: d.type,
+          url: d.path,
+          type: kind,
           name: d.name,
           size: d.size,
         };
@@ -81,7 +168,7 @@ export default function Composer({ disabled, onSend }: Props) {
 
     setSending(true);
     try {
-      await onSend(content, attachment);
+      await onSend(content, attachment, null);
       setText("");
       clearFile();
     } catch (e: any) {
@@ -89,82 +176,207 @@ export default function Composer({ disabled, onSend }: Props) {
     } finally {
       setSending(false);
     }
+    textRef.current?.focus();
+  }
+
+  async function sendGif(g: GifItem) {
+    setShowGif(false);
+    setSending(true);
+    setErr(null);
+    try {
+      await onSend("", {
+        url: g.url,
+        type: "gif",
+        name: g.title || "gif",
+        size: 0,
+      }, null);
+    } catch (e: any) {
+      setErr(e?.message || "Gagal kirim GIF");
+    } finally {
+      setSending(false);
+      textRef.current?.focus();
+    }
+  }
+
+  async function sendPoll(pollId: string) {
+    setShowPoll(false);
+    setSending(true);
+    setErr(null);
+    try {
+      await onSend("", null, pollId);
+    } catch (e: any) {
+      setErr(e?.message || "Gagal kirim polling");
+    } finally {
+      setSending(false);
+      textRef.current?.focus();
+    }
   }
 
   const busy = disabled || uploading || sending;
 
   return (
-    <div className="bg-[#f0f2f5] border-t border-black/5 px-3 py-2">
-      {file && (
+    <div className="bg-slate-100 border-t border-slate-200 px-3 py-2 relative">
+      {/* Reply preview */}
+      {replyTo && !editing && (
+        <div className="mb-2 bg-white rounded-lg px-3 py-2 flex items-start gap-2 shadow-sm border-l-4 border-[#0e7490]">
+          <div className="flex-1 min-w-0">
+            <div
+              className="text-[11px] font-semibold"
+              style={{ color: avatarColor(replyTo.sender_id) }}
+            >
+              Membalas {replyTo.sender_name ?? "..."}
+            </div>
+            <div className="text-xs text-slate-600 truncate">
+              {replyTo.content ||
+                (replyTo.attachment_type === "image"
+                  ? "📷 Foto"
+                  : replyTo.attachment_type === "video"
+                  ? "🎬 Video"
+                  : replyTo.attachment_type === "gif"
+                  ? "🖼️ GIF"
+                  : replyTo.attachment_type
+                  ? `📎 ${replyTo.attachment_name ?? "Lampiran"}`
+                  : replyTo.poll_id
+                  ? "📊 Polling"
+                  : "")}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelReply}
+            className="text-slate-400 hover:text-red-500 px-1"
+            title="Batal reply"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Edit banner */}
+      {editing && (
+        <div className="mb-2 bg-amber-50 rounded-lg px-3 py-2 flex items-center gap-2 border-l-4 border-amber-500">
+          <div className="flex-1 min-w-0">
+            <div className="text-[11px] font-semibold text-amber-700">
+              Mengedit pesan
+            </div>
+            <div className="text-xs text-slate-600 truncate">{editing.content}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="text-slate-400 hover:text-red-500 px-1"
+            title="Batal edit"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* File preview */}
+      {file && !editing && (
         <div className="mb-2 bg-white rounded-xl p-2 flex items-center gap-3 shadow-sm">
           {previewUrl ? (
             <img src={previewUrl} alt="" className="w-14 h-14 rounded-md object-cover" />
           ) : (
-            <div className="w-14 h-14 rounded-md bg-gray-100 flex items-center justify-center text-gray-500">
+            <div className="w-14 h-14 rounded-md bg-slate-100 flex items-center justify-center text-slate-500">
               📎
             </div>
           )}
           <div className="flex-1 min-w-0">
             <div className="text-sm truncate">{file.name}</div>
-            <div className="text-xs text-gray-500">{formatBytes(file.size)}</div>
+            <div className="text-xs text-slate-500">{formatBytes(file.size)}</div>
           </div>
           <button
             type="button"
             onClick={clearFile}
-            className="text-gray-400 hover:text-red-500 px-2"
+            className="text-slate-400 hover:text-red-500 px-2"
             title="Batal"
           >
             ✕
           </button>
         </div>
       )}
+
       {err && (
         <div className="mb-2 text-xs text-red-600 bg-red-50 rounded px-2 py-1">{err}</div>
       )}
-      <div className="flex items-end gap-2">
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          disabled={busy}
-          className="w-10 h-10 shrink-0 rounded-full hover:bg-black/5 flex items-center justify-center text-gray-500 disabled:opacity-40"
-          title="Lampirkan"
-          aria-label="Lampirkan"
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66L9.42 17.4a2 2 0 01-2.83-2.83l8.49-8.49" />
-          </svg>
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          hidden
-          onChange={onPickFile}
-          accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.rar"
-        />
+
+      <div className="flex items-end gap-1.5 relative">
+        {/* Attach popup button */}
+        {!editing && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowAttach((x) => !x)}
+              disabled={busy}
+              className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 disabled:opacity-40"
+              title="Lampirkan"
+              aria-label="Lampirkan"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66L9.42 17.4a2 2 0 01-2.83-2.83l8.49-8.49" />
+              </svg>
+            </button>
+            {showAttach && (
+              <AttachPopup
+                onPickFile={(accept, cap) => pickFileAccept(accept, cap)}
+                onPickPoll={() => setShowPoll(true)}
+                onClose={() => setShowAttach(false)}
+              />
+            )}
+          </div>
+        )}
+
+        {/* GIF button */}
+        {!editing && (
+          <button
+            type="button"
+            onClick={() => setShowGif(true)}
+            disabled={busy}
+            className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 disabled:opacity-40"
+            title="GIF"
+            aria-label="GIF"
+          >
+            <span className="text-[10px] font-bold border border-current rounded px-1 py-0.5">GIF</span>
+          </button>
+        )}
+
+        <input ref={fileRef} type="file" hidden onChange={onFileChosen} />
+        <input ref={captureRef} type="file" hidden onChange={onFileChosen} />
+
         <textarea
+          ref={textRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               handleSend();
+            } else if (e.key === "Escape") {
+              if (editing) onCancelEdit();
+              else if (replyTo) onCancelReply();
             }
           }}
-          placeholder="Ketik pesan"
+          placeholder={editing ? "Edit pesan..." : "Ketik pesan"}
           rows={1}
           disabled={busy}
-          className="flex-1 bg-white rounded-2xl px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] shadow-sm disabled:opacity-60"
+          className="flex-1 bg-white rounded-2xl px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] shadow-sm disabled:opacity-60 ring-1 ring-slate-200 focus:ring-[#0e7490]/40"
         />
+
         <button
           type="button"
           onClick={handleSend}
-          disabled={busy || (!text.trim() && !file)}
-          className="w-10 h-10 shrink-0 rounded-full bg-[#008069] text-white flex items-center justify-center hover:bg-[#006e5a] disabled:opacity-40"
-          title="Kirim"
-          aria-label="Kirim"
+          disabled={busy || (editing ? !text.trim() : !text.trim() && !file)}
+          className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] hover:bg-[#0e7490] text-white flex items-center justify-center disabled:opacity-40 shadow-sm"
+          title={editing ? "Simpan" : "Kirim"}
+          aria-label={editing ? "Simpan" : "Kirim"}
         >
           {uploading ? (
             <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+          ) : editing ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
           ) : (
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
               <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
@@ -172,6 +384,11 @@ export default function Composer({ disabled, onSend }: Props) {
           )}
         </button>
       </div>
+
+      {showGif && <GifPicker onPick={sendGif} onClose={() => setShowGif(false)} />}
+      {showPoll && <PollModal onCreated={sendPoll} onClose={() => setShowPoll(false)} />}
     </div>
   );
-}
+});
+
+export default Composer;

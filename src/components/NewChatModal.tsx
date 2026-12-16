@@ -40,7 +40,7 @@ export default function NewChatModal({ onClose, onPick }: Props) {
         className="bg-white rounded-xl w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-[#008069] text-white px-4 py-3 flex items-center justify-between">
+        <div className="bg-[#0e7490] text-white px-4 py-3 flex items-center justify-between">
           <div className="font-medium">Chat Baru</div>
           <button
             type="button"
@@ -56,7 +56,7 @@ export default function NewChatModal({ onClose, onPick }: Props) {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Cari karyawan..."
-            className="w-full bg-[#f0f2f5] rounded-lg px-3 py-2 text-sm outline-none"
+            className="w-full bg-slate-100 rounded-lg px-3 py-2 text-sm outline-none"
           />
         </div>
         <div className="flex-1 overflow-y-auto">

@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 type ConvItem = {
   type: "dm" | "group";
-  id: string; // dm: other user id, group: group id
+  id: string;
   name: string;
   avatar_url?: string | null;
   last_message: string;
@@ -18,20 +18,26 @@ function previewFrom(m: {
   content?: string | null;
   attachment_type?: string | null;
   attachment_name?: string | null;
+  poll_id?: string | null;
+  is_deleted?: boolean | null;
 }): string {
+  if (m.is_deleted) return "🚫 Pesan dihapus";
   const text = (m.content ?? "").trim();
   if (text) return text;
+  if (m.poll_id) return "📊 Polling";
   if (m.attachment_type === "image") return "📷 Foto";
+  if (m.attachment_type === "video") return "🎬 Video";
+  if (m.attachment_type === "gif") return "🖼️ GIF";
   if (m.attachment_type) return `📎 ${m.attachment_name ?? "Lampiran"}`;
   return "";
 }
 
 export const GET = withAuth(async (_req, _ctx, user) => {
-  // ======= DM =======
+  // DM
   const { data: dmRows, error: dmErr } = await supabaseAdmin
     .from("messages")
     .select(
-      "id, sender_id, receiver_id, content, is_read, created_at, attachment_type, attachment_name"
+      "id, sender_id, receiver_id, content, is_read, is_deleted, created_at, attachment_type, attachment_name, poll_id"
     )
     .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
     .order("created_at", { ascending: false })
@@ -41,7 +47,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   }
 
   const dmByOther = new Map<string, {
-    last: { content: string | null; created_at: string; attachment_type: string | null; attachment_name: string | null };
+    last: any;
     unread: number;
   }>();
   for (const m of dmRows ?? []) {
@@ -50,13 +56,9 @@ export const GET = withAuth(async (_req, _ctx, user) => {
     const slot = dmByOther.get(other);
     if (!slot) {
       dmByOther.set(other, {
-        last: {
-          content: m.content,
-          created_at: m.created_at,
-          attachment_type: m.attachment_type,
-          attachment_name: m.attachment_name,
-        },
-        unread: m.receiver_id === user.id && m.sender_id !== user.id && m.is_read === false ? 1 : 0,
+        last: m,
+        unread:
+          m.receiver_id === user.id && m.sender_id !== user.id && m.is_read === false ? 1 : 0,
       });
     } else {
       if (m.receiver_id === user.id && m.sender_id !== user.id && m.is_read === false) {
@@ -66,7 +68,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   }
 
   const otherIds = Array.from(dmByOther.keys());
-  let userMap = new Map<string, { id: string; name: string; role: string }>();
+  const userMap = new Map<string, { id: string; name: string; role: string }>();
   if (otherIds.length > 0) {
     const { data: users } = await supabaseAdmin
       .from("users")
@@ -78,7 +80,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   const dmItems: ConvItem[] = [];
   dmByOther.forEach((v, otherId) => {
     const u = userMap.get(otherId);
-    if (!u) return; // user hilang/di-soft-delete
+    if (!u) return;
     dmItems.push({
       type: "dm",
       id: otherId,
@@ -89,7 +91,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
     });
   });
 
-  // ======= GROUP =======
+  // Group
   const { data: gmRows, error: gmErr } = await supabaseAdmin
     .from("chat_group_members")
     .select(
@@ -108,7 +110,6 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   if (myGroups.length > 0) {
     const gids = myGroups.map((g: any) => g.id);
 
-    // Last-read per grup
     const { data: lastReads } = await supabaseAdmin
       .from("chat_group_last_read")
       .select("group_id, last_read_at")
@@ -117,10 +118,11 @@ export const GET = withAuth(async (_req, _ctx, user) => {
     const lastReadMap = new Map<string, string>();
     (lastReads ?? []).forEach((r: any) => lastReadMap.set(r.group_id, r.last_read_at));
 
-    // Pesan terakhir per grup (ambil batch lalu reduce)
     const { data: allMsgs } = await supabaseAdmin
       .from("group_messages")
-      .select("id, group_id, sender_id, content, created_at, attachment_type, attachment_name")
+      .select(
+        "id, group_id, sender_id, content, is_deleted, created_at, attachment_type, attachment_name, poll_id"
+      )
       .in("group_id", gids)
       .order("created_at", { ascending: false })
       .limit(1000);
@@ -130,7 +132,6 @@ export const GET = withAuth(async (_req, _ctx, user) => {
       if (!lastPerGroup.has(m.group_id)) lastPerGroup.set(m.group_id, m);
     }
 
-    // Unread per grup: created_at > last_read_at AND sender != me
     const unreadPerGroup = new Map<string, number>();
     for (const m of allMsgs ?? []) {
       if (m.sender_id === user.id) continue;
@@ -147,9 +148,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
         id: g.id,
         name: g.name,
         avatar_url: g.avatar_url ?? null,
-        last_message: last
-          ? previewFrom(last)
-          : "",
+        last_message: last ? previewFrom(last) : "",
         last_time: last ? last.created_at : g.created_at,
         unread_count: unreadPerGroup.get(g.id) ?? 0,
       });

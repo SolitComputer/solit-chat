@@ -80,7 +80,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
         className="bg-white rounded-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-[#008069] text-white px-4 py-3 flex items-center justify-between">
+        <div className="bg-[#0e7490] text-white px-4 py-3 flex items-center justify-between">
           <div className="font-medium">
             {step === 1 ? "Pilih Anggota Grup" : "Info Grup"}
           </div>
@@ -97,7 +97,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Cari karyawan..."
-                className="w-full bg-[#f0f2f5] rounded-lg px-3 py-2 text-sm outline-none"
+                className="w-full bg-slate-100 rounded-lg px-3 py-2 text-sm outline-none"
               />
               {pickedIds.length > 0 && (
                 <div className="mt-2 text-xs text-gray-500">
@@ -127,7 +127,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                       onChange={(e) =>
                         setPicked((p) => ({ ...p, [u.id]: e.target.checked }))
                       }
-                      className="w-4 h-4 accent-[#008069]"
+                      className="w-4 h-4 accent-[#0e7490]"
                     />
                     <Avatar id={u.id} name={u.name} size={36} />
                     <div className="flex-1 min-w-0">
@@ -150,7 +150,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                 type="button"
                 onClick={() => setStep(2)}
                 disabled={pickedIds.length === 0}
-                className="px-4 py-1.5 text-sm rounded-md bg-[#008069] text-white disabled:opacity-40"
+                className="px-4 py-1.5 text-sm rounded-md bg-[#0e7490] text-white disabled:opacity-40"
               >
                 Lanjut
               </button>
@@ -171,7 +171,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                   onChange={(e) => setName(e.target.value)}
                   maxLength={60}
                   placeholder="Contoh: Tim Kasir Shift Pagi"
-                  className="w-full border rounded-lg px-3 py-2 text-sm outline-none focus:border-[#008069]"
+                  className="w-full border rounded-lg px-3 py-2 text-sm outline-none focus:border-[#0e7490]"
                 />
                 <div className="text-right text-[11px] text-gray-400">
                   {name.length}/60
@@ -186,7 +186,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                   onChange={(e) => setDesc(e.target.value)}
                   rows={2}
                   placeholder="Deskripsi singkat..."
-                  className="w-full border rounded-lg px-3 py-2 text-sm outline-none focus:border-[#008069] resize-none"
+                  className="w-full border rounded-lg px-3 py-2 text-sm outline-none focus:border-[#0e7490] resize-none"
                 />
               </div>
               <div>
@@ -236,7 +236,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                 type="button"
                 onClick={submit}
                 disabled={submitting}
-                className="px-4 py-1.5 text-sm rounded-md bg-[#008069] text-white disabled:opacity-40"
+                className="px-4 py-1.5 text-sm rounded-md bg-[#0e7490] text-white disabled:opacity-40"
               >
                 {submitting ? "Membuat..." : "Buat Grup"}
               </button>

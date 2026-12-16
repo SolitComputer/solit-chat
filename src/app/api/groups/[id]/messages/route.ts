@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { broadcast } from "@/lib/realtime";
-import { groupTopic, userTopic } from "@/lib/topics";
 import { attachSignedUrls } from "@/lib/storage";
+import { attachPolls } from "@/lib/polls";
 
 export const runtime = "nodejs";
 
 const SELECT =
-  "id, group_id, sender_id, sender_name, sender_role, content, reply_to_id, is_deleted, edited_at, created_at, attachment_url, attachment_type, attachment_name, attachment_size";
+  "id, group_id, sender_id, sender_name, sender_role, content, reply_to_id, " +
+  "is_deleted, edited_at, created_at, pinned_at, poll_id, " +
+  "attachment_url, attachment_type, attachment_name, attachment_size";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function assertMember(groupId: string, userId: string) {
@@ -29,7 +30,7 @@ async function memberIds(groupId: string): Promise<string[]> {
   return (data ?? []).map((r: any) => r.user_id);
 }
 
-// GET /api/groups/[id]/messages — pesan grup + read_count per pesan + member_count
+// GET /api/groups/[id]/messages — pesan grup + read_count per pesan + member_count + poll.
 export const GET = withAuth(async (req, ctx, user) => {
   const { id } = (await ctx.params) as { id: string };
   if (!UUID.test(id)) {
@@ -68,8 +69,9 @@ export const GET = withAuth(async (req, ctx, user) => {
   const mids = await memberIds(id);
   const member_count = mids.length;
 
-  const withSigned = await attachSignedUrls(msgs ?? []);
-  const withCounts = withSigned.map((m: any) => ({
+  const withSigned = await attachSignedUrls((msgs ?? []) as any[]);
+  const withPolls = await attachPolls(withSigned as any[], user.id);
+  const withCounts = withPolls.map((m: any) => ({
     ...m,
     read_count: readCount.get(m.id) ?? 0,
   }));
@@ -78,6 +80,7 @@ export const GET = withAuth(async (req, ctx, user) => {
     success: true,
     messages: withCounts,
     member_count,
+    member_ids: mids,
   });
 });
 
@@ -101,6 +104,8 @@ export const POST = withAuth(async (req, ctx, user) => {
   const text = typeof body?.content === "string" ? body.content.trim() : "";
   const reply_to_id =
     typeof body?.reply_to_id === "string" && UUID.test(body.reply_to_id) ? body.reply_to_id : null;
+  const poll_id =
+    typeof body?.poll_id === "string" && UUID.test(body.poll_id) ? body.poll_id : null;
   const attachment_url: string | null =
     typeof body?.attachment_url === "string" && body.attachment_url ? body.attachment_url : null;
   const attachment_type: string | null =
@@ -110,7 +115,7 @@ export const POST = withAuth(async (req, ctx, user) => {
   const attachment_size: number | null =
     attachment_url && typeof body?.attachment_size === "number" ? body.attachment_size : null;
 
-  if (!text && !attachment_url) {
+  if (!text && !attachment_url && !poll_id) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
   }
   if (text.length > 4000) {
@@ -126,6 +131,7 @@ export const POST = withAuth(async (req, ctx, user) => {
       sender_role: user.role,
       content: text,
       reply_to_id,
+      poll_id,
       attachment_url,
       attachment_type,
       attachment_name,
@@ -138,17 +144,12 @@ export const POST = withAuth(async (req, ctx, user) => {
   }
 
   const ids = await memberIds(id);
-  await Promise.all([
-    broadcast(groupTopic(id), "new", { by: user.id }),
-    ...ids
-      .filter((uid) => uid !== user.id)
-      .map((uid) => broadcast(userTopic(uid), "inbox", { by: user.id })),
-    broadcast(userTopic(user.id), "inbox", { by: user.id }),
-  ]);
-
-  const [withSigned] = await attachSignedUrls([data]);
+  const [withSigned] = await attachSignedUrls([data as any]);
+  const [withPoll] = await attachPolls([withSigned as any], user.id);
   return NextResponse.json({
     success: true,
-    message: { ...withSigned, read_count: 0 },
+    message: { ...withPoll, read_count: 0 },
+    member_count: ids.length,
+    member_ids: ids,
   });
 });

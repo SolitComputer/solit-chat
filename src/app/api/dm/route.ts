@@ -1,21 +1,24 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { broadcast } from "@/lib/realtime";
-import { dmTopic, userTopic } from "@/lib/topics";
 import { attachSignedUrls } from "@/lib/storage";
+import { attachPolls } from "@/lib/polls";
 
 export const runtime = "nodejs";
 
 const SELECT =
-  "id, sender_id, receiver_id, content, is_read, is_deleted, edited_at, created_at, attachment_url, attachment_type, attachment_name, attachment_size";
+  "id, sender_id, receiver_id, content, is_read, is_deleted, edited_at, created_at, " +
+  "attachment_url, attachment_type, attachment_name, attachment_size, " +
+  "reply_to_id, pinned_at, poll_id";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // GET /api/dm?with=<userId> — ambil riwayat DM dengan satu user.
+// Juga menandai pesan masuk is_read=true (tanpa broadcast — client yang broadcast "read").
 export const GET = withAuth(async (req, _ctx, user) => {
   const { searchParams } = new URL(req.url);
   const withId = searchParams.get("with");
-  const limit = Math.min(parseInt(searchParams.get("limit") ?? "100"), 200);
+  const limit = Math.min(parseInt(searchParams.get("limit") ?? "200"), 500);
   if (!withId || !UUID.test(withId)) {
     return NextResponse.json({ success: false, message: "Parameter 'with' tidak valid" }, { status: 400 });
   }
@@ -32,15 +35,14 @@ export const GET = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
 
-  // Tandai pesan masuk sebagai dibaca. Hitung dulu apakah ada yang berubah
-  // supaya kita cuma broadcast kalau memang ada pembaruan.
+  // Tandai pesan masuk dari lawan jadi sudah dibaca.
+  let readChanged = false;
   const { data: toRead } = await supabaseAdmin
     .from("messages")
     .select("id")
     .eq("sender_id", withId)
     .eq("receiver_id", user.id)
     .eq("is_read", false);
-
   if (toRead && toRead.length > 0) {
     await supabaseAdmin
       .from("messages")
@@ -48,17 +50,19 @@ export const GET = withAuth(async (req, _ctx, user) => {
       .eq("sender_id", withId)
       .eq("receiver_id", user.id)
       .eq("is_read", false);
-    await Promise.all([
-      broadcast(dmTopic(user.id, withId), "read", { by: user.id }),
-      broadcast(userTopic(withId), "inbox", { by: user.id }),
-    ]);
+    readChanged = true;
   }
 
-  const withSigned = await attachSignedUrls(data ?? []);
-  return NextResponse.json({ success: true, messages: withSigned });
+  const withSigned = await attachSignedUrls((data ?? []) as any[]);
+  const withPolls = await attachPolls(withSigned as any[], user.id);
+  return NextResponse.json({
+    success: true,
+    messages: withPolls,
+    read_changed: readChanged,
+  });
 });
 
-// POST /api/dm — kirim DM, lalu broadcast sinyal ke lawan.
+// POST /api/dm — kirim DM. Tidak broadcast dari server — client yang broadcast.
 export const POST = withAuth(async (req, _ctx, user) => {
   let body: any;
   try {
@@ -73,14 +77,17 @@ export const POST = withAuth(async (req, _ctx, user) => {
     attachment_type,
     attachment_name,
     attachment_size,
-  } = body;
+    reply_to_id,
+    poll_id,
+  } = body ?? {};
 
   if (!receiver_id || !UUID.test(receiver_id)) {
     return NextResponse.json({ success: false, message: "receiver_id tidak valid" }, { status: 400 });
   }
   const text = typeof content === "string" ? content.trim() : "";
   const hasAttach = typeof attachment_url === "string" && attachment_url.length > 0;
-  if (!text && !hasAttach) {
+  const hasPoll = typeof poll_id === "string" && UUID.test(poll_id);
+  if (!text && !hasAttach && !hasPoll) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
   }
   if (text.length > 4000) {
@@ -96,7 +103,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
     insertBody.attachment_url = attachment_url;
     insertBody.attachment_type = attachment_type ?? "file";
     insertBody.attachment_name = attachment_name ?? null;
-    insertBody.attachment_size = attachment_size ?? null;
+    insertBody.attachment_size =
+      typeof attachment_size === "number" ? attachment_size : null;
+  }
+  if (typeof reply_to_id === "string" && UUID.test(reply_to_id)) {
+    insertBody.reply_to_id = reply_to_id;
+  }
+  if (hasPoll) {
+    insertBody.poll_id = poll_id;
   }
 
   const { data, error } = await supabaseAdmin
@@ -108,12 +122,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
 
-  await Promise.all([
-    broadcast(dmTopic(user.id, receiver_id), "new", { by: user.id }),
-    broadcast(userTopic(receiver_id), "inbox", { by: user.id }),
-    broadcast(userTopic(user.id), "inbox", { by: user.id }),
-  ]);
-
-  const [withSigned] = await attachSignedUrls([data]);
-  return NextResponse.json({ success: true, message: withSigned });
+  const [withSigned] = await attachSignedUrls([data as any]);
+  const [withPoll] = await attachPolls([withSigned as any], user.id);
+  return NextResponse.json({ success: true, message: withPoll });
 });

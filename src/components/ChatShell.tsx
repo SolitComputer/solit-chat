@@ -7,11 +7,11 @@ export default function ChatShell({ children }: { children: React.ReactNode }) {
   const hasChatOpen = pathname.startsWith("/dm/") || pathname.startsWith("/group/");
 
   return (
-    <div className="flex h-screen bg-[#efeae2]">
+    <div className="flex h-screen bg-slate-100">
       <aside
         className={`${
           hasChatOpen ? "hidden md:flex" : "flex"
-        } w-full md:w-[380px] md:min-w-[320px] md:max-w-[420px] flex-col border-r border-black/5 bg-white`}
+        } w-full md:w-[380px] md:min-w-[320px] md:max-w-[420px] flex-col border-r border-slate-200 bg-white`}
       >
         <Sidebar />
       </aside>
