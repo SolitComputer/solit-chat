@@ -11,15 +11,13 @@ import PinnedBanner from "@/components/PinnedBanner";
 import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
-import { getSupabaseClient } from "@/lib/supabaseClient";
 import { dmTopic, userTopic } from "@/lib/topics";
-import { pingTopic } from "@/lib/clientBroadcast";
+import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
 import { useIsTouch } from "@/lib/useIsTouch";
 import { useMobileBackToHome } from "@/lib/useMobileBack";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
-import type { RealtimeChannel } from "@supabase/supabase-js";
 
 type Other = { id: string; name: string; role: string; profile_photo_url?: string | null };
 
@@ -54,8 +52,6 @@ export default function DmRoom({ userId }: { userId: string }) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const channelRef = useRef<RealtimeChannel | null>(null);
-  const subscribedRef = useRef(false);
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/dm?with=${userId}`);
@@ -66,9 +62,9 @@ export default function DmRoom({ userId }: { userId: string }) {
       // ruang pengirim biar ticks 1→2 realtime. Kalau nggak, centang cuma update
       // waktu user keluar-masuk chat.
       if (d.read_changed && me) {
-        pingTopic(dmTopic(me, userId), "read", { by: me });
-        pingTopic(userTopic(userId), "inbox", { by: me });
-        pingTopic(userTopic(me), "inbox", { by: me });
+        broadcastTopic(dmTopic(me, userId), "read", { by: me });
+        broadcastTopic(userTopic(userId), "inbox", { by: me });
+        broadcastTopic(userTopic(me), "inbox", { by: me });
       }
     }
   }, [userId, me]);
@@ -94,28 +90,18 @@ export default function DmRoom({ userId }: { userId: string }) {
     load().finally(() => setLoading(false));
   }, [load]);
 
-  // Realtime channel
+  // Realtime channel — pakai realtimeManager (satu channel per topic + refcount)
   useEffect(() => {
     if (!me) return;
-    const supabase = getSupabaseClient();
-    subscribedRef.current = false;
-    const ch = supabase
-      .channel(dmTopic(me, userId), { config: { broadcast: { self: false } } })
-      .on("broadcast", { event: "new" }, () => load())
-      .on("broadcast", { event: "read" }, () => load())
-      .on("broadcast", { event: "edited" }, () => load())
-      .on("broadcast", { event: "deleted" }, () => load())
-      .on("broadcast", { event: "pinned" }, () => load())
-      .on("broadcast", { event: "voted" }, () => load())
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") subscribedRef.current = true;
-      });
-    channelRef.current = ch;
-    return () => {
-      subscribedRef.current = false;
-      channelRef.current = null;
-      supabase.removeChannel(ch);
-    };
+    const release = acquireTopic(dmTopic(me, userId), {
+      new: () => load(),
+      read: () => load(),
+      edited: () => load(),
+      deleted: () => load(),
+      pinned: () => load(),
+      voted: () => load(),
+    });
+    return () => release();
   }, [me, userId, load]);
 
   // Auto-scroll
@@ -129,27 +115,14 @@ export default function DmRoom({ userId }: { userId: string }) {
 
   function roomBroadcast(event: string) {
     if (!me) return;
-    const ch = channelRef.current;
-    const payload = { by: me };
-    const topic = dmTopic(me, userId);
-    if (ch && subscribedRef.current) {
-      // Fire via channel yang sudah subscribed (cepet). Kalau rejected
-      // (koneksi flaky, channel belum ready), fallback ke pingTopic.
-      Promise.resolve()
-        .then(() => ch.send({ type: "broadcast", event, payload }))
-        .then((res: unknown) => {
-          if (res !== "ok") pingTopic(topic, event, payload);
-        })
-        .catch(() => pingTopic(topic, event, payload));
-    } else {
-      pingTopic(topic, event, payload);
-    }
+    // Pakai channel room yang sudah dipegang realtimeManager (acquireTopic).
+    broadcastTopic(dmTopic(me, userId), event, { by: me });
   }
 
   function inboxPing() {
     if (!me) return;
-    pingTopic(userTopic(userId), "inbox", { by: me });
-    pingTopic(userTopic(me), "inbox", { by: me });
+    broadcastTopic(userTopic(userId), "inbox", { by: me });
+    broadcastTopic(userTopic(me), "inbox", { by: me });
   }
 
   const messageMap = useMemo(() => {

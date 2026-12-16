@@ -12,9 +12,8 @@ import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfoPanel";
-import { getSupabaseClient } from "@/lib/supabaseClient";
 import { groupTopic, userTopic } from "@/lib/topics";
-import { pingTopic } from "@/lib/clientBroadcast";
+import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
 import { isAdmin as isAdminHelper } from "@/lib/isAdmin";
 import { useIsTouch } from "@/lib/useIsTouch";
@@ -22,7 +21,6 @@ import { useMobileBackToHome } from "@/lib/useMobileBack";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
 import type { AuthUser } from "@/lib/auth";
-import type { RealtimeChannel } from "@supabase/supabase-js";
 
 function dayKey(iso: string): string {
   const d = new Date(iso);
@@ -60,8 +58,6 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const channelRef = useRef<RealtimeChannel | null>(null);
-  const subscribedRef = useRef(false);
 
   const me = meUser?.id ?? null;
 
@@ -92,11 +88,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     async (currentMe: string | null, currentMembers: GroupMember[]) => {
       await fetch(`/api/groups/${groupId}/read`, { method: "POST" });
       if (currentMe) {
-        pingTopic(groupTopic(groupId), "read", { by: currentMe });
-        pingTopic(userTopic(currentMe), "inbox", { by: currentMe });
+        broadcastTopic(groupTopic(groupId), "read", { by: currentMe });
+        broadcastTopic(userTopic(currentMe), "inbox", { by: currentMe });
         currentMembers.forEach((m) => {
           if (m.user_id !== currentMe)
-            pingTopic(userTopic(m.user_id), "inbox", { by: currentMe });
+            broadcastTopic(userTopic(m.user_id), "inbox", { by: currentMe });
         });
       }
     },
@@ -124,31 +120,21 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
 
   useEffect(() => {
     if (!me) return;
-    const supabase = getSupabaseClient();
-    subscribedRef.current = false;
-    const ch = supabase
-      .channel(groupTopic(groupId), { config: { broadcast: { self: false } } })
-      .on("broadcast", { event: "new" }, () => {
+    const release = acquireTopic(groupTopic(groupId), {
+      new: () => {
         loadMessages().then(() => markRead());
-      })
-      .on("broadcast", { event: "read" }, () => loadMessages())
-      .on("broadcast", { event: "members" }, () => {
+      },
+      read: () => loadMessages(),
+      members: () => {
         loadDetail();
         loadMessages();
-      })
-      .on("broadcast", { event: "edited" }, () => loadMessages())
-      .on("broadcast", { event: "deleted" }, () => loadMessages())
-      .on("broadcast", { event: "pinned" }, () => loadMessages())
-      .on("broadcast", { event: "voted" }, () => loadMessages())
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") subscribedRef.current = true;
-      });
-    channelRef.current = ch;
-    return () => {
-      subscribedRef.current = false;
-      channelRef.current = null;
-      supabase.removeChannel(ch);
-    };
+      },
+      edited: () => loadMessages(),
+      deleted: () => loadMessages(),
+      pinned: () => loadMessages(),
+      voted: () => loadMessages(),
+    });
+    return () => release();
   }, [me, groupId, loadDetail, loadMessages, markRead]);
 
   useEffect(() => {
@@ -160,27 +146,16 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
 
   function roomBroadcast(event: string) {
     if (!me) return;
-    const ch = channelRef.current;
-    const payload = { by: me };
-    const topic = groupTopic(groupId);
-    if (ch && subscribedRef.current) {
-      Promise.resolve()
-        .then(() => ch.send({ type: "broadcast", event, payload }))
-        .then((res: unknown) => {
-          if (res !== "ok") pingTopic(topic, event, payload);
-        })
-        .catch(() => pingTopic(topic, event, payload));
-    } else {
-      pingTopic(topic, event, payload);
-    }
+    // Pakai channel room yang sudah dipegang realtimeManager (acquireTopic).
+    broadcastTopic(groupTopic(groupId), event, { by: me });
   }
 
   function inboxPingAll() {
     if (!me) return;
     members.forEach((m) => {
-      if (m.user_id !== me) pingTopic(userTopic(m.user_id), "inbox", { by: me });
+      if (m.user_id !== me) broadcastTopic(userTopic(m.user_id), "inbox", { by: me });
     });
-    pingTopic(userTopic(me), "inbox", { by: me });
+    broadcastTopic(userTopic(me), "inbox", { by: me });
   }
 
   const messageMap = useMemo(() => {

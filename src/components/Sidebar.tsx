@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
-import { getSupabaseClient } from "@/lib/supabaseClient";
 import { userTopic } from "@/lib/topics";
+import { acquireTopic } from "@/lib/realtimeManager";
 import { formatConvTime } from "@/lib/format";
 import NewChatModal from "@/components/NewChatModal";
 import NewGroupModal from "@/components/NewGroupModal";
@@ -61,14 +61,12 @@ export default function Sidebar() {
 
   useEffect(() => {
     if (!me?.id) return;
-    const supabase = getSupabaseClient();
-    const ch = supabase
-      .channel(userTopic(me.id), { config: { broadcast: { self: true } } })
-      .on("broadcast", { event: "inbox" }, () => load())
-      .subscribe();
-    return () => {
-      supabase.removeChannel(ch);
-    };
+    // Satu channel bersama per topic via realtimeManager. Hindari membuat
+    // channel kedua untuk topic yang sudah dipegang di tempat lain.
+    const release = acquireTopic(userTopic(me.id), {
+      inbox: () => load(),
+    });
+    return () => release();
   }, [me?.id, load]);
 
   const filtered = useMemo(
