@@ -15,7 +15,6 @@ import { dmTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
 import { useIsTouch } from "@/lib/useIsTouch";
-import { useMobileBackToHome } from "@/lib/useMobileBack";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
 
@@ -29,7 +28,6 @@ function dayKey(iso: string): string {
 export default function DmRoom({ userId }: { userId: string }) {
   const router = useRouter();
   const isTouch = useIsTouch();
-  useMobileBackToHome();
   const [me, setMe] = useState<string | null>(null);
   const [other, setOther] = useState<Other | null>(null);
   const [messages, setMessages] = useState<BubbleMsg[]>([]);

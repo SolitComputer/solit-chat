@@ -17,7 +17,6 @@ import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
 import { isAdmin as isAdminHelper } from "@/lib/isAdmin";
 import { useIsTouch } from "@/lib/useIsTouch";
-import { useMobileBackToHome } from "@/lib/useMobileBack";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
 import type { AuthUser } from "@/lib/auth";
@@ -30,7 +29,6 @@ function dayKey(iso: string): string {
 export default function GroupRoom({ groupId }: { groupId: string }) {
   const router = useRouter();
   const isTouch = useIsTouch();
-  useMobileBackToHome();
   const [meUser, setMeUser] = useState<AuthUser | null>(null);
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [members, setMembers] = useState<GroupMember[]>([]);
