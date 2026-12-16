@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const GET = withAuth(async (_req, _ctx, user) => {
   const { data, error } = await supabaseAdmin
     .from("users")
-    .select("id, name, role")
+    .select("id, name, role, profile_photo_url")
     .neq("id", user.id)
     .order("name", { ascending: true });
   if (error) {

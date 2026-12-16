@@ -9,9 +9,12 @@ type ConvItem = {
   id: string;
   name: string;
   avatar_url?: string | null;
+  profile_photo_url?: string | null;
   last_message: string;
   last_time: string | null;
   unread_count: number;
+  pinned_at?: string | null;
+  archived_at?: string | null;
 };
 
 function previewFrom(m: {
@@ -28,11 +31,29 @@ function previewFrom(m: {
   if (m.attachment_type === "image") return "📷 Foto";
   if (m.attachment_type === "video") return "🎬 Video";
   if (m.attachment_type === "gif") return "🖼️ GIF";
+  if (m.attachment_type === "voice") return "🎙️ Pesan Suara";
   if (m.attachment_type) return `📎 ${m.attachment_name ?? "Lampiran"}`;
   return "";
 }
 
-export const GET = withAuth(async (_req, _ctx, user) => {
+export const GET = withAuth(async (req, _ctx, user) => {
+  const { searchParams } = new URL(req.url);
+  const archivedParam = searchParams.get("archived");
+  const wantArchived = archivedParam === "1" || archivedParam === "true";
+
+  // State pin/arsip per-user
+  const { data: states } = await supabaseAdmin
+    .from("chat_conversation_states")
+    .select("peer_type, peer_id, pinned_at, archived_at")
+    .eq("user_id", user.id);
+  const stateMap = new Map<string, { pinned_at: string | null; archived_at: string | null }>();
+  (states ?? []).forEach((s: any) => {
+    stateMap.set(`${s.peer_type}:${s.peer_id}`, {
+      pinned_at: s.pinned_at,
+      archived_at: s.archived_at,
+    });
+  });
+
   // DM
   const { data: dmRows, error: dmErr } = await supabaseAdmin
     .from("messages")
@@ -46,10 +67,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
     return NextResponse.json({ success: false, message: dmErr.message }, { status: 500 });
   }
 
-  const dmByOther = new Map<string, {
-    last: any;
-    unread: number;
-  }>();
+  const dmByOther = new Map<string, { last: any; unread: number }>();
   for (const m of dmRows ?? []) {
     const other = m.sender_id === user.id ? m.receiver_id : m.sender_id;
     if (!other) continue;
@@ -60,19 +78,17 @@ export const GET = withAuth(async (_req, _ctx, user) => {
         unread:
           m.receiver_id === user.id && m.sender_id !== user.id && m.is_read === false ? 1 : 0,
       });
-    } else {
-      if (m.receiver_id === user.id && m.sender_id !== user.id && m.is_read === false) {
-        slot.unread += 1;
-      }
+    } else if (m.receiver_id === user.id && m.sender_id !== user.id && m.is_read === false) {
+      slot.unread += 1;
     }
   }
 
   const otherIds = Array.from(dmByOther.keys());
-  const userMap = new Map<string, { id: string; name: string; role: string }>();
+  const userMap = new Map<string, { id: string; name: string; role: string; profile_photo_url: string | null }>();
   if (otherIds.length > 0) {
     const { data: users } = await supabaseAdmin
       .from("users")
-      .select("id, name, role")
+      .select("id, name, role, profile_photo_url")
       .in("id", otherIds);
     (users ?? []).forEach((u: any) => userMap.set(u.id, u));
   }
@@ -81,13 +97,17 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   dmByOther.forEach((v, otherId) => {
     const u = userMap.get(otherId);
     if (!u) return;
+    const st = stateMap.get(`dm:${otherId}`);
     dmItems.push({
       type: "dm",
       id: otherId,
       name: u.name,
+      profile_photo_url: u.profile_photo_url ?? null,
       last_message: previewFrom(v.last),
       last_time: v.last.created_at,
       unread_count: v.unread,
+      pinned_at: st?.pinned_at ?? null,
+      archived_at: st?.archived_at ?? null,
     });
   });
 
@@ -143,6 +163,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
 
     for (const g of myGroups) {
       const last = lastPerGroup.get(g.id);
+      const st = stateMap.get(`group:${g.id}`);
       groupItems.push({
         type: "group",
         id: g.id,
@@ -151,15 +172,33 @@ export const GET = withAuth(async (_req, _ctx, user) => {
         last_message: last ? previewFrom(last) : "",
         last_time: last ? last.created_at : g.created_at,
         unread_count: unreadPerGroup.get(g.id) ?? 0,
+        pinned_at: st?.pinned_at ?? null,
+        archived_at: st?.archived_at ?? null,
       });
     }
   }
 
-  const all = [...dmItems, ...groupItems].sort((a, b) => {
+  // Filter berdasarkan arsip/tidak
+  const all = [...dmItems, ...groupItems].filter((c) =>
+    wantArchived ? !!c.archived_at : !c.archived_at
+  );
+
+  // Sort: pin dulu, lalu last_time desc. Di dalam pin: pinned_at desc.
+  all.sort((a, b) => {
+    const pa = a.pinned_at ? new Date(a.pinned_at).getTime() : 0;
+    const pb = b.pinned_at ? new Date(b.pinned_at).getTime() : 0;
+    if (pa !== pb) return pb - pa;
     const ta = a.last_time ? new Date(a.last_time).getTime() : 0;
     const tb = b.last_time ? new Date(b.last_time).getTime() : 0;
     return tb - ta;
   });
 
-  return NextResponse.json({ success: true, conversations: all });
+  // Hitung jumlah arsip (buat badge di sidebar)
+  const archivedCount = [...dmItems, ...groupItems].filter((c) => !!c.archived_at).length;
+
+  return NextResponse.json({
+    success: true,
+    conversations: all,
+    archived_count: archivedCount,
+  });
 });

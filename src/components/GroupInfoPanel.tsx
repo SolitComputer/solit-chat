@@ -19,15 +19,17 @@ export type GroupMember = {
   joined_at: string;
   name: string;
   user_role: string;
+  profile_photo_url?: string | null;
 };
 
-type U = { id: string; name: string; role: string };
+type U = { id: string; name: string; role: string; profile_photo_url?: string | null };
 
 type Props = {
   group: GroupDetail;
   members: GroupMember[];
   me: string | null;
   isOwner: boolean;
+  initialMode?: "view" | "add";
   onClose: () => void;
   onChanged: () => void;
   onLeftOrDissolved: () => void;
@@ -38,11 +40,12 @@ export default function GroupInfoPanel({
   members,
   me,
   isOwner,
+  initialMode = "view",
   onClose,
   onChanged,
   onLeftOrDissolved,
 }: Props) {
-  const [mode, setMode] = useState<"view" | "rename" | "add">("view");
+  const [mode, setMode] = useState<"view" | "rename" | "add">(initialMode);
   const [newName, setNewName] = useState(group.name);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -167,7 +170,7 @@ export default function GroupInfoPanel({
 
         {/* Header */}
         <div className="px-4 py-5 flex flex-col items-center bg-slate-100 border-b">
-          <Avatar id={`group:${group.id}`} name={group.name} size={84} />
+          <Avatar id={`group:${group.id}`} name={group.name} size={84} shape="square" />
           {mode === "rename" ? (
             <div className="w-full mt-3">
               <input
@@ -251,7 +254,7 @@ export default function GroupInfoPanel({
                 const isMe = m.user_id === me;
                 return (
                   <div key={m.user_id} className="flex items-center gap-3 px-4 py-2.5">
-                    <Avatar id={m.user_id} name={m.name} size={40} />
+                    <Avatar id={m.user_id} name={m.name} photoUrl={m.profile_photo_url ?? null} size={40} />
                     <div className="flex-1 min-w-0">
                       <div className="font-medium text-sm truncate">
                         {m.name} {isMe && <span className="text-gray-400 font-normal">(Kamu)</span>}
@@ -322,7 +325,7 @@ export default function GroupInfoPanel({
                     }
                     className="w-4 h-4 accent-[#0e7490]"
                   />
-                  <Avatar id={u.id} name={u.name} size={36} />
+                  <Avatar id={u.id} name={u.name} photoUrl={u.profile_photo_url ?? null} size={36} />
                   <div className="flex-1 min-w-0">
                     <div className="font-medium text-sm truncate">{u.name}</div>
                     <div className="text-xs text-gray-500 truncate">{u.role}</div>

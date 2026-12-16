@@ -27,7 +27,7 @@ async function fetchDetail(groupId: string) {
   const { data: rows } = await supabaseAdmin
     .from("chat_group_members")
     .select(
-      "user_id, role, joined_at, users!chat_group_members_user_id_fkey(id,name,role)"
+      "user_id, role, joined_at, users!chat_group_members_user_id_fkey(id,name,role,profile_photo_url)"
     )
     .eq("group_id", groupId);
 
@@ -37,6 +37,7 @@ async function fetchDetail(groupId: string) {
     joined_at: r.joined_at,
     name: r.users?.name ?? "—",
     user_role: r.users?.role ?? "",
+    profile_photo_url: r.users?.profile_photo_url ?? null,
   }));
   return { group, members };
 }

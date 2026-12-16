@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 
 const SELECT =
   "id, group_id, sender_id, sender_name, sender_role, content, reply_to_id, " +
-  "is_deleted, edited_at, created_at, pinned_at, poll_id, " +
+  "is_deleted, edited_at, created_at, pinned_at, poll_id, attachment_duration, " +
   "attachment_url, attachment_type, attachment_name, attachment_size";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -30,7 +30,26 @@ async function memberIds(groupId: string): Promise<string[]> {
   return (data ?? []).map((r: any) => r.user_id);
 }
 
-// GET /api/groups/[id]/messages — pesan grup + read_count per pesan + member_count + poll.
+async function attachSenderPhotos<T extends { sender_id?: string | null }>(
+  rows: T[]
+): Promise<Array<T & { sender_photo_url?: string | null }>> {
+  const ids = Array.from(
+    new Set(rows.map((r) => r.sender_id).filter((x): x is string => !!x))
+  );
+  if (ids.length === 0) return rows.map((r) => ({ ...r, sender_photo_url: null }));
+  const { data } = await supabaseAdmin
+    .from("users")
+    .select("id, profile_photo_url")
+    .in("id", ids);
+  const map = new Map<string, string | null>();
+  (data ?? []).forEach((u: any) => map.set(u.id, u.profile_photo_url ?? null));
+  return rows.map((r) => ({
+    ...r,
+    sender_photo_url: r.sender_id ? map.get(r.sender_id) ?? null : null,
+  }));
+}
+
+// GET /api/groups/[id]/messages
 export const GET = withAuth(async (req, ctx, user) => {
   const { id } = (await ctx.params) as { id: string };
   if (!UUID.test(id)) {
@@ -71,7 +90,8 @@ export const GET = withAuth(async (req, ctx, user) => {
 
   const withSigned = await attachSignedUrls((msgs ?? []) as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);
-  const withCounts = withPolls.map((m: any) => ({
+  const withPhotos = await attachSenderPhotos(withPolls as any[]);
+  const withCounts = withPhotos.map((m: any) => ({
     ...m,
     read_count: readCount.get(m.id) ?? 0,
   }));
@@ -84,7 +104,7 @@ export const GET = withAuth(async (req, ctx, user) => {
   });
 });
 
-// POST /api/groups/[id]/messages — kirim pesan grup.
+// POST /api/groups/[id]/messages
 export const POST = withAuth(async (req, ctx, user) => {
   const { id } = (await ctx.params) as { id: string };
   if (!UUID.test(id)) {
@@ -114,6 +134,10 @@ export const POST = withAuth(async (req, ctx, user) => {
     attachment_url && typeof body?.attachment_name === "string" ? body.attachment_name : null;
   const attachment_size: number | null =
     attachment_url && typeof body?.attachment_size === "number" ? body.attachment_size : null;
+  const attachment_duration: number | null =
+    attachment_url && typeof body?.attachment_duration === "number"
+      ? Math.max(0, Math.round(body.attachment_duration))
+      : null;
 
   if (!text && !attachment_url && !poll_id) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
@@ -136,6 +160,7 @@ export const POST = withAuth(async (req, ctx, user) => {
       attachment_type,
       attachment_name,
       attachment_size,
+      attachment_duration,
     })
     .select(SELECT)
     .single();
@@ -146,9 +171,10 @@ export const POST = withAuth(async (req, ctx, user) => {
   const ids = await memberIds(id);
   const [withSigned] = await attachSignedUrls([data as any]);
   const [withPoll] = await attachPolls([withSigned as any], user.id);
+  const [withPhoto] = await attachSenderPhotos([withPoll as any]);
   return NextResponse.json({
     success: true,
-    message: { ...withPoll, read_count: 0 },
+    message: { ...withPhoto, read_count: 0 },
     member_count: ids.length,
     member_ids: ids,
   });

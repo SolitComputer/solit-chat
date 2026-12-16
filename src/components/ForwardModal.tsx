@@ -6,6 +6,7 @@ type Conv = {
   type: "dm" | "group";
   id: string;
   name: string;
+  profile_photo_url?: string | null;
 };
 
 type Payload = {
@@ -14,6 +15,7 @@ type Payload = {
   attachment_type: string | null;
   attachment_name: string | null;
   attachment_size: number | null;
+  attachment_duration?: number | null;
   poll_id: string | null;
 };
 
@@ -59,6 +61,8 @@ export default function ForwardModal({ payloads, onClose, onDone }: Props) {
             body.attachment_type = p.attachment_type;
             body.attachment_name = p.attachment_name;
             body.attachment_size = p.attachment_size;
+            if (typeof p.attachment_duration === "number")
+              body.attachment_duration = p.attachment_duration;
           }
           if (p.poll_id) body.poll_id = p.poll_id;
           if (type === "dm") body.receiver_id = id;
@@ -123,7 +127,13 @@ export default function ForwardModal({ payloads, onClose, onDone }: Props) {
                   onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.checked }))}
                   className="w-4 h-4 accent-[#0e7490]"
                 />
-                <Avatar id={`${c.type}:${c.id}`} name={c.name} size={36} />
+                <Avatar
+                  id={c.type === "dm" ? c.id : `group:${c.id}`}
+                  name={c.name}
+                  photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : null}
+                  size={36}
+                  shape={c.type === "group" ? "square" : "circle"}
+                />
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium truncate">{c.name}</div>
                   <div className="text-xs text-slate-500">

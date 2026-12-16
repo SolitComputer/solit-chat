@@ -1,6 +1,7 @@
 "use client";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import AttachmentView from "@/components/AttachmentView";
+import Avatar from "@/components/Avatar";
 import PollView from "@/components/PollView";
 import Ticks from "@/components/Ticks";
 import { avatarColor } from "@/lib/avatar";
@@ -17,11 +18,18 @@ type Props = {
   replyTo?: BubbleMsg | null;
   selectMode: boolean;
   selected: boolean;
+  highlight?: boolean; // hit search
+  isTouch?: boolean;
   onToggleSelect: () => void;
   onOpenMenu: (x: number, y: number) => void;
+  onLongPressSelect?: () => void; // mobile: tekan lama → masuk select mode
+  onSwipeReply?: () => void; // mobile: geser → reply
   onJumpReply?: (id: string) => void;
   onPollUpdate: (poll: Poll) => void;
 };
+
+const SWIPE_TRIGGER = 60;
+const SWIPE_MAX = 90;
 
 export default function MessageBubble({
   msg,
@@ -32,31 +40,45 @@ export default function MessageBubble({
   replyTo,
   selectMode,
   selected,
+  highlight,
+  isTouch,
   onToggleSelect,
   onOpenMenu,
+  onLongPressSelect,
+  onSwipeReply,
   onJumpReply,
   onPollUpdate,
 }: Props) {
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const moved = useRef(false);
+  const startX = useRef(0);
+  const startY = useRef(0);
+  const [dragX, setDragX] = useState(0);
+  const swipeLocked = useRef(false);
 
   function onContextMenu(e: React.MouseEvent) {
+    // Desktop (mouse) → popup context-menu klik-kanan.
     e.preventDefault();
-    if (selectMode) return;
+    if (selectMode || isTouch) return;
     onOpenMenu(e.clientX, e.clientY);
   }
   function onTouchStart(e: React.TouchEvent) {
-    if (selectMode) return;
     moved.current = false;
+    swipeLocked.current = false;
     const t = e.touches[0];
-    const x = t.clientX;
-    const y = t.clientY;
+    startX.current = t.clientX;
+    startY.current = t.clientY;
+    if (selectMode) return;
     longPressRef.current = setTimeout(() => {
-      if (!moved.current) {
+      if (!moved.current && !swipeLocked.current) {
         if (typeof navigator !== "undefined" && "vibrate" in navigator) {
           try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
         }
-        onOpenMenu(x, y);
+        if (isTouch && onLongPressSelect) {
+          onLongPressSelect();
+        } else {
+          onOpenMenu(startX.current, startY.current);
+        }
       }
     }, 450);
   }
@@ -66,9 +88,35 @@ export default function MessageBubble({
       longPressRef.current = null;
     }
   }
-  function onTouchMove() {
-    moved.current = true;
+  function onTouchMove(e: React.TouchEvent) {
+    const t = e.touches[0];
+    const dx = t.clientX - startX.current;
+    const dy = t.clientY - startY.current;
+    // Deteksi gerakan apapun — batal long-press
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+      moved.current = true;
+      clearLong();
+    }
+    // Swipe horizontal murni + arah kanan positif (ke dalam) → reply gesture.
+    // Buat outgoing bubble (mine), swipe KIRI; buat incoming (!mine), swipe KANAN.
+    if (!selectMode && onSwipeReply && !swipeLocked.current) {
+      if (Math.abs(dx) > Math.abs(dy) * 1.5) {
+        const effective = mine ? -dx : dx;
+        if (effective > 10) {
+          setDragX(Math.min(effective, SWIPE_MAX));
+        } else {
+          setDragX(0);
+        }
+      }
+    }
+  }
+  function onTouchEnd() {
     clearLong();
+    if (dragX >= SWIPE_TRIGGER && onSwipeReply) {
+      swipeLocked.current = true;
+      onSwipeReply();
+    }
+    setDragX(0);
   }
 
   function onClick() {
@@ -94,14 +142,44 @@ export default function MessageBubble({
     : "bg-white text-slate-900";
   const bubbleClass = `relative max-w-[78%] rounded-xl px-2 py-1.5 text-[14px] shadow-sm ring-1 ${
     mine ? "ring-cyan-100" : "ring-slate-200"
-  } ${bubbleBase} ${selected ? "ring-2 ring-[#0891b2]" : ""}`;
+  } ${bubbleBase} ${selected ? "ring-2 ring-[#0891b2]" : ""} ${
+    highlight ? "ring-2 ring-amber-400 bg-amber-50/80" : ""
+  }`;
+
+  const translateX = mine ? -dragX : dragX;
+  const swipeIntent = dragX >= SWIPE_TRIGGER;
 
   return (
     <div
       id={`msg-${msg.id}`}
-      className={`flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20`}
+      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20`}
       onClick={onClick}
     >
+      {/* Swipe hint icon */}
+      {dragX > 0 && (
+        <div
+          className={`absolute top-1/2 -translate-y-1/2 ${
+            mine ? "right-1" : "left-1"
+          } w-8 h-8 rounded-full bg-[#0e7490] text-white flex items-center justify-center transition-opacity`}
+          style={{ opacity: Math.min(1, dragX / SWIPE_TRIGGER) }}
+          aria-hidden
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={swipeIntent ? 3 : 2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="9 17 4 12 9 7" />
+            <path d="M20 18v-2a4 4 0 00-4-4H4" />
+          </svg>
+        </div>
+      )}
+
       {selectMode && (
         <input
           type="checkbox"
@@ -111,13 +189,27 @@ export default function MessageBubble({
           onClick={(e) => e.stopPropagation()}
         />
       )}
+      {conv === "group" && !mine && (
+        <div className="mb-0.5 shrink-0" style={{ visibility: showSender ? "visible" : "hidden" }}>
+          <Avatar
+            id={msg.sender_id}
+            name={msg.sender_name ?? "—"}
+            photoUrl={msg.sender_photo_url ?? null}
+            size={28}
+          />
+        </div>
+      )}
       <div
         className={bubbleClass}
         onContextMenu={onContextMenu}
         onTouchStart={onTouchStart}
-        onTouchEnd={clearLong}
-        onTouchCancel={clearLong}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
         onTouchMove={onTouchMove}
+        style={{
+          transform: `translateX(${translateX}px)`,
+          transition: dragX === 0 ? "transform 160ms ease-out" : "none",
+        }}
       >
         {msg.pinned_at && !msg.is_deleted && (
           <div
@@ -165,6 +257,8 @@ export default function MessageBubble({
                       ? "🎬 Video"
                       : replyTo.attachment_type === "gif"
                       ? "🖼️ GIF"
+                      : replyTo.attachment_type === "voice"
+                      ? "🎙️ Pesan Suara"
                       : replyTo.attachment_type
                       ? `📎 ${replyTo.attachment_name ?? "Lampiran"}`
                       : replyTo.poll_id
@@ -186,6 +280,7 @@ export default function MessageBubble({
                 type={msg.attachment_type}
                 name={msg.attachment_name}
                 size={msg.attachment_size}
+                duration={msg.attachment_duration}
                 tone={mine ? "out" : "in"}
               />
             )}

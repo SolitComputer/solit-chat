@@ -30,23 +30,24 @@ export function formatConvTime(iso: string | null): string {
 export function formatDateSeparator(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
+  const full = d.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
-  if (sameDay) return "Hari ini";
+  if (sameDay) return `Hari Ini · ${full}`;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   const isYesterday =
     d.getFullYear() === yesterday.getFullYear() &&
     d.getMonth() === yesterday.getMonth() &&
     d.getDate() === yesterday.getDate();
-  if (isYesterday) return "Kemarin";
-  return d.toLocaleDateString("id-ID", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  });
+  if (isYesterday) return `Kemarin · ${full}`;
+  return full;
 }
 
 export function sameDay(aIso: string, bIso: string): boolean {

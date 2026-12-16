@@ -6,6 +6,7 @@ export type BubbleMsg = {
   sender_id: string;
   sender_name?: string;
   sender_role?: string;
+  sender_photo_url?: string | null; // grup: foto profil pengirim
   content: string;
   reply_to_id?: string | null;
   pinned_at?: string | null;
@@ -16,6 +17,7 @@ export type BubbleMsg = {
   attachment_type: string | null;
   attachment_name: string | null;
   attachment_size: number | null;
+  attachment_duration?: number | null; // detik, buat voice note
   attachment_signed_url?: string | null;
   poll_id?: string | null;
   poll?: Poll | null;

@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 
 const SELECT =
   "id, sender_id, receiver_id, content, is_read, is_deleted, edited_at, created_at, " +
-  "attachment_url, attachment_type, attachment_name, attachment_size, " +
+  "attachment_url, attachment_type, attachment_name, attachment_size, attachment_duration, " +
   "reply_to_id, pinned_at, poll_id";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -77,6 +77,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
     attachment_type,
     attachment_name,
     attachment_size,
+    attachment_duration,
     reply_to_id,
     poll_id,
   } = body ?? {};
@@ -105,6 +106,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
     insertBody.attachment_name = attachment_name ?? null;
     insertBody.attachment_size =
       typeof attachment_size === "number" ? attachment_size : null;
+    if (typeof attachment_duration === "number") {
+      insertBody.attachment_duration = Math.max(0, Math.round(attachment_duration));
+    }
   }
   if (typeof reply_to_id === "string" && UUID.test(reply_to_id)) {
     insertBody.reply_to_id = reply_to_id;

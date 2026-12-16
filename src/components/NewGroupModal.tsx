@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Avatar from "@/components/Avatar";
 
-type U = { id: string; name: string; role: string };
+type U = { id: string; name: string; role: string; profile_photo_url?: string | null };
 
 type Props = {
   onClose: () => void;
@@ -129,7 +129,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                       }
                       className="w-4 h-4 accent-[#0e7490]"
                     />
-                    <Avatar id={u.id} name={u.name} size={36} />
+                    <Avatar id={u.id} name={u.name} photoUrl={u.profile_photo_url ?? null} size={36} />
                     <div className="flex-1 min-w-0">
                       <div className="font-medium text-sm truncate">{u.name}</div>
                       <div className="text-xs text-gray-500 truncate">{u.role}</div>
@@ -202,7 +202,7 @@ export default function NewGroupModal({ onClose, onCreated }: Props) {
                         key={uid}
                         className="flex items-center gap-1.5 bg-gray-100 rounded-full pl-1 pr-2 py-1"
                       >
-                        <Avatar id={u.id} name={u.name} size={22} />
+                        <Avatar id={u.id} name={u.name} photoUrl={u.profile_photo_url ?? null} size={22} />
                         <span className="text-xs">{u.name}</span>
                         <button
                           type="button"

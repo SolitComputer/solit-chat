@@ -3,15 +3,18 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import AttachPopup from "@/components/AttachPopup";
 import GifPicker, { GifItem } from "@/components/GifPicker";
 import PollModal from "@/components/PollModal";
+import VoiceRecorder from "@/components/VoiceRecorder";
 import { formatBytes } from "@/lib/format";
+import { useIsTouch } from "@/lib/useIsTouch";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import { avatarColor } from "@/lib/avatar";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
-  type: "image" | "file" | "video" | "gif";
+  type: "image" | "file" | "video" | "gif" | "voice";
   name: string;
   size: number;
+  duration?: number; // detik — khusus voice
 };
 
 export type ComposerHandle = {
@@ -54,12 +57,20 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [showAttach, setShowAttach] = useState(false);
   const [showGif, setShowGif] = useState(false);
   const [showPoll, setShowPoll] = useState(false);
+  const [recording, setRecording] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
-  // Enter edit mode → pre-fill text
+  const isTouch = useIsTouch();
+  // Di HP keyboard JANGAN naik otomatis — user harus tap input dulu.
+  const focusDesktop = () => {
+    if (!isTouch) textRef.current?.focus();
+  };
+
+  // Enter edit mode → pre-fill text (edit tetap fokus biar langsung bisa ngetik,
+  // bahkan di HP — tapi edit biasanya dipicu dari action bar manual).
   useEffect(() => {
     if (editing) {
       setText(editing.content ?? "");
@@ -67,15 +78,16 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
       setErr(null);
-      textRef.current?.focus();
+      focusDesktop();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing?.id]);
 
-  // Auto-focus on mount & reply context change
+  // Auto-focus on mount & reply context change — DESKTOP ONLY
   useEffect(() => {
-    if (!disabled) textRef.current?.focus();
-  }, [disabled, replyTo?.id]);
+    if (!disabled) focusDesktop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled, replyTo?.id, isTouch]);
 
   useImperativeHandle(ref, () => ({
     focus: () => textRef.current?.focus(),
@@ -130,7 +142,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       } finally {
         setSending(false);
       }
-      textRef.current?.focus();
+      focusDesktop();
       return;
     }
 
@@ -176,7 +188,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     } finally {
       setSending(false);
     }
-    textRef.current?.focus();
+    focusDesktop();
   }
 
   async function sendGif(g: GifItem) {
@@ -194,7 +206,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setErr(e?.message || "Gagal kirim GIF");
     } finally {
       setSending(false);
-      textRef.current?.focus();
+      focusDesktop();
     }
   }
 
@@ -208,7 +220,42 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setErr(e?.message || "Gagal kirim polling");
     } finally {
       setSending(false);
-      textRef.current?.focus();
+      focusDesktop();
+    }
+  }
+
+  async function sendVoice(f: File, durationSec: number) {
+    setRecording(false);
+    setUploading(true);
+    setErr(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      const r = await fetch("/api/upload", { method: "POST", body: fd });
+      const d = await r.json();
+      if (!d.success) {
+        setErr(d.message || "Upload gagal");
+        return;
+      }
+      setUploading(false);
+      setSending(true);
+      await onSend(
+        "",
+        {
+          url: d.path,
+          type: "voice",
+          name: f.name,
+          size: f.size,
+          duration: durationSec,
+        },
+        null
+      );
+    } catch (e: any) {
+      setErr(e?.message || "Gagal kirim voice note");
+    } finally {
+      setUploading(false);
+      setSending(false);
+      focusDesktop();
     }
   }
 
@@ -301,6 +348,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         <div className="mb-2 text-xs text-red-600 bg-red-50 rounded px-2 py-1">{err}</div>
       )}
 
+      {recording ? (
+        <VoiceRecorder
+          onCancel={() => setRecording(false)}
+          onDone={sendVoice}
+        />
+      ) : (
       <div className="flex items-end gap-1.5 relative">
         {/* Attach popup button */}
         {!editing && (
@@ -363,27 +416,43 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           className="flex-1 bg-white rounded-2xl px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] shadow-sm disabled:opacity-60 ring-1 ring-slate-200 focus:ring-[#0e7490]/40"
         />
 
-        <button
-          type="button"
-          onClick={handleSend}
-          disabled={busy || (editing ? !text.trim() : !text.trim() && !file)}
-          className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] hover:bg-[#0e7490] text-white flex items-center justify-center disabled:opacity-40 shadow-sm"
-          title={editing ? "Simpan" : "Kirim"}
-          aria-label={editing ? "Simpan" : "Kirim"}
-        >
-          {uploading ? (
-            <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-          ) : editing ? (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
+        {!editing && !text.trim() && !file ? (
+          <button
+            type="button"
+            onClick={() => setRecording(true)}
+            disabled={busy}
+            className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] hover:bg-[#0e7490] text-white flex items-center justify-center disabled:opacity-40 shadow-sm"
+            title="Rekam voice note"
+            aria-label="Rekam voice note"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-3.08A7 7 0 0019 11h-2z" />
             </svg>
-          ) : (
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-            </svg>
-          )}
-        </button>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleSend}
+            disabled={busy || (editing ? !text.trim() : !text.trim() && !file)}
+            className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] hover:bg-[#0e7490] text-white flex items-center justify-center disabled:opacity-40 shadow-sm"
+            title={editing ? "Simpan" : "Kirim"}
+            aria-label={editing ? "Simpan" : "Kirim"}
+          >
+            {uploading ? (
+              <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            ) : editing ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            ) : (
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+              </svg>
+            )}
+          </button>
+        )}
       </div>
+      )}
 
       {showGif && <GifPicker onPick={sendGif} onClose={() => setShowGif(false)} />}
       {showPoll && <PollModal onCreated={sendPoll} onClose={() => setShowPoll(false)} />}

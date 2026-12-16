@@ -8,19 +8,31 @@ import MessageBubble from "@/components/MessageBubble";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
 import PinnedBanner from "@/components/PinnedBanner";
+import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
+import InRoomSearch from "@/components/InRoomSearch";
+import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfoPanel";
 import { getSupabaseClient } from "@/lib/supabaseClient";
 import { groupTopic, userTopic } from "@/lib/topics";
 import { pingTopic } from "@/lib/clientBroadcast";
-import { formatDateSeparator, sameDay } from "@/lib/format";
+import { formatDateSeparator } from "@/lib/format";
 import { isAdmin as isAdminHelper } from "@/lib/isAdmin";
+import { useIsTouch } from "@/lib/useIsTouch";
+import { useMobileBackToHome } from "@/lib/useMobileBack";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
 import type { AuthUser } from "@/lib/auth";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
+function dayKey(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
 export default function GroupRoom({ groupId }: { groupId: string }) {
   const router = useRouter();
+  const isTouch = useIsTouch();
+  useMobileBackToHome();
   const [meUser, setMeUser] = useState<AuthUser | null>(null);
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [members, setMembers] = useState<GroupMember[]>([]);
@@ -28,7 +40,12 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [messages, setMessages] = useState<BubbleMsg[]>([]);
   const [loading, setLoading] = useState(true);
   const [showInfo, setShowInfo] = useState(false);
+  const [infoInitialMode, setInfoInitialMode] = useState<"view" | "add">("view");
   const [notMember, setNotMember] = useState(false);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQ, setSearchQ] = useState("");
+  const [searchIdx, setSearchIdx] = useState(0);
 
   const [replyTo, setReplyTo] = useState<BubbleMsg | null>(null);
   const [editing, setEditing] = useState<BubbleMsg | null>(null);
@@ -38,7 +55,10 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
 
+  const [atBottom, setAtBottom] = useState(true);
+
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const subscribedRef = useRef(false);
@@ -68,9 +88,24 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     }
   }, [groupId]);
 
+  const markReadAndBroadcast = useCallback(
+    async (currentMe: string | null, currentMembers: GroupMember[]) => {
+      await fetch(`/api/groups/${groupId}/read`, { method: "POST" });
+      if (currentMe) {
+        pingTopic(groupTopic(groupId), "read", { by: currentMe });
+        pingTopic(userTopic(currentMe), "inbox", { by: currentMe });
+        currentMembers.forEach((m) => {
+          if (m.user_id !== currentMe)
+            pingTopic(userTopic(m.user_id), "inbox", { by: currentMe });
+        });
+      }
+    },
+    [groupId]
+  );
+
   const markRead = useCallback(async () => {
-    await fetch(`/api/groups/${groupId}/read`, { method: "POST" });
-  }, [groupId]);
+    await markReadAndBroadcast(me, members);
+  }, [markReadAndBroadcast, me, members]);
 
   useEffect(() => {
     fetch("/api/me")
@@ -120,24 +155,23 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
-  // Setelah load: broadcast read & inbox
-  useEffect(() => {
-    if (!me || loading) return;
-    pingTopic(groupTopic(groupId), "read", { by: me });
-    pingTopic(userTopic(me), "inbox", { by: me });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading]);
+  // Broadcast "read" sekarang dilakukan dari dalam markRead() tiap kali dipanggil
+  // (setelah initial load + setelah tiap pesan baru masuk ke room terbuka).
 
   function roomBroadcast(event: string) {
+    if (!me) return;
     const ch = channelRef.current;
+    const payload = { by: me };
+    const topic = groupTopic(groupId);
     if (ch && subscribedRef.current) {
-      try {
-        ch.send({ type: "broadcast", event, payload: { by: me } });
-      } catch {
-        /* silent */
-      }
-    } else if (me) {
-      pingTopic(groupTopic(groupId), event, { by: me });
+      Promise.resolve()
+        .then(() => ch.send({ type: "broadcast", event, payload }))
+        .then((res: unknown) => {
+          if (res !== "ok") pingTopic(topic, event, payload);
+        })
+        .catch(() => pingTopic(topic, event, payload));
+    } else {
+      pingTopic(topic, event, payload);
     }
   }
 
@@ -160,6 +194,90 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     [messages]
   );
 
+  const searchHits = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    if (!q) return [] as string[];
+    return messages
+      .filter((m) => !m.is_deleted && (
+        (m.content ?? "").toLowerCase().includes(q) ||
+        (m.sender_name ?? "").toLowerCase().includes(q) ||
+        (m.attachment_name ?? "").toLowerCase().includes(q)
+      ))
+      .map((m) => m.id);
+  }, [messages, searchQ]);
+
+  useEffect(() => {
+    if (searchIdx >= searchHits.length) setSearchIdx(0);
+  }, [searchHits.length, searchIdx]);
+
+  useEffect(() => {
+    if (!searchOpen || searchHits.length === 0) return;
+    const id = searchHits[searchIdx];
+    const el = document.getElementById(`msg-${id}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [searchOpen, searchIdx, searchHits]);
+
+  const highlightSet = useMemo(() => new Set(searchHits), [searchHits]);
+
+  async function doLeaveGroup() {
+    if (!confirm("Keluar dari grup ini?")) return;
+    const r = await fetch(`/api/groups/${groupId}`, { method: "DELETE" });
+    const d = await r.json();
+    if (d.success) {
+      roomBroadcast("members");
+      inboxPingAll();
+      router.push("/");
+    }
+  }
+
+  function headerMenuItems(): HeaderMenuItem[] {
+    const isGroupOwner = group ? (group.created_by === me || group.my_role === "owner") : false;
+    const items: HeaderMenuItem[] = [];
+    if (isGroupOwner) {
+      items.push({
+        key: "add",
+        label: "Tambah Anggota",
+        onClick: () => {
+          setInfoInitialMode("add");
+          setShowInfo(true);
+        },
+      });
+    }
+    items.push({
+      key: "info",
+      label: "Info Grup",
+      onClick: () => {
+        setInfoInitialMode("view");
+        setShowInfo(true);
+      },
+    });
+    items.push({
+      key: "search",
+      label: "Cari",
+      onClick: () => setSearchOpen(true),
+    });
+    items.push({
+      key: "select",
+      label: "Pilih Pesan",
+      onClick: () => {
+        setSelectMode(true);
+        setSelected({});
+      },
+    });
+    items.push({
+      key: "close",
+      label: "Tutup Chat",
+      onClick: () => router.push("/"),
+    });
+    items.push({
+      key: "leave",
+      label: isGroupOwner && group?.created_by === me ? "Bubarkan Grup" : "Keluar Grup",
+      danger: true,
+      onClick: doLeaveGroup,
+    });
+    return items;
+  }
+
   async function send(
     text: string,
     attachment: OutgoingAttachment | null,
@@ -171,6 +289,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       body.attachment_type = attachment.type;
       body.attachment_name = attachment.name;
       body.attachment_size = attachment.size;
+      if (typeof attachment.duration === "number") body.attachment_duration = attachment.duration;
     }
     if (pollId) body.poll_id = pollId;
     if (replyTo) body.reply_to_id = replyTo.id;
@@ -244,6 +363,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         attachment_type: m.attachment_type,
         attachment_name: m.attachment_name,
         attachment_size: m.attachment_size,
+        attachment_duration: m.attachment_duration ?? null,
         poll_id: m.poll_id ?? null,
       }));
     setForwardPayload(payloads);
@@ -313,6 +433,69 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   }, [group, me]);
 
   const selectedIds = Object.keys(selected).filter((k) => selected[k]);
+  const selectedMsgs = selectedIds
+    .map((id) => messageMap.get(id))
+    .filter(Boolean) as BubbleMsg[];
+
+  const groupedMsgs = useMemo(() => {
+    const out: Array<{ key: string; dateIso: string; items: BubbleMsg[] }> = [];
+    for (const m of messages) {
+      const key = dayKey(m.created_at);
+      const last = out[out.length - 1];
+      if (last && last.key === key) last.items.push(m);
+      else out.push({ key, dateIso: m.created_at, items: [m] });
+    }
+    return out;
+  }, [messages]);
+
+  function scrollToBottom() {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }
+  function handleScroll() {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setAtBottom(dist < 120);
+  }
+
+  function handleSelectAction(action: SelectAction) {
+    if (selectedMsgs.length === 0) return;
+    const amAdmin = meUser ? isAdminHelper(meUser) : false;
+    if (action === "reply" && selectedMsgs.length === 1) {
+      setReplyTo(selectedMsgs[0]);
+      setSelectMode(false);
+      setSelected({});
+    } else if (action === "copy" && selectedMsgs.length === 1) {
+      doCopy(selectedMsgs[0]);
+      setSelectMode(false);
+      setSelected({});
+    } else if (action === "forward") {
+      openForward(selectedMsgs);
+    } else if ((action === "pin" || action === "unpin") && selectedMsgs.length === 1) {
+      doPinToggle(selectedMsgs[0]);
+      setSelectMode(false);
+      setSelected({});
+    } else if (action === "edit" && selectedMsgs.length === 1) {
+      setEditing(selectedMsgs[0]);
+      setReplyTo(null);
+      setSelectMode(false);
+      setSelected({});
+    } else if (action === "delete") {
+      doDelete(
+        selectedMsgs
+          .filter((m) => m.sender_id === me || amAdmin)
+          .map((m) => m.id)
+      );
+    }
+  }
+
+  const singleSel = selectedMsgs.length === 1 ? selectedMsgs[0] : null;
+  const amAdminSel = meUser ? isAdminHelper(meUser) : false;
+  const allDeletable =
+    selectedMsgs.length > 0 &&
+    selectedMsgs.every(
+      (m) => !m.is_deleted && (m.sender_id === me || amAdminSel)
+    );
 
   if (notMember) {
     return (
@@ -328,36 +511,91 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     );
   }
 
+  const mobileSelectMode = isTouch && selectMode && selectedMsgs.length > 0;
+
   return (
-    <div className="flex flex-col h-full bg-slate-100">
-      <div className="bg-[#0f172a] text-white px-3 py-2 flex items-center gap-3 shrink-0 shadow-sm">
-        <Link
-          href="/"
-          className="md:hidden w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"
-          title="Kembali"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="15 18 9 12 15 6" />
-          </svg>
-        </Link>
-        <button
-          type="button"
-          onClick={() => setShowInfo(true)}
-          className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-90"
-        >
-          <Avatar id={`group:${groupId}`} name={group?.name ?? "G"} size={40} />
-          <div className="flex-1 min-w-0">
-            <div className="text-[15px] font-medium truncate">
-              {group?.name ?? "..."}
+    <div className="relative flex flex-col h-full bg-slate-100">
+      {mobileSelectMode ? (
+        <MobileSelectBar
+          count={selectedMsgs.length}
+          canReply={selectedMsgs.length === 1}
+          canCopy={
+            selectedMsgs.length === 1 &&
+            !!(selectedMsgs[0].content || selectedMsgs[0].attachment_name)
+          }
+          canEdit={
+            !!singleSel &&
+            singleSel.sender_id === me &&
+            !singleSel.is_deleted &&
+            !singleSel.attachment_url &&
+            !singleSel.poll_id
+          }
+          canDelete={allDeletable}
+          pinLabel={singleSel ? (singleSel.pinned_at ? "unpin" : "pin") : null}
+          onAction={handleSelectAction}
+          onCancel={() => {
+            setSelectMode(false);
+            setSelected({});
+          }}
+        />
+      ) : (
+        <div className="bg-[#0f172a] text-white px-3 py-2 flex items-center gap-3 shrink-0 shadow-sm">
+          <Link
+            href="/"
+            className="md:hidden w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"
+            title="Kembali"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setInfoInitialMode("view");
+              setShowInfo(true);
+            }}
+            className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-90"
+          >
+            <Avatar id={`group:${groupId}`} name={group?.name ?? "G"} size={40} shape="square" />
+            <div className="flex-1 min-w-0">
+              <div className="text-[15px] font-medium truncate">
+                {group?.name ?? "..."}
+              </div>
+              <div className="text-[11px] text-cyan-200 truncate">
+                {memberCount > 0
+                  ? `${memberCount} anggota · ketuk untuk info`
+                  : "..."}
+              </div>
             </div>
-            <div className="text-[11px] text-cyan-200 truncate">
-              {memberCount > 0
-                ? `${memberCount} anggota · ketuk untuk info`
-                : "..."}
-            </div>
-          </div>
-        </button>
-      </div>
+          </button>
+          <HeaderMenu items={headerMenuItems()} />
+        </div>
+      )}
+
+      {searchOpen && (
+        <InRoomSearch
+          value={searchQ}
+          total={searchHits.length}
+          index={searchHits.length === 0 ? 0 : Math.min(searchIdx, searchHits.length - 1)}
+          onChange={(v) => {
+            setSearchQ(v);
+            setSearchIdx(0);
+          }}
+          onPrev={() =>
+            setSearchIdx((i) =>
+              searchHits.length === 0 ? 0 : (i - 1 + searchHits.length) % searchHits.length
+            )
+          }
+          onNext={() =>
+            setSearchIdx((i) => (searchHits.length === 0 ? 0 : (i + 1) % searchHits.length))
+          }
+          onClose={() => {
+            setSearchOpen(false);
+            setSearchQ("");
+          }}
+        />
+      )}
 
       <PinnedBanner
         pinned={pinned}
@@ -368,7 +606,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         }}
       />
 
-      {selectMode && (
+      {selectMode && !mobileSelectMode && (
         <div className="bg-cyan-50 border-b border-cyan-200 px-3 py-1.5 flex items-center gap-2">
           <button
             type="button"
@@ -415,7 +653,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-1">
+      <div
+        ref={scrollerRef}
+        onScroll={handleScroll}
+        className="relative flex-1 overflow-y-auto px-4 py-3"
+      >
         {loading && (
           <div className="text-center text-xs text-slate-500">Memuat pesan...</div>
         )}
@@ -424,42 +666,66 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             Belum ada pesan di grup ini.
           </div>
         )}
-        {messages.map((m, i) => {
-          const prev = messages[i - 1];
-          const showDate = !prev || !sameDay(prev.created_at, m.created_at);
-          const samePrevSender =
-            prev && prev.sender_id === m.sender_id && sameDay(prev.created_at, m.created_at);
-          const replyToMsg = m.reply_to_id ? messageMap.get(m.reply_to_id) ?? null : null;
-          return (
-            <div key={m.id}>
-              {showDate && (
-                <div className="flex justify-center my-3">
-                  <div className="bg-white/80 text-[11px] text-slate-600 px-2.5 py-1 rounded-md shadow-sm">
-                    {formatDateSeparator(m.created_at)}
-                  </div>
-                </div>
-              )}
-              <MessageBubble
-                msg={m}
-                mine={m.sender_id === me}
-                conv="group"
-                memberCount={memberCount}
-                showSender={!samePrevSender}
-                replyTo={replyToMsg}
-                selectMode={selectMode}
-                selected={!!selected[m.id]}
-                onToggleSelect={() =>
-                  setSelected((p) => ({ ...p, [m.id]: !p[m.id] }))
-                }
-                onOpenMenu={(x, y) => setCtxMenu({ x, y, msg: m })}
-                onJumpReply={jumpTo}
-                onPollUpdate={(p) => onPollUpdate(p, m.id)}
-              />
+        {groupedMsgs.map((g) => (
+          <section key={g.key} className="space-y-1 pb-1">
+            <div className="sticky top-0 z-10 flex justify-center pointer-events-none py-1">
+              <div className="bg-white/90 backdrop-blur text-[11px] text-slate-600 px-2.5 py-1 rounded-md shadow-sm">
+                {formatDateSeparator(g.dateIso)}
+              </div>
             </div>
-          );
-        })}
+            {g.items.map((m, i) => {
+              const prev = i > 0 ? g.items[i - 1] : null;
+              const samePrevSender = !!(prev && prev.sender_id === m.sender_id);
+              const replyToMsg = m.reply_to_id ? messageMap.get(m.reply_to_id) ?? null : null;
+              return (
+                <MessageBubble
+                  key={m.id}
+                  msg={m}
+                  mine={m.sender_id === me}
+                  conv="group"
+                  memberCount={memberCount}
+                  showSender={!samePrevSender}
+                  replyTo={replyToMsg}
+                  selectMode={selectMode}
+                  selected={!!selected[m.id]}
+                  highlight={highlightSet.has(m.id)}
+                  isTouch={isTouch}
+                  onToggleSelect={() =>
+                    setSelected((p) => ({ ...p, [m.id]: !p[m.id] }))
+                  }
+                  onOpenMenu={(x, y) => setCtxMenu({ x, y, msg: m })}
+                  onLongPressSelect={() => {
+                    setSelectMode(true);
+                    setSelected((p) => ({ ...p, [m.id]: true }));
+                  }}
+                  onSwipeReply={() => {
+                    if (m.is_deleted) return;
+                    setReplyTo(m);
+                    setEditing(null);
+                  }}
+                  onJumpReply={jumpTo}
+                  onPollUpdate={(p) => onPollUpdate(p, m.id)}
+                />
+              );
+            })}
+          </section>
+        ))}
         <div ref={bottomRef} />
       </div>
+
+      {!atBottom && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-lg ring-1 ring-slate-200 flex items-center justify-center text-[#0e7490] hover:bg-slate-50"
+          title="Ke pesan terbaru"
+          aria-label="Ke pesan terbaru"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+      )}
 
       <Composer
         ref={composerRef}
@@ -499,7 +765,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           members={members}
           me={me}
           isOwner={isOwner}
-          onClose={() => setShowInfo(false)}
+          initialMode={infoInitialMode}
+          onClose={() => {
+            setShowInfo(false);
+            setInfoInitialMode("view");
+          }}
           onChanged={() => {
             loadDetail();
             loadMessages();

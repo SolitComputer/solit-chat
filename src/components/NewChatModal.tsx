@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Avatar from "@/components/Avatar";
 
-type U = { id: string; name: string; role: string };
+type U = { id: string; name: string; role: string; profile_photo_url?: string | null };
 
 type Props = {
   onClose: () => void;
@@ -73,7 +73,7 @@ export default function NewChatModal({ onClose, onPick }: Props) {
               onClick={() => onPick(u.id)}
               className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 text-left"
             >
-              <Avatar id={u.id} name={u.name} size={40} />
+              <Avatar id={u.id} name={u.name} photoUrl={u.profile_photo_url ?? null} size={40} />
               <div className="flex-1 min-w-0">
                 <div className="font-medium text-sm truncate">{u.name}</div>
                 <div className="text-xs text-gray-500 truncate">{u.role}</div>

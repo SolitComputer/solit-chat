@@ -9,7 +9,9 @@ export type MenuAction =
   | "unpin"
   | "edit"
   | "select"
-  | "delete";
+  | "delete"
+  | "archive"
+  | "unarchive";
 
 export type MenuItem = {
   key: MenuAction;
