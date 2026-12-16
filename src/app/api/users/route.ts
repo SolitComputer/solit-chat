@@ -10,6 +10,8 @@ export const GET = withAuth(async (_req, _ctx, user) => {
     .from("users")
     .select("id, name, role, profile_photo_url")
     .neq("id", user.id)
+    .eq("is_active", true)
+    .is("deleted_at", null)
     .order("name", { ascending: true });
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
