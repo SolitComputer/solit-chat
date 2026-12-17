@@ -22,37 +22,60 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState(0);
   const [dur, setDur] = useState<number>(duration ?? 0);
+  const [err, setErr] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    const a = new Audio(url);
-    audioRef.current = a;
-    const onTime = () => setCur(a.currentTime);
-    const onLoaded = () => {
-      if (Number.isFinite(a.duration) && a.duration > 0) setDur(a.duration);
-    };
-    const onEnd = () => {
-      setPlaying(false);
-      setCur(0);
-    };
-    a.addEventListener("timeupdate", onTime);
-    a.addEventListener("loadedmetadata", onLoaded);
-    a.addEventListener("ended", onEnd);
-    return () => {
-      a.pause();
-      a.removeEventListener("timeupdate", onTime);
-      a.removeEventListener("loadedmetadata", onLoaded);
-      a.removeEventListener("ended", onEnd);
-      audioRef.current = null;
-    };
-  }, [url]);
-
-  function toggle() {
     const a = audioRef.current;
     if (!a) return;
+    setCur(0);
+    setPlaying(false);
+    setErr(null);
+    // Reload tiap url berubah
+    try {
+      a.pause();
+      a.currentTime = 0;
+      a.load();
+    } catch {
+      /* noop */
+    }
+  }, [url]);
+
+  const onTime = () => {
+    const a = audioRef.current;
+    if (a) setCur(a.currentTime);
+  };
+  const onLoaded = () => {
+    const a = audioRef.current;
+    if (a && Number.isFinite(a.duration) && a.duration > 0) setDur(a.duration);
+  };
+  const onEnd = () => {
+    setPlaying(false);
+    setCur(0);
+  };
+  const onError = () => {
+    const a = audioRef.current;
+    const code = a?.error?.code;
+    // 4 = MEDIA_ERR_SRC_NOT_SUPPORTED — codec nggak didukung device
+    setErr(code === 4 ? "Format audio tidak didukung device" : "Gagal memutar audio");
+    setPlaying(false);
+  };
+
+  async function toggle() {
+    const a = audioRef.current;
+    if (!a) return;
+    setErr(null);
     if (a.paused) {
-      a.play();
-      setPlaying(true);
+      try {
+        const p = a.play();
+        if (p && typeof (p as Promise<void>).then === "function") {
+          await p;
+        }
+        setPlaying(true);
+      } catch (e: any) {
+        setErr(e?.message || "Gagal memutar audio");
+        setPlaying(false);
+      }
     } else {
       a.pause();
       setPlaying(false);
@@ -63,7 +86,11 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
     const a = audioRef.current;
     if (!a) return;
     const v = Number(e.target.value);
-    a.currentTime = v;
+    try {
+      a.currentTime = v;
+    } catch {
+      /* noop — kadang throw sebelum metadata siap */
+    }
     setCur(v);
   }
 
@@ -72,6 +99,17 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
 
   return (
     <div className="flex items-center gap-2 min-w-[220px] max-w-[320px] px-1 py-1">
+      {/* Real HTMLAudioElement — lebih reliabel di Android WebView */}
+      <audio
+        ref={audioRef}
+        src={url}
+        preload="metadata"
+        onTimeUpdate={onTime}
+        onLoadedMetadata={onLoaded}
+        onDurationChange={onLoaded}
+        onEnded={onEnd}
+        onError={onError}
+      />
       <button
         type="button"
         onClick={toggle}
@@ -103,10 +141,16 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
         <div className="flex items-center justify-between text-[10px] text-slate-500 mt-0.5">
           <span>{fmtSeconds(playing || cur > 0 ? cur : total)}</span>
           <span className="flex items-center gap-1">
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-              <path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-3.08A7 7 0 0019 11h-2z" />
-            </svg>
-            VN
+            {err ? (
+              <span className="text-red-600">{err}</span>
+            ) : (
+              <>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-3.08A7 7 0 0019 11h-2z" />
+                </svg>
+                VN
+              </>
+            )}
           </span>
         </div>
       </div>

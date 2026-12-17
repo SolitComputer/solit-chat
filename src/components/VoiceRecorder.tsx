@@ -14,11 +14,15 @@ function fmt(sec: number) {
 }
 
 function pickMime(): string {
+  // Prioritas mp4/aac dulu — paling universal buat playback di Android
+  // WebView (Capacitor), iOS Safari, dan Chromium. WebM/opus kadang bisa
+  // DI-record tapi gagal DI-play balik di Android WebView tertentu.
   const cands = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
     "audio/mp4;codecs=mp4a.40.2",
     "audio/mp4",
+    "audio/aac",
+    "audio/webm;codecs=opus",
+    "audio/webm",
     "audio/ogg;codecs=opus",
   ];
   const MR = (typeof window !== "undefined" ? (window as any).MediaRecorder : null);

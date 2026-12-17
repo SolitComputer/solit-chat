@@ -82,24 +82,32 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     }
   }, [groupId]);
 
-  const markReadAndBroadcast = useCallback(
-    async (currentMe: string | null, currentMembers: GroupMember[]) => {
-      await fetch(`/api/groups/${groupId}/read`, { method: "POST" });
-      if (currentMe) {
-        broadcastTopic(groupTopic(groupId), "read", { by: currentMe });
-        broadcastTopic(userTopic(currentMe), "inbox", { by: currentMe });
-        currentMembers.forEach((m) => {
-          if (m.user_id !== currentMe)
-            broadcastTopic(userTopic(m.user_id), "inbox", { by: currentMe });
-        });
-      }
-    },
-    [groupId]
-  );
+  // me & members disimpan di ref supaya markRead STABIL (nggak berubah tiap
+  // members di-refetch). Dulu markRead depend `members` → tiap loadDetail bikin
+  // array members baru → markRead berubah → useEffect loading re-run → fetch
+  // lagi → loop "Memuat pesan..." tanpa henti.
+  const meRef = useRef<string | null>(null);
+  const membersRef = useRef<GroupMember[]>([]);
+  useEffect(() => {
+    meRef.current = me;
+  }, [me]);
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
 
   const markRead = useCallback(async () => {
-    await markReadAndBroadcast(me, members);
-  }, [markReadAndBroadcast, me, members]);
+    const currentMe = meRef.current;
+    const currentMembers = membersRef.current;
+    await fetch(`/api/groups/${groupId}/read`, { method: "POST" });
+    if (currentMe) {
+      broadcastTopic(groupTopic(groupId), "read", { by: currentMe });
+      broadcastTopic(userTopic(currentMe), "inbox", { by: currentMe });
+      currentMembers.forEach((m) => {
+        if (m.user_id !== currentMe)
+          broadcastTopic(userTopic(m.user_id), "inbox", { by: currentMe });
+      });
+    }
+  }, [groupId]);
 
   useEffect(() => {
     fetch("/api/me")
