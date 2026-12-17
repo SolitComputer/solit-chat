@@ -7,24 +7,34 @@ type PushPayload = {
   data?: Record<string, string>;
 };
 
-// Kirim FCM push ke semua device_tokens milik user-user tsb.
-// Dipanggil fire-and-forget dari API route (jangan await / block response).
-// Behavior WhatsApp-like: FCM notification payload otomatis muncul di tray
-// pas app background/terkunci, dan diserahkan ke listener pas app foreground.
 export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
   try {
     const messaging = getFirebaseMessaging();
-    if (!messaging || userIds.length === 0) return;
+    if (!messaging) {
+      console.warn("[push] messaging null — firebase-admin belum ke-init (cek env/key)");
+      return;
+    }
+    if (userIds.length === 0) {
+      console.warn("[push] userIds kosong, skip");
+      return;
+    }
 
-    const { data: rows } = await supabaseAdmin
+    const { data: rows, error: qErr } = await supabaseAdmin
       .from("device_tokens")
       .select("token")
       .in("user_id", userIds);
 
+    if (qErr) console.error("[push] query device_tokens error:", qErr.message);
+
     const tokens = (rows ?? [])
       .map((r: any) => r.token as string)
       .filter(Boolean);
-    if (tokens.length === 0) return;
+
+    console.log(`[push] kirim ke ${userIds.length} user -> ketemu ${tokens.length} token`);
+    if (tokens.length === 0) {
+      console.warn("[push] nggak ada token buat user ini. userIds:", JSON.stringify(userIds));
+      return;
+    }
 
     const resp = await messaging.sendEachForMulticast({
       tokens,
@@ -36,9 +46,12 @@ export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
       android: { priority: "high", notification: { sound: "default" } },
     });
 
+    console.log(`[push] hasil FCM: success=${resp.successCount} fail=${resp.failureCount}`);
+
     const stale: string[] = [];
     resp.responses.forEach((r, i) => {
       if (!r.success) {
+        console.error(`[push] token[${i}] GAGAL:`, r.error?.code, "-", r.error?.message);
         const code = r.error?.code;
         if (
           code === "messaging/registration-token-not-registered" ||
@@ -46,9 +59,12 @@ export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
         ) {
           stale.push(tokens[i]);
         }
+      } else {
+        console.log(`[push] token[${i}] OK, messageId=${r.messageId}`);
       }
     });
     if (stale.length > 0) {
+      console.log(`[push] hapus ${stale.length} token stale`);
       await supabaseAdmin.from("device_tokens").delete().in("token", stale);
     }
   } catch (e) {
