@@ -991,7 +991,7 @@ export default function Sidebar() {
             </div>
           </div>
 
-          {/* Bottom nav juga tampil di halaman profil */}
+          {/* Bottom nav di halaman profil — biar bisa pindah tab langsung */}
           {bottomNavBar}
         </div>
       )}

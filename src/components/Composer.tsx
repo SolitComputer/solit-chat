@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import AttachPopup from "@/components/AttachPopup";
 import EmojiPicker from "@/components/EmojiPicker";
 import ImageCropModal from "@/components/ImageCropModal";
+import ImageAnnotateModal from "@/components/ImageAnnotateModal";
 import GifPicker, { GifItem } from "@/components/GifPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
@@ -62,6 +63,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [showPoll, setShowPoll] = useState(false);
   const [recording, setRecording] = useState(false);
   const [showCrop, setShowCrop] = useState(false);
+  const [showAnnotate, setShowAnnotate] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<HTMLInputElement>(null);
@@ -137,6 +139,15 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setShowCrop(false);
   }
 
+  // Edit foto: teks + bentuk (poin 9 & 10) — hasil edit gantiin file + preview.
+  function onAnnotated(blob: Blob) {
+    const base = (file?.name ?? "foto").replace(/\.[^.]+$/, "");
+    const edited = new File([blob], `${base}-edit.jpg`, { type: "image/jpeg" });
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(edited);
+    setPreviewUrl(URL.createObjectURL(edited));
+    setShowAnnotate(false);
+  }
   function insertEmoji(emoji: string) {
     const el = textRef.current;
     const base = el ? el.value : text;
@@ -378,6 +389,20 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               </svg>
             </button>
           )}
+          {previewUrl && (
+            <button
+              type="button"
+              onClick={() => setShowAnnotate(true)}
+              className="text-slate-500 hover:text-[#0e7490] px-2"
+              title="Tulis / gambar di foto"
+              aria-label="Edit foto"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             onClick={clearFile}
@@ -528,6 +553,13 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           src={previewUrl}
           onCancel={() => setShowCrop(false)}
           onCropped={onCropped}
+        />
+      )}
+      {showAnnotate && previewUrl && (
+        <ImageAnnotateModal
+          src={previewUrl}
+          onCancel={() => setShowAnnotate(false)}
+          onDone={onAnnotated}
         />
       )}
     </div>
