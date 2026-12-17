@@ -235,19 +235,7 @@ export default function Sidebar() {
             </div>
           </div>
 
-          {/* Grup Baru — desktop only (mobile lewat menu ⋮) */}
-          <button
-            type="button"
-            onClick={() => setShowNewGroup(true)}
-            title="Grup Baru"
-            className="hidden md:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-white/80 transition"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M23 11h-6M20 8v6" />
-            </svg>
-          </button>
+
 
           {/* Chat Baru — desktop only (mobile lewat FAB) */}
           <button
@@ -279,6 +267,16 @@ export default function Sidebar() {
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
                 <div className="absolute right-0 mt-1 w-44 bg-white rounded-md shadow-lg border z-20 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShowNewGroup(true);
+                    }}
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
+                  >
+                    Grup Baru
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
