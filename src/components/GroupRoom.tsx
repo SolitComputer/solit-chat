@@ -84,7 +84,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
 
   // me & members disimpan di ref supaya markRead STABIL (nggak berubah tiap
   // members di-refetch). Dulu markRead depend `members` → tiap loadDetail bikin
-  // array members baru → markRead berubah → useEffect loading re-run → fetch
+  // array members baru → markRead berubah → useEffect loading re-run → fetchh
   // lagi → loop "Memuat pesan..." tanpa henti.
   const meRef = useRef<string | null>(null);
   const membersRef = useRef<GroupMember[]>([]);
