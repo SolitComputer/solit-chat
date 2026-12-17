@@ -40,3 +40,20 @@ body {
 .animate-slide-in-right {
   animation: slideInRight 0.25s ease-out;
 }
+/* Animasi geser halaman */
+@keyframes slideInRight {
+  from { transform: translateX(100%); }
+  to   { transform: translateX(0); }
+}
+.animate-slide-in-right { animation: slideInRight 0.25s ease-out; }
+
+@keyframes slideFromRight {
+  from { transform: translateX(100%); opacity: 0; }
+  to   { transform: translateX(0); opacity: 1; }
+}
+@keyframes slideFromLeft {
+  from { transform: translateX(-100%); opacity: 0; }
+  to   { transform: translateX(0); opacity: 1; }
+}
+.slide-from-right { animation: slideFromRight 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.slide-from-left  { animation: slideFromLeft 0.28s cubic-bezier(0.22, 1, 0.36, 1); }

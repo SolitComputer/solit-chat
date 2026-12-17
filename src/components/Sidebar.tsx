@@ -45,6 +45,10 @@ export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const swipeStart = useRef<{ x: number; y: number; t: number } | null>(null);
+  const didSwipe = useRef(false);
+  const [slideDir, setSlideDir] = useState<"left" | "right">("right");
+  const prevIndexRef = useRef(0);
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/conversations${viewArchived ? "?archived=1" : ""}`);
@@ -69,8 +73,6 @@ export default function Sidebar() {
 
   useEffect(() => {
     if (!me?.id) return;
-    // Satu channel bersama per topic via realtimeManager. Hindari membuat
-    // channel kedua untuk topic yang sudah dipegang di tempat lain.
     const release = acquireTopic(userTopic(me.id), {
       inbox: () => load(),
     });
@@ -86,7 +88,6 @@ export default function Sidebar() {
     const term = q.toLowerCase().trim();
     return convs.filter((c) => {
       if (term && !c.name.toLowerCase().includes(term)) return false;
-      // Chip filter hanya berlaku di daftar chat normal (bukan arsip)
       if (!viewArchived) {
         if (filter === "unread" && c.unread_count <= 0) return false;
         if (filter === "group" && c.type !== "group") return false;
@@ -163,6 +164,160 @@ export default function Sidebar() {
   // Posisi tab aktif buat indikator meluncur di bottom nav (0=Chat, 1=Grup, 2=Arsip)
   const bottomNavIndex = viewArchived ? 2 : filter === "group" ? 1 : 0;
 
+  // Arah slide konten list pas pindah tab (maju → dari kanan, mundur → dari kiri)
+  useEffect(() => {
+    if (bottomNavIndex > prevIndexRef.current) setSlideDir("right");
+    else if (bottomNavIndex < prevIndexRef.current) setSlideDir("left");
+    prevIndexRef.current = bottomNavIndex;
+  }, [bottomNavIndex]);
+
+  // Pindah tab via index (dipakai bottom nav + geser). 3 = Profil (Anda)
+  function goToTab(i: number) {
+    if (i < 0 || i > 3) return;
+    if (i === 3) {
+      setShowProfile(true);
+      return;
+    }
+    setShowProfile(false); // tutup profil kalau pindah ke tab daftar
+    if (i === 2) {
+      setViewArchived(true);
+    } else {
+      setViewArchived(false);
+      setFilter(i === 1 ? "group" : "all");
+    }
+  }
+
+  // Geser kiri/kanan di daftar chat buat pindah tab (mobile)
+  function onListTouchStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    swipeStart.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+    didSwipe.current = false;
+  }
+  function onListTouchEnd(e: React.TouchEvent) {
+    const s = swipeStart.current;
+    swipeStart.current = null;
+    if (!s) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    const dt = Date.now() - s.t;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 600) {
+      didSwipe.current = true;
+      goToTab(dx < 0 ? bottomNavIndex + 1 : bottomNavIndex - 1);
+      setTimeout(() => { didSwipe.current = false; }, 400);
+    }
+  }
+  function onListClickCapture(e: React.MouseEvent) {
+    if (didSwipe.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      didSwipe.current = false;
+    }
+  }
+
+  // Geser ke kanan di halaman profil → balik (tutup profil)
+  function onProfileTouchEnd(e: React.TouchEvent) {
+    const s = swipeStart.current;
+    swipeStart.current = null;
+    if (!s) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    const dt = Date.now() - s.t;
+    if (dx > 70 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 600) {
+      setShowProfile(false);
+    }
+  }
+
+  // Bottom nav (mobile) — dipakai di daftar chat & halaman profil
+  const bottomNavBar = (
+    <div
+      className="md:hidden shrink-0 bg-white border-t border-slate-100 relative rounded-t-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
+      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+    >
+      {/* Indikator aktif yang meluncur antar tab (springy) */}
+      <div
+        className="absolute top-0 left-0 h-full w-1/4 flex justify-center pointer-events-none"
+        style={{
+          transform: `translateX(${(showProfile ? 3 : bottomNavIndex) * 100}%)`,
+          transition: "transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)",
+        }}
+      >
+        <span className="mt-1 h-9 w-16 rounded-full bg-gradient-to-b from-[#0e7490]/15 to-[#06b6d4]/10" />
+      </div>
+
+      <div className="relative flex items-stretch">
+        {/* Chat */}
+        <button
+          type="button"
+          onClick={() => goToTab(0)}
+          className="flex-1 flex flex-col items-center gap-1 pt-2.5 pb-2.5 active:scale-90 transition-transform"
+        >
+          <span className={`transition-all duration-[400ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${!showProfile && bottomNavIndex === 0 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+            </svg>
+          </span>
+          <span className={`text-[11px] transition-colors duration-300 ${!showProfile && bottomNavIndex === 0 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Chat</span>
+        </button>
+
+        {/* Grup */}
+        <button
+          type="button"
+          onClick={() => goToTab(1)}
+          className="flex-1 flex flex-col items-center gap-1 pt-2 pb-2.5 active:scale-90 transition-transform"
+        >
+          <span className={`transition-all duration-300 ${!showProfile && bottomNavIndex === 1 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 00-3-3.87" />
+              <path d="M16 3.13a4 4 0 010 7.75" />
+            </svg>
+          </span>
+          <span className={`text-[11px] transition-colors duration-300 ${!showProfile && bottomNavIndex === 1 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Grup</span>
+        </button>
+
+        {/* Arsip */}
+        <button
+          type="button"
+          onClick={() => goToTab(2)}
+          className="flex-1 flex flex-col items-center gap-1 pt-2 pb-2.5 active:scale-90 transition-transform"
+        >
+          <span className={`relative transition-all duration-300 ${!showProfile && bottomNavIndex === 2 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="21 8 21 21 3 21 3 8" />
+              <rect x="1" y="3" width="22" height="5" />
+              <line x1="10" y1="12" x2="14" y2="12" />
+            </svg>
+            {archivedCount > 0 && (
+              <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#06b6d4] text-white text-[10px] font-semibold flex items-center justify-center">
+                {archivedCount > 99 ? "99+" : archivedCount}
+              </span>
+            )}
+          </span>
+          <span className={`text-[11px] transition-colors duration-300 ${!showProfile && bottomNavIndex === 2 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Arsip</span>
+        </button>
+
+        {/* Anda */}
+        <button
+          type="button"
+          onClick={() => goToTab(3)}
+          className="flex-1 flex flex-col items-center gap-1 pt-2 pb-2.5  active:scale-90 transition-transform"
+        >
+          <span className={`rounded-full transition-all duration-300 ${showProfile ? "ring-2 ring-[#0e7490] -translate-y-0.5" : "ring-0"}`}>
+            {me ? (
+              <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={24} />
+            ) : (
+              <span className="block w-6 h-6 rounded-full bg-slate-200" />
+            )}
+          </span>
+          <span className={`text-[11px] transition-colors duration-300 ${showProfile ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Anda</span>
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex h-full w-full">
       {/* ===== RAIL IKON KIRI — DESKTOP ONLY ===== */}
@@ -218,14 +373,12 @@ export default function Sidebar() {
             <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={38} />
           </button>
         )}
-
       </div>
 
       {/* ===== KOLOM DAFTAR CHAT ===== */}
       <div className="relative flex-1 flex flex-col min-w-0 h-full bg-white">
         {/* Header */}
-        <div className="bg-[#0f172a] text-white px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]">
-          {/* Judul — mobile pakai brand (ala WA), desktop ringkas "Chats" */}
+        <div className="bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]">
           <div className="flex-1 min-w-0 flex items-center">
             <div className="md:hidden text-xl font-bold truncate">
               {viewArchived ? "Arsip" : "Solit Chat"}
@@ -234,8 +387,6 @@ export default function Sidebar() {
               {viewArchived ? "Arsip" : "Chats"}
             </div>
           </div>
-
-
 
           {/* Chat Baru — desktop only (mobile lewat FAB) */}
           <button
@@ -294,7 +445,7 @@ export default function Sidebar() {
         </div>
 
         {/* Search — pill + ikon (ala WA) */}
-        <div className="px-3 py-2 bg-white border-b border-slate-100">
+        <div className="px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70">
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -306,15 +457,13 @@ export default function Sidebar() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={viewArchived ? "Cari di arsip..." : "Cari atau mulai chat"}
-              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"
-            />
+              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 md:py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"            />
           </div>
         </div>
 
         {/* Chip filter — mobile & desktop, scroll horizontal */}
         {!viewArchived && (
-          <div className="flex items-center gap-2 px-3 py-2 bg-white border-b border-slate-100 overflow-x-auto [&::-webkit-scrollbar]:hidden">
-            {chips.map((chip) => {
+          <div className="flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden">            {chips.map((chip) => {
               const activeChip = filter === chip.key;
               return (
                 <button
@@ -352,14 +501,22 @@ export default function Sidebar() {
         )}
 
         {/* List */}
-        <nav className="flex-1 overflow-y-auto bg-white">
+        <nav
+          className="flex-1 overflow-y-auto overflow-x-hidden bg-white"
+          onTouchStart={onListTouchStart}
+          onTouchEnd={onListTouchEnd}
+          onClickCapture={onListClickCapture}
+        >
+          <div
+            key={bottomNavIndex}
+            className={slideDir === "right" ? "slide-from-right" : "slide-from-left"}
+          >
           {/* Baris "Diarsipkan" di atas (mobile only, ala WA Android) */}
           {!viewArchived && archivedCount > 0 && (
             <button
               type="button"
               onClick={() => setViewArchived(true)}
-              className="md:hidden w-full flex items-center gap-3 px-3 py-3 border-b border-slate-100 hover:bg-slate-50 text-left"
-            >
+              className="md:hidden w-full flex items-center gap-3 px-4 py-3 border-b border-slate-100/70 hover:bg-slate-50 text-left"            >
               <span className="w-12 flex items-center justify-center text-[#0e7490] shrink-0">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="21 8 21 21 3 21 3 8" />
@@ -395,7 +552,7 @@ export default function Sidebar() {
                 onTouchEnd={clearLong}
                 onTouchMove={clearLong}
                 onTouchCancel={clearLong}
-                className={`group relative flex items-center gap-3 px-3 py-2.5 border-b border-slate-100 transition hover:bg-slate-50 ${
+                className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
                   active ? "bg-cyan-50" : ""
                 }`}
               >
@@ -437,7 +594,6 @@ export default function Sidebar() {
                       >
                         {formatConvTime(c.last_time)}
                       </span>
-                      {/* Chevron opsi — hanya muncul pas hover di desktop */}
                       <button
                         type="button"
                         onClick={(e) => openRowMenu(e, c)}
@@ -467,13 +623,13 @@ export default function Sidebar() {
                     )}
                   </div>
                 </div>
-
               </Link>
             );
           })}
+          </div>
         </nav>
 
-        {/* FAB + menu (Chat Baru / Grup Baru / Arsip) — mobile only */}
+        {/* FAB + menu (Chat Baru / Grup Baru) — mobile only */}
         {fabOpen && (
           <div
             className="md:hidden fixed inset-0 z-20"
@@ -520,7 +676,7 @@ export default function Sidebar() {
             </div>
           )}
 
-          {/* Tombol FAB utama (pensil → berubah jadi ✕ pas kebuka) */}
+          {/* Tombol FAB utama (pensil → ✕ pas kebuka) */}
           <button
             type="button"
             onClick={() => setFabOpen((x) => !x)}
@@ -542,98 +698,8 @@ export default function Sidebar() {
           </button>
         </div>
 
-        {/* Bottom nav — mobile only (ala WA Android) */}
-        <div
-          className="md:hidden shrink-0 bg-white border-t border-slate-100 relative rounded-t-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
-          style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-        >
-          {/* Indikator aktif yang meluncur antar tab (springy) */}
-          <div
-            className="absolute top-0 left-0 h-full w-1/4 flex justify-center pointer-events-none"
-            style={{
-              transform: `translateX(${bottomNavIndex * 100}%)`,
-              transition: "transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)",
-            }}
-          >
-            <span className="mt-1 h-9 w-16 rounded-full bg-gradient-to-b from-[#0e7490]/15 to-[#06b6d4]/10" />
-          </div>
-
-          <div className="relative flex items-stretch">
-            {/* Chat */}
-            <button
-              type="button"
-              onClick={() => {
-                setViewArchived(false);
-                setFilter("all");
-              }}
-              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
-            >
-              <span className={`transition-all duration-[400ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${bottomNavIndex === 0 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-                </svg>
-              </span>
-              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 0 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Chat</span>
-            </button>
-
-            {/* Grup */}
-            <button
-              type="button"
-              onClick={() => {
-                setViewArchived(false);
-                setFilter("group");
-              }}
-              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
-            >
-              <span className={`transition-all duration-300 ${bottomNavIndex === 1 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-                  <circle cx="9" cy="7" r="4" />
-                  <path d="M23 21v-2a4 4 0 00-3-3.87" />
-                  <path d="M16 3.13a4 4 0 010 7.75" />
-                </svg>
-              </span>
-              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 1 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Grup</span>
-            </button>
-
-            {/* Arsip */}
-            <button
-              type="button"
-              onClick={() => setViewArchived(true)}
-              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
-            >
-              <span className={`relative transition-all duration-300 ${bottomNavIndex === 2 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="21 8 21 21 3 21 3 8" />
-                  <rect x="1" y="3" width="22" height="5" />
-                  <line x1="10" y1="12" x2="14" y2="12" />
-                </svg>
-                {archivedCount > 0 && (
-                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#06b6d4] text-white text-[10px] font-semibold flex items-center justify-center">
-                    {archivedCount > 99 ? "99+" : archivedCount}
-                  </span>
-                )}
-              </span>
-              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 2 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Arsip</span>
-            </button>
-
-            {/* Anda */}
-            <button
-              type="button"
-              onClick={() => setShowProfile(true)}
-              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
-            >
-              <span className={`rounded-full transition-all duration-300 ${showProfile ? "ring-2 ring-[#0e7490] -translate-y-0.5" : "ring-0"}`}>
-                {me ? (
-                  <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={24} />
-                ) : (
-                  <span className="block w-6 h-6 rounded-full bg-slate-200" />
-                )}
-              </span>
-              <span className={`text-[11px] transition-colors duration-300 ${showProfile ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Anda</span>
-            </button>
-          </div>
-        </div>
+        {/* Bottom nav (mobile) — daftar chat */}
+        {bottomNavBar}
 
         {/* Profil — desktop panel (nutup kolom chat, ala WA desktop) */}
         {showProfile && (
@@ -750,7 +816,11 @@ export default function Sidebar() {
 
       {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) */}
       {showProfile && (
-        <div className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col animate-slide-in-right">
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col slide-from-right"
+          onTouchStart={onListTouchStart}
+          onTouchEnd={onProfileTouchEnd}
+      >
           {/* Header */}
           <div className="bg-[#0f172a] text-white px-2 py-3 flex items-center gap-4 shrink-0">
             <button
@@ -823,9 +893,11 @@ export default function Sidebar() {
               </button>
             </div>
           </div>
+
+          {/* Bottom nav juga tampil di halaman profil */}
+          {bottomNavBar}
         </div>
       )}
-
     </div>
   );
 }
