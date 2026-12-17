@@ -1,12 +1,21 @@
 "use client";
 
-// Centang solit (bukan ijo WA). Delivered/read pakai aksen cyan.
-type Props = { state: "sent" | "delivered" | "read" };
+// Centang read ticks — di bubble out (teal) tampil putih; di bubble in abu.
+// `inverted` = bubble out (background gelap/teal) → warna di-adjust kontras.
+// state=read → aksen cyan terang (readable on teal) / brand-700 (on white).
+type Props = { state: "sent" | "delivered" | "read"; inverted?: boolean };
 
-export default function Ticks({ state }: Props) {
-  const cyan = "#06b6d4";
-  const gray = "#94a3b8";
-  const color = state === "read" ? cyan : gray;
+export default function Ticks({ state, inverted }: Props) {
+  // Warna:
+  // - On teal (inverted): sent/delivered = white soft; read = cyan terang
+  // - On white: sent/delivered = slate-400; read = teal brand
+  let color: string;
+  if (inverted) {
+    color = state === "read" ? "#67e8f9" : "rgba(255,255,255,0.85)";
+  } else {
+    color = state === "read" ? "#0d9488" : "#94a3b8";
+  }
+
   if (state === "sent") {
     return (
       <svg width="16" height="11" viewBox="0 0 16 11" fill="none" aria-label="terkirim">

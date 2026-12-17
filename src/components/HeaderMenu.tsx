@@ -38,7 +38,7 @@ export default function HeaderMenu({ items }: Props) {
       <button
         type="button"
         onClick={() => setOpen((x) => !x)}
-        className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/80"
+        className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors"
         title="Menu"
         aria-label="Menu"
       >
@@ -49,7 +49,7 @@ export default function HeaderMenu({ items }: Props) {
         </svg>
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-50 bg-white rounded-md shadow-xl border py-1 w-48 text-slate-700">
+        <div className="absolute right-0 top-full mt-1 z-50 bg-white rounded-lg shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] py-1 w-48 text-slate-700">
           {items.map((it) => (
             <button
               key={it.key}
@@ -58,8 +58,8 @@ export default function HeaderMenu({ items }: Props) {
                 setOpen(false);
                 it.onClick();
               }}
-              className={`w-full text-left px-3 py-2 text-sm hover:bg-slate-100 ${
-                it.danger ? "text-red-600" : ""
+              className={`w-full text-left px-3 py-2 text-sm hover:bg-slate-50 ${
+                it.danger ? "text-red-600" : "text-slate-700"
               }`}
             >
               {it.label}

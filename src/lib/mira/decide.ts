@@ -1,0 +1,297 @@
+// Mesin keputusan 3 zona Mira.
+// Panggil Claude untuk DAPAT rekomendasi + alasan, lalu ENFORCEMENT di kode:
+// aturan-aturan hard-stop di bawah selalu MENIMPA output AI.
+//
+// Catatan arsitektur: Mira belum MENULIS ke fund_requests (integrasi ke
+// sistem Pengajuan Dana + realisasi Purchasing adalah fase berikutnya).
+// Untuk sekarang keputusan dicatat di ai_cfo_decisions + ai_cfo_audit_log,
+// dan notifikasi dikirim via ai_cfo_messages + push FCM.
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import type { AuthUser } from "@/lib/auth";
+import {
+  getAnthropic,
+  getMiraConfig,
+  getMiraModel,
+} from "@/lib/mira/client";
+import { buildSystemPromptDecide, defaultVars } from "@/lib/mira/prompt";
+import {
+  countSplitPengajuan,
+  getKasPosition,
+  getRiwayatKategori,
+  getSisaBudget,
+  isConflictRole,
+} from "@/lib/mira/data";
+
+export type Zona = "hijau" | "kuning" | "merah";
+export type Keputusan = "ACC" | "TOLAK" | "ESKALASI";
+
+export type DecideInput = {
+  nominal: number;
+  kategori: string;
+  keperluan: string;
+};
+
+export type DecideResult = {
+  decisionId: string;
+  status: "acc_by_ai" | "rejected_by_ai" | "pending_human";
+  zona: Zona;
+  keputusan: Keputusan;
+  alasan: string[];
+  kas_sebelum: number | null;
+  kas_sesudah: number | null;
+  catatan: string;
+  context: Record<string, any>;
+};
+
+function parseJsonLoose(s: string): any | null {
+  if (!s) return null;
+  try {
+    return JSON.parse(s);
+  } catch {}
+  const m = s.match(/\{[\s\S]*\}/);
+  if (m) {
+    try {
+      return JSON.parse(m[0]);
+    } catch {}
+  }
+  return null;
+}
+
+// Median absolut riwayat kategori — dipakai gauge kewajaran.
+function medianNominal(nums: number[]): number | null {
+  const arr = nums.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  if (arr.length === 0) return null;
+  const mid = Math.floor(arr.length / 2);
+  return arr.length % 2 ? arr[mid] : Math.round((arr[mid - 1] + arr[mid]) / 2);
+}
+
+export async function decidePengajuan(
+  user: AuthUser,
+  input: DecideInput
+): Promise<DecideResult> {
+  const cfg = await getMiraConfig();
+  const vars = defaultVars(cfg);
+  const BATAS = Number(vars.BATAS_AUTO_ACC) || 500000;
+  const MIN = Number(vars.KAS_MINIMUM) || 5000000;
+
+  const kas = await getKasPosition();
+  const sisaBudget = await getSisaBudget(input.kategori); // selalu null (tidak ada sistem)
+  const riwayat = await getRiwayatKategori(input.kategori, 10);
+  const splitCount = await countSplitPengajuan(user.id, 7);
+
+  const kasSebelum = kas ? kas.kas : null;
+  const kasSesudah =
+    kasSebelum === null ? null : kasSebelum - Math.abs(input.nominal);
+  const median = medianNominal(riwayat.map((r) => r.nominal));
+
+  // ---- Panggil AI untuk rekomendasi awal ----
+  const anthropic = getAnthropic();
+  let aiJson: any = null;
+  let aiRaw = "";
+  if (anthropic) {
+    try {
+      const model = await getMiraModel();
+      const sys = buildSystemPromptDecide(vars);
+      const context = {
+        pemohon: {
+          id: user.id,
+          nama: user.name,
+          role: user.role,
+          roles: user.roles,
+        },
+        pengajuan: input,
+        konfig: {
+          BATAS_AUTO_ACC: BATAS,
+          KAS_MINIMUM: MIN,
+          PERSEN_PERINGATAN: Number(vars.PERSEN_PERINGATAN) || 80,
+        },
+        kas: kas ? { kas: kas.kas, asOf: kas.asOf } : null,
+        kas_sesudah_pengajuan: kasSesudah,
+        anggaran_per_kategori:
+          "TIDAK ADA — jangan jadikan ketiadaan budget sebagai alasan eskalasi",
+        riwayat_kategori: riwayat.slice(0, 5),
+        riwayat_kategori_median_nominal: median,
+        pengajuan_pemohon_7hari: splitCount,
+      };
+      const resp = await anthropic.messages.create({
+        model,
+        max_tokens: 800,
+        system: sys,
+        messages: [
+          {
+            role: "user",
+            content:
+              "Nilai PENGAJUAN DANA ini. Balas HANYA JSON sesuai format OUTPUT di system prompt — tanpa penjelasan tambahan, tanpa fence markdown.\n\nCONTEXT:\n" +
+              JSON.stringify(context),
+          },
+        ],
+      });
+      const first = resp.content.find((b: any) => b.type === "text") as any;
+      aiRaw = first?.text ?? "";
+      aiJson = parseJsonLoose(aiRaw);
+    } catch (e) {
+      console.error("[mira.decide] AI error:", e);
+    }
+  }
+
+  // ---- ENFORCEMENT ----
+  let zona: Zona = "kuning";
+  let keputusan: Keputusan = "ESKALASI";
+  const alasan: string[] = [];
+
+  if (aiJson && typeof aiJson === "object") {
+    const z = String(aiJson.zona ?? "").toLowerCase();
+    const k = String(aiJson.keputusan ?? "").toUpperCase();
+    if (z === "hijau" || z === "kuning" || z === "merah") zona = z as Zona;
+    if (k === "ACC" || k === "TOLAK" || k === "ESKALASI") keputusan = k as Keputusan;
+    if (Array.isArray(aiJson.alasan)) {
+      for (const a of aiJson.alasan) {
+        if (typeof a === "string" && a.trim()) alasan.push(a.trim());
+      }
+    }
+  } else {
+    alasan.push("Output AI tidak valid — dieskalasikan.");
+    zona = "kuning";
+    keputusan = "ESKALASI";
+  }
+
+  // --- Hard rule 1: nominal > BATAS → maks kuning (tidak boleh auto-ACC) ---
+  if (input.nominal > BATAS) {
+    if (zona === "hijau") {
+      alasan.push(
+        `Nominal (Rp ${input.nominal.toLocaleString("id-ID")}) melebihi batas auto-ACC (Rp ${BATAS.toLocaleString("id-ID")}).`
+      );
+    }
+    if (zona === "hijau") zona = "kuning";
+  }
+
+  // --- Hard rule 2: kas tidak diketahui → maks kuning ---
+  if (kasSebelum === null) {
+    if (zona === "hijau") {
+      alasan.push("Posisi kas belum tersambung ke sistem — tidak boleh auto-ACC.");
+      zona = "kuning";
+    }
+  }
+
+  // --- Hard rule 3: kas sesudah < KAS_MINIMUM → MERAH (kas akan kritis) ---
+  if (kasSesudah !== null && kasSesudah < MIN) {
+    alasan.push(
+      `Kas sesudah pencairan (Rp ${kasSesudah.toLocaleString("id-ID")}) akan di bawah minimum (Rp ${MIN.toLocaleString("id-ID")}).`
+    );
+    zona = "merah";
+  }
+
+  // --- Hard rule 4: pemohon role approver / conflict ---
+  if (isConflictRole(user.roles)) {
+    if (zona === "hijau") {
+      alasan.push("Pemohon punya role approver — potensi konflik kepentingan.");
+      zona = "kuning";
+    }
+  }
+
+  // --- Hard rule 5: ≥3 pengajuan 7 hari dari pemohon sama → indikasi split ---
+  if (splitCount >= 3) {
+    if (zona === "hijau") {
+      alasan.push(
+        `Pemohon sudah ${splitCount}x ajukan dana dalam 7 hari — indikasi pemecahan nominal.`
+      );
+      zona = "kuning";
+    }
+  }
+
+  // --- Hard rule 6: nominal jauh di atas kewajaran riwayat (median) → MERAH ---
+  if (median !== null && input.nominal > median * 3) {
+    alasan.push(
+      `Nominal (Rp ${input.nominal.toLocaleString("id-ID")}) >3× median riwayat kategori (Rp ${median.toLocaleString("id-ID")}).`
+    );
+    zona = "merah";
+  }
+
+  // Catatan: anggaran per kategori TIDAK ADA sistemnya — tidak dipaksa eskalasi
+  // karena itu bukan kekurangan data, tapi memang belum ada sistem anggaran.
+  void sisaBudget;
+
+  // Sinkronisasi keputusan final mengikuti zona
+  if (zona === "hijau") keputusan = "ACC";
+  else if (zona === "merah") keputusan = "TOLAK";
+  else keputusan = "ESKALASI";
+
+  const status: DecideResult["status"] =
+    zona === "hijau"
+      ? "acc_by_ai"
+      : zona === "merah"
+      ? "rejected_by_ai"
+      : "pending_human";
+
+  const catatan =
+    aiJson && typeof aiJson.catatan === "string" ? aiJson.catatan : "";
+
+  const contextSnapshot = {
+    pemohon: { id: user.id, nama: user.name, role: user.role, roles: user.roles },
+    pengajuan: input,
+    config: { BATAS_AUTO_ACC: BATAS, KAS_MINIMUM: MIN },
+    kas: kas ? { kas: kas.kas, asOf: kas.asOf } : null,
+    kas_sesudah: kasSesudah,
+    anggaran_per_kategori_status: "tidak_ada_sistem",
+    riwayat_kategori_count: riwayat.length,
+    riwayat_kategori_median: median,
+    pengajuan_7hari: splitCount,
+    ai_raw: aiRaw,
+    ai_parsed: aiJson,
+  };
+
+  // Insert decision record
+  const { data: decRow, error: decErr } = await supabaseAdmin
+    .from("ai_cfo_decisions")
+    .insert({
+      requester_id: user.id,
+      nominal: input.nominal,
+      kategori: input.kategori,
+      keperluan: input.keperluan,
+      status,
+      zona,
+      alasan,
+      kas_sebelum: kasSebelum,
+      kas_sesudah: kasSesudah,
+      catatan,
+      context_snapshot: contextSnapshot,
+    })
+    .select("id")
+    .single();
+
+  if (decErr || !decRow) {
+    console.error("[mira.decide] gagal insert decision:", decErr);
+    return {
+      decisionId: "",
+      status,
+      zona,
+      keputusan,
+      alasan,
+      kas_sebelum: kasSebelum,
+      kas_sesudah: kasSesudah,
+      catatan,
+      context: contextSnapshot,
+    };
+  }
+
+  const decisionId = String((decRow as any).id);
+
+  await supabaseAdmin.from("ai_cfo_audit_log").insert({
+    decision_id: decisionId,
+    user_id: user.id,
+    event: "decided_by_ai",
+    payload: { status, zona, keputusan, alasan, context: contextSnapshot },
+  });
+
+  return {
+    decisionId,
+    status,
+    zona,
+    keputusan,
+    alasan,
+    kas_sebelum: kasSebelum,
+    kas_sesudah: kasSesudah,
+    catatan,
+    context: contextSnapshot,
+  };
+}
