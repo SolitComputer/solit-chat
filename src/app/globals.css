@@ -2,14 +2,105 @@
 @tailwind components;
 @tailwind utilities;
 
+/* =====================================================================
+   Design tokens — Solit Chat (LIGHT CLEAN)
+   Vibe WhatsApp/iMessage light, identitas teal Solit.
+   TANPA pattern doodle, TANPA topbar gelap, TANPA dark mode hook.
+===================================================================== */
+:root {
+  /* Primary teal — palette baru */
+  --brand-50:   #f0fdfa;
+  --brand-100:  #ccfbf1;
+  --brand-200:  #99f6e4;
+  --brand-300:  #5eead4;
+  --brand-400:  #2dd4bf;
+  --brand-500:  #14b8a6;
+  --brand-600:  #0d9488;   /* PRIMARY — tombol, link, active, bubble out */
+  --brand-700:  #0f766e;   /* HOVER primary */
+  --brand-800:  #115e59;
+  --brand-900:  #134e4a;
+  --brand-tint: #ccfbf1;   /* chip active light fill */
+  --brand-soft: #f0fdfa;   /* row active tint */
+
+  /* Neutral */
+  --n-0:   #ffffff;
+  --n-50:  #f9fafb;
+  --n-100: #f3f4f6;
+  --n-150: #eef0f2;
+  --n-200: #e9edef;        /* border/divider (per spec) */
+  --n-300: #d1d5db;
+  --n-400: #9ca3af;        /* text tersier */
+  --n-500: #6b7280;        /* text sekunder */
+  --n-600: #4b5563;
+  --n-700: #374151;
+  --n-800: #1f2937;
+  --n-900: #111827;        /* text utama */
+
+  /* Surfaces */
+  --surface-app:         #f0f2f5;   /* body / area chat (flat, tanpa pattern) */
+  --surface-panel:       #ffffff;   /* sidebar / header / card / composer bar */
+  --surface-panel-hover: #f5f6f8;   /* hover row */
+  --surface-sunken:      #f0f2f5;   /* field input, chip default */
+  --surface-chat:        #f0f2f5;   /* area chat (flat) */
+  --surface-topbar:      #ffffff;   /* HEADER = putih sekarang */
+
+  /* Text */
+  --text-primary:        var(--n-900);
+  --text-secondary:      var(--n-500);
+  --text-muted:          var(--n-400);
+  --text-on-brand:       #ffffff;
+  --text-on-topbar:      var(--n-900);
+  --text-on-topbar-soft: var(--n-500);
+
+  /* Borders */
+  --border-subtle:  var(--n-150);
+  --border-default: var(--n-200);
+  --border-strong:  var(--n-300);
+  --ring-brand:     rgba(13,148,136,0.35);
+
+  /* Bubble */
+  --bubble-out-bg:   var(--brand-600);
+  --bubble-out-text: #ffffff;
+  --bubble-out-meta: rgba(255,255,255,0.78);
+  --bubble-in-bg:    #ffffff;
+  --bubble-in-text:  var(--n-900);
+  --bubble-in-meta:  var(--n-500);
+  --bubble-in-ring:  #eef0f2;
+
+  /* Radius */
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 18px;
+  --r-2xl: 22px;
+  --r-pill: 9999px;
+
+  /* Shadow — 1 scale halus (per spec) */
+  --sh-xs: 0 1px 1px rgba(17,24,39,0.04);
+  --sh-sm: 0 1px 2px rgba(17,24,39,0.06);
+  --sh-md: 0 6px 18px rgba(17,24,39,0.08);
+  --sh-lg: 0 12px 32px rgba(17,24,39,0.12);
+  --sh-fab: 0 8px 20px rgba(13,148,136,0.30), 0 2px 6px rgba(17,24,39,0.08);
+
+  /* Motion */
+  --t-fast: 120ms ease-out;
+  --t: 180ms ease-out;
+  --t-slow: 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
 html,
 body {
   height: 100%;
 }
 body {
-  @apply bg-slate-100 text-slate-900;
+  background: var(--surface-app);
+  color: var(--text-primary);
   font-family: var(--font-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI",
     Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 ::-webkit-scrollbar {
@@ -17,22 +108,49 @@ body {
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 999px;
+  background: var(--border-strong);
+  border-radius: var(--r-pill);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: var(--n-400);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* Wallpaper area chat ala WhatsApp — doodle teal tipis di atas base light-teal */
+/* Area chat FLAT — tidak ada pattern doodle lagi. Class ini dipertahankan
+   supaya markup komponen tidak perlu diubah. */
 .chat-wallpaper {
-  background-color: #e9f1f2;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cg fill='none' stroke='%230e7490' stroke-opacity='0.06' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='24' cy='28' r='7'/%3E%3Cpath d='M70 20v14M63 27h14'/%3E%3Crect x='86' y='84' width='14' height='14' rx='4'/%3E%3Cpath d='M18 86c6-8 14-8 20 0'/%3E%3Ccircle cx='96' cy='30' r='4'/%3E%3Cpath d='M40 70l8 8 12-16'/%3E%3C/g%3E%3C/svg%3E");
-  background-repeat: repeat;
+  background-color: var(--surface-chat);
 }
+
+/* Bubble utility — logic radius diatur di MessageBubble */
+.bubble-out {
+  background: var(--bubble-out-bg);
+  color: var(--bubble-out-text);
+}
+.bubble-in {
+  background: var(--bubble-in-bg);
+  color: var(--bubble-in-text);
+  box-shadow: var(--sh-xs);
+}
+
+/* Shimmer skeleton */
+@keyframes shimmer {
+  0%   { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg,
+    var(--surface-sunken) 0%,
+    var(--border-default) 40%,
+    var(--surface-sunken) 80%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: var(--r-md);
+}
+
+/* Motion */
 @keyframes slideInRight {
   from { transform: translateX(100%); opacity: 0.6; }
   to   { transform: translateX(0);    opacity: 1; }
