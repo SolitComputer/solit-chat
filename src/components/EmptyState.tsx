@@ -31,7 +31,7 @@ export default function EmptyState({
         <div
           className={`${
             isSm ? "w-12 h-12" : "w-16 h-16"
-          } rounded-full bg-cyan-50 text-[color:var(--brand-700)] flex items-center justify-center mb-3`}
+          } rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center mb-3`}
         >
           {icon}
         </div>

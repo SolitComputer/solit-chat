@@ -3,113 +3,90 @@
 @tailwind utilities;
 
 /* =====================================================================
-   Design tokens — Solit Chat
-   Warna brand = Solit TEAL (bukan hijau WhatsApp). Pakai CSS variables
-   supaya 1x ganti bisa affect semua. Nilai hex ekuivalen Tailwind:
-   cyan/teal 500 ~ #0891b2, teal 600 ~ #0e7490, cyan 400 ~ #22d3ee.
+   Design tokens — Solit Chat (LIGHT CLEAN)
+   Vibe WhatsApp/iMessage light, identitas teal Solit.
+   TANPA pattern doodle, TANPA topbar gelap, TANPA dark mode hook.
 ===================================================================== */
 :root {
-  /* Teal scale */
-  --brand-50:  #ecfeff;
-  --brand-100: #cffafe;
-  --brand-200: #a5f3fc;
-  --brand-300: #67e8f9;
-  --brand-400: #22d3ee;
-  --brand-500: #06b6d4;
-  --brand-600: #0891b2;
-  --brand-700: #0e7490;
-  --brand-800: #155e75;
-  --brand-900: #164e63;
+  /* Primary teal — palette baru */
+  --brand-50:   #f0fdfa;
+  --brand-100:  #ccfbf1;
+  --brand-200:  #99f6e4;
+  --brand-300:  #5eead4;
+  --brand-400:  #2dd4bf;
+  --brand-500:  #14b8a6;
+  --brand-600:  #0d9488;   /* PRIMARY — tombol, link, active, bubble out */
+  --brand-700:  #0f766e;   /* HOVER primary */
+  --brand-800:  #115e59;
+  --brand-900:  #134e4a;
+  --brand-tint: #ccfbf1;   /* chip active light fill */
+  --brand-soft: #f0fdfa;   /* row active tint */
 
-  /* Neutral (slate-aligned, tapi di-token-in biar swap gampang) */
+  /* Neutral */
   --n-0:   #ffffff;
-  --n-50:  #f8fafc;
-  --n-100: #f1f5f9;
-  --n-200: #e2e8f0;
-  --n-300: #cbd5e1;
-  --n-400: #94a3b8;
-  --n-500: #64748b;
-  --n-600: #475569;
-  --n-700: #334155;
-  --n-800: #1e293b;
-  --n-900: #0f172a;
+  --n-50:  #f9fafb;
+  --n-100: #f3f4f6;
+  --n-150: #eef0f2;
+  --n-200: #e9edef;        /* border/divider (per spec) */
+  --n-300: #d1d5db;
+  --n-400: #9ca3af;        /* text tersier */
+  --n-500: #6b7280;        /* text sekunder */
+  --n-600: #4b5563;
+  --n-700: #374151;
+  --n-800: #1f2937;
+  --n-900: #111827;        /* text utama */
 
   /* Surfaces */
-  --surface-app: var(--n-100);       /* body backdrop  */
-  --surface-panel: var(--n-0);       /* sidebar/list/card bg */
-  --surface-panel-hover: var(--n-50);
-  --surface-sunken: var(--n-100);    /* search field, chip default */
-  --surface-chat: #e9f1f2;           /* chat area bg (wallpaper base) */
-  --surface-topbar: var(--n-900);    /* topbar/rail gelap WhatsApp-like */
+  --surface-app:         #f0f2f5;   /* body / area chat (flat, tanpa pattern) */
+  --surface-panel:       #ffffff;   /* sidebar / header / card / composer bar */
+  --surface-panel-hover: #f5f6f8;   /* hover row */
+  --surface-sunken:      #f0f2f5;   /* field input, chip default */
+  --surface-chat:        #f0f2f5;   /* area chat (flat) */
+  --surface-topbar:      #ffffff;   /* HEADER = putih sekarang */
 
   /* Text */
-  --text-primary: #0f172a;
-  --text-secondary: var(--n-600);
-  --text-muted: var(--n-400);
-  --text-on-brand: #ffffff;
-  --text-on-topbar: #ffffff;
-  --text-on-topbar-soft: rgba(255,255,255,0.72);
+  --text-primary:        var(--n-900);
+  --text-secondary:      var(--n-500);
+  --text-muted:          var(--n-400);
+  --text-on-brand:       #ffffff;
+  --text-on-topbar:      var(--n-900);
+  --text-on-topbar-soft: var(--n-500);
 
   /* Borders */
-  --border-subtle: var(--n-100);
+  --border-subtle:  var(--n-150);
   --border-default: var(--n-200);
-  --border-strong: var(--n-300);
-  --ring-brand: rgba(14,116,144,0.35);
+  --border-strong:  var(--n-300);
+  --ring-brand:     rgba(13,148,136,0.35);
 
   /* Bubble */
-  --bubble-out-from: #cffafe;
-  --bubble-out-to:   #e0f2fe;
-  --bubble-out-ring: #a5f3fc;
+  --bubble-out-bg:   var(--brand-600);
+  --bubble-out-text: #ffffff;
+  --bubble-out-meta: rgba(255,255,255,0.78);
   --bubble-in-bg:    #ffffff;
-  --bubble-in-ring:  var(--n-200);
+  --bubble-in-text:  var(--n-900);
+  --bubble-in-meta:  var(--n-500);
+  --bubble-in-ring:  #eef0f2;
 
   /* Radius */
   --r-xs: 6px;
-  --r-sm: 8px;
+  --r-sm: 10px;
   --r-md: 12px;
   --r-lg: 16px;
-  --r-xl: 20px;
-  --r-2xl: 24px;
+  --r-xl: 18px;
+  --r-2xl: 22px;
   --r-pill: 9999px;
 
-  /* Shadow */
-  --sh-xs: 0 1px 1px rgba(15,23,42,0.04);
-  --sh-sm: 0 1px 2px rgba(15,23,42,0.06), 0 1px 1px rgba(15,23,42,0.04);
-  --sh-md: 0 4px 10px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04);
-  --sh-lg: 0 10px 28px rgba(15,23,42,0.14);
-  --sh-fab: 0 8px 24px rgba(8,145,178,0.35), 0 2px 6px rgba(15,23,42,0.08);
+  /* Shadow — 1 scale halus (per spec) */
+  --sh-xs: 0 1px 1px rgba(17,24,39,0.04);
+  --sh-sm: 0 1px 2px rgba(17,24,39,0.06);
+  --sh-md: 0 6px 18px rgba(17,24,39,0.08);
+  --sh-lg: 0 12px 32px rgba(17,24,39,0.12);
+  --sh-fab: 0 8px 20px rgba(13,148,136,0.30), 0 2px 6px rgba(17,24,39,0.08);
 
   /* Motion */
   --t-fast: 120ms ease-out;
   --t: 180ms ease-out;
   --t-slow: 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-/* Dark hook — baru surfaces + bubble + topbar yang full-tokenized.
-   Komponen lain masih pakai Tailwind hard-coded; akan di-pass-berikutnya. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface-app: #0b1220;
-    --surface-panel: #111a2c;
-    --surface-panel-hover: #152138;
-    --surface-sunken: #152138;
-    --surface-chat: #0d1a22;
-    --surface-topbar: #07101f;
-
-    --text-primary: #e2e8f0;
-    --text-secondary: #94a3b8;
-    --text-muted: #64748b;
-
-    --border-subtle: rgba(255,255,255,0.05);
-    --border-default: rgba(255,255,255,0.08);
-    --border-strong: rgba(255,255,255,0.14);
-
-    --bubble-out-from: #0e7490;
-    --bubble-out-to:   #155e75;
-    --bubble-out-ring: #0e7490;
-    --bubble-in-bg:    #1b2740;
-    --bubble-in-ring:  rgba(255,255,255,0.06);
-  }
 }
 
 html,
@@ -141,30 +118,24 @@ body {
   background: transparent;
 }
 
-/* Wallpaper area chat — doodle teal halus di atas base light-teal.
-   Dark mode override di bawah. */
+/* Area chat FLAT — tidak ada pattern doodle lagi. Class ini dipertahankan
+   supaya markup komponen tidak perlu diubah. */
 .chat-wallpaper {
   background-color: var(--surface-chat);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cg fill='none' stroke='%230e7490' stroke-opacity='0.06' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='24' cy='28' r='7'/%3E%3Cpath d='M70 20v14M63 27h14'/%3E%3Crect x='86' y='84' width='14' height='14' rx='4'/%3E%3Cpath d='M18 86c6-8 14-8 20 0'/%3E%3Ccircle cx='96' cy='30' r='4'/%3E%3Cpath d='M40 70l8 8 12-16'/%3E%3C/g%3E%3C/svg%3E");
-  background-repeat: repeat;
-}
-@media (prefers-color-scheme: dark) {
-  .chat-wallpaper {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cg fill='none' stroke='%2322d3ee' stroke-opacity='0.08' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='24' cy='28' r='7'/%3E%3Cpath d='M70 20v14M63 27h14'/%3E%3Crect x='86' y='84' width='14' height='14' rx='4'/%3E%3Cpath d='M18 86c6-8 14-8 20 0'/%3E%3Ccircle cx='96' cy='30' r='4'/%3E%3Cpath d='M40 70l8 8 12-16'/%3E%3C/g%3E%3C/svg%3E");
-  }
 }
 
-/* Utility: bubble styles tersentralisasi di CSS supaya ganti brand sekali ubah. */
+/* Bubble utility — logic radius diatur di MessageBubble */
 .bubble-out {
-  background-image: linear-gradient(135deg, var(--bubble-out-from), var(--bubble-out-to));
-  --tw-ring-color: var(--bubble-out-ring);
+  background: var(--bubble-out-bg);
+  color: var(--bubble-out-text);
 }
 .bubble-in {
   background: var(--bubble-in-bg);
-  --tw-ring-color: var(--bubble-in-ring);
+  color: var(--bubble-in-text);
+  box-shadow: var(--sh-xs);
 }
 
-/* Shimmer buat skeleton */
+/* Shimmer skeleton */
 @keyframes shimmer {
   0%   { background-position: -400px 0; }
   100% { background-position: 400px 0; }
@@ -187,7 +158,6 @@ body {
 .animate-slide-in-right {
   animation: slideInRight 0.25s ease-out;
 }
-
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: translateY(0); }
@@ -196,7 +166,7 @@ body {
   animation: fadeIn 0.18s ease-out both;
 }
 
-/* Reusable chips/pills — opsional */
+/* Chip */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -210,6 +180,6 @@ body {
   transition: background var(--t), color var(--t);
 }
 .chip-active {
-  background: var(--brand-700);
+  background: var(--brand-600);
   color: var(--text-on-brand);
 }

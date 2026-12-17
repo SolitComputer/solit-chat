@@ -31,11 +31,11 @@ export default function MobileSelectBar({
   onCancel,
 }: Props) {
   return (
-    <div className="bg-[#0f172a] text-white px-3 py-2 flex items-center gap-1 shrink-0 shadow-sm">
+    <div className="bg-white text-slate-900 px-3 py-2 flex items-center gap-1 shrink-0 border-b border-[color:var(--border-default)]">
       <button
         type="button"
         onClick={onCancel}
-        className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"
+        className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center"
         title="Batal"
         aria-label="Batal"
       >
@@ -44,7 +44,7 @@ export default function MobileSelectBar({
           <line x1="6" y1="6" x2="18" y2="18" />
         </svg>
       </button>
-      <div className="text-[15px] font-medium flex-1 min-w-0 truncate">
+      <div className="text-[15px] font-semibold text-slate-900 flex-1 min-w-0 truncate">
         {count} dipilih
       </div>
 
@@ -118,8 +118,8 @@ function IconBtn({
     <button
       type="button"
       onClick={onClick}
-      className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 hover:bg-white/10 transition ${
-        danger ? "text-red-300" : "text-white"
+      className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 hover:bg-slate-100 transition ${
+        danger ? "text-red-600" : "text-slate-600 hover:text-slate-900"
       }`}
       title={label}
       aria-label={label}

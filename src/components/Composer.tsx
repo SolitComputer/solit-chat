@@ -262,10 +262,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const busy = disabled || uploading || sending;
 
   return (
-    <div className="bg-[color:var(--surface-sunken)] border-t border-[color:var(--border-default)] px-3 py-2 relative">
+    <div className="bg-white border-t border-[color:var(--border-default)] px-3 py-2 relative">
       {/* Reply preview */}
       {replyTo && !editing && (
-        <div className="mb-2 bg-white rounded-xl px-3 py-2 flex items-start gap-2 shadow-[var(--sh-xs)] border-l-[3px] border-[color:var(--brand-700)]">
+        <div className="mb-2 bg-[color:var(--brand-50)] rounded-xl px-3 py-2 flex items-start gap-2 shadow-[var(--sh-xs)] border-l-[3px] border-[color:var(--brand-600)]">
           <div className="flex-1 min-w-0">
             <div
               className="text-[11px] font-semibold"
@@ -321,7 +321,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
       {/* File preview */}
       {file && !editing && (
-        <div className="mb-2 bg-white rounded-xl p-2 flex items-center gap-3 shadow-[var(--sh-xs)] ring-1 ring-slate-200">
+        <div className="mb-2 bg-[color:var(--surface-sunken)] rounded-xl p-2 flex items-center gap-3 ring-1 ring-[color:var(--border-default)]">
           {previewUrl ? (
             <img src={previewUrl} alt="" className="w-14 h-14 rounded-md object-cover" />
           ) : (
@@ -362,7 +362,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               type="button"
               onClick={() => setShowAttach((x) => !x)}
               disabled={busy}
-              className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 disabled:opacity-40"
+              className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
               title="Lampirkan"
               aria-label="Lampirkan"
             >
@@ -386,7 +386,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             type="button"
             onClick={() => setShowGif(true)}
             disabled={busy}
-            className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 disabled:opacity-40"
+            className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
             title="GIF"
             aria-label="GIF"
           >
@@ -413,7 +413,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           placeholder={editing ? "Edit pesan..." : "Ketik pesan"}
           rows={1}
           disabled={busy}
-          className="flex-1 bg-white rounded-2xl px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] shadow-[var(--sh-xs)] disabled:opacity-60 ring-1 ring-slate-200 focus:ring-2 focus:ring-[color:var(--ring-brand)] transition-shadow"
+          className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white transition-all placeholder:text-slate-400"
         />
 
         {!editing && !text.trim() && !file ? (
