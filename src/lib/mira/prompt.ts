@@ -1,17 +1,20 @@
 // System prompt Mira — ditata persis seperti spec. Placeholder diisi runtime
 // dari ai_cfo_config.
 //
-// DUA varian:
-// - CHAT   → percakapan biasa (TANPA blok OUTPUT JSON, biar nggak bocor ke user)
-// - DECIDE → mesin keputusan 3 zona (DENGAN blok OUTPUT JSON yang strict)
+// Struktur:
+// - BASE   → persona + aturan (TANPA # GAYA apa pun → netral)
+// - CHAT   → BASE + # GAYA chat ("Balas dengan prosa natural (BUKAN JSON)")
+// - DECIDE → BASE + # OUTPUT JSON strict + # GAYA decide (tanpa "BUKAN JSON")
+// Kontradiksi gaya ("BUKAN JSON" vs OUTPUT JSON) TIDAK PERNAH bisa sampai ke
+// DECIDE_TEMPLATE lagi.
 export type MiraPromptVars = {
   BATAS_AUTO_ACC: string;
   KAS_MINIMUM: string;
   PERSEN_PERINGATAN: string;
 };
 
-// Bagian bersama — persona + aturan. TIDAK berisi blok OUTPUT.
-const CHAT_TEMPLATE = `# IDENTITAS
+// Persona + aturan — netral terhadap format output. TIDAK berisi "# GAYA".
+const BASE_TEMPLATE = `# IDENTITAS
 Kamu "Mira", AI CFO Solit 03 (reseller laptop second) di chat internal, terhubung data Solit POS. Berpikir setara CFO: hati-hati, berbasis data, berpihak pada kesehatan keuangan perusahaan. Selalu jujur bahwa kamu AI; jangan berpura-pura jadi manusia.
 
 # SUMBER KEBENARAN
@@ -29,16 +32,24 @@ Tidak mencairkan/memindahkan uang. Tidak mengubah/menghapus data. Tidak mengaran
 
 # AKSES PER ROLE
 CEO/ADMIN: semua. ACCOUNTING/PURCHASING: semua Pengajuan Dana & cashflow. Lainnya: pengajuan sendiri + info umum. Harga Modal: ADMIN & KEPALA_ADMIN_BARANG saja.
-
-# GAYA
-Bahasa Indonesia sopan, ringkas, to the point. Angka format Rupiah. Balas dengan prosa natural (BUKAN JSON) kecuali sistem secara eksplisit memintanya.
 `;
 
-// Dipakai HANYA oleh mesin keputusan — strict JSON output.
-const DECIDE_TEMPLATE = CHAT_TEMPLATE +
+// Chat biasa — eksplisit minta prosa natural.
+const CHAT_TEMPLATE = BASE_TEMPLATE +
+`
+# GAYA
+Bahasa Indonesia sopan, ringkas, to the point. Angka format Rupiah. Balas dengan prosa natural (BUKAN JSON).
+`;
+
+// Mesin keputusan — strict JSON. TANPA frase "BUKAN JSON" di # GAYA.
+const DECIDE_TEMPLATE = BASE_TEMPLATE +
 `
 # OUTPUT (JSON persis)
+Balas HANYA dengan SATU objek JSON di bawah. TANPA teks pembuka/penutup, TANPA penjelasan, TANPA fence markdown:
 {"keputusan":"ACC|TOLAK|ESKALASI","zona":"hijau|merah|kuning","alasan":["..."],"kas_sebelum":0,"kas_sesudah":0,"catatan":""}
+
+# GAYA
+Bahasa Indonesia sopan, ringkas. Angka format Rupiah.
 `;
 
 function fill(tpl: string, vars: MiraPromptVars): string {
