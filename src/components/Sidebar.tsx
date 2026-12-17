@@ -40,6 +40,7 @@ export default function Sidebar() {
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const pathname = usePathname();
   const router = useRouter();
@@ -157,8 +158,10 @@ export default function Sidebar() {
   const chips: { key: Filter; label: string; count?: number }[] = [
     { key: "all", label: "Semua" },
     { key: "unread", label: "Belum Dibaca", count: unreadChats },
-    { key: "group", label: "Grup" },
   ];
+
+  // Posisi tab aktif buat indikator meluncur di bottom nav (0=Chat, 1=Grup, 2=Arsip)
+  const bottomNavIndex = viewArchived ? 2 : filter === "group" ? 1 : 0;
 
   return (
     <div className="flex h-full w-full">
@@ -203,27 +206,19 @@ export default function Sidebar() {
 
         <div className="flex-1" />
 
-        {/* Profil user (dipindah ke sini dari header) */}
+        {/* Profil user — klik buka profil (desktop) */}
         {me && (
-          <div title={`${me.name}${me.role ? " · " + me.role : ""}`} className="mb-2">
+          <button
+            type="button"
+            onClick={() => setShowProfile(true)}
+            title={`${me.name}${me.role ? " · " + me.role : ""}`}
+            aria-label="Profil"
+            className="mb-2 rounded-full ring-2 ring-transparent hover:ring-white/30 active:scale-95 transition"
+          >
             <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={38} />
-          </div>
+          </button>
         )}
 
-        {/* Logout */}
-        <button
-          type="button"
-          onClick={logout}
-          title="Keluar"
-          aria-label="Keluar"
-          className="w-11 h-11 rounded-xl flex items-center justify-center text-white/55 hover:bg-white/10 hover:text-red-400 transition"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
-            <polyline points="16 17 21 12 16 7" />
-            <line x1="21" y1="12" x2="9" y2="12" />
-          </svg>
-        </button>
       </div>
 
       {/* ===== KOLOM DAFTAR CHAT ===== */}
@@ -427,7 +422,7 @@ export default function Sidebar() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-baseline justify-between gap-2">
-                    <div className="font-medium text-[15px] truncate flex items-center gap-1">
+                    <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-semibold text-slate-900" : "font-medium"}`}>
                       {c.pinned_at && (
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#0e7490" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                           <line x1="12" y1="17" x2="12" y2="22" />
@@ -436,16 +431,30 @@ export default function Sidebar() {
                       )}
                       <span className="truncate">{c.name}</span>
                     </div>
-                    <div
-                      className={`text-[11px] shrink-0 ${
-                        c.unread_count > 0 ? "text-[#0e7490] font-medium" : "text-slate-400"
-                      }`}
-                    >
-                      {formatConvTime(c.last_time)}
+                    <div className="shrink-0 flex items-center">
+                      <span
+                        className={`text-[11px] ${
+                          c.unread_count > 0 ? "text-[#0e7490] font-medium" : "text-slate-400"
+                        } md:group-hover:hidden`}
+                      >
+                        {formatConvTime(c.last_time)}
+                      </span>
+                      {/* Chevron opsi — hanya muncul pas hover di desktop */}
+                      <button
+                        type="button"
+                        onClick={(e) => openRowMenu(e, c)}
+                        className="hidden md:group-hover:flex w-6 h-6 -mr-1 rounded-full hover:bg-slate-200 items-center justify-center text-slate-500"
+                        title="Opsi"
+                        aria-label="Opsi"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M7 10l5 5 5-5z" />
+                        </svg>
+                      </button>
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-2 mt-0.5">
-                    <div className="flex items-center gap-1 min-w-0 text-[13px] text-slate-500">
+                    <div className={`flex items-center gap-1 min-w-0 text-[13px] ${c.unread_count > 0 ? "text-slate-700 font-medium" : "text-slate-500"}`}>
                       {c.last_outgoing && (
                         <span className="hidden md:inline-flex shrink-0">
                           <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
@@ -461,20 +470,6 @@ export default function Sidebar() {
                   </div>
                 </div>
 
-                {/* Chevron ⋮ (hover-only di desktop) */}
-                <button
-                  type="button"
-                  onClick={(e) => openRowMenu(e, c)}
-                  className="opacity-0 group-hover:opacity-100 transition w-7 h-7 rounded-full bg-white/70 hover:bg-white shadow-sm flex items-center justify-center text-slate-500 absolute right-2 top-1/2 -translate-y-1/2"
-                  title="Opsi"
-                  aria-label="Opsi"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                    <circle cx="12" cy="5" r="2" />
-                    <circle cx="12" cy="12" r="2" />
-                    <circle cx="12" cy="19" r="2" />
-                  </svg>
-                </button>
               </Link>
             );
           })}
@@ -487,7 +482,7 @@ export default function Sidebar() {
             onClick={() => setFabOpen(false)}
           />
         )}
-        <div className="md:hidden absolute bottom-5 right-5 z-30 flex flex-col items-end gap-3">
+        <div className="md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3">
           {fabOpen && (
             <div className="flex flex-col items-end gap-3 mb-1">
               {/* Chat Baru */}
@@ -524,26 +519,6 @@ export default function Sidebar() {
                   </svg>
                 </span>
               </button>
-              {/* Arsip */}
-              <button
-                type="button"
-                onClick={() => {
-                  setFabOpen(false);
-                  setViewArchived((v) => !v);
-                }}
-                className="flex items-center gap-2 active:scale-95 transition"
-              >
-                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow">
-                  {viewArchived ? "Kembali ke Chat" : `Arsip${archivedCount ? ` (${archivedCount})` : ""}`}
-                </span>
-                <span className="w-11 h-11 rounded-full bg-white text-[#0e7490] shadow-lg flex items-center justify-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="21 8 21 21 3 21 3 8" />
-                    <rect x="1" y="3" width="22" height="5" />
-                    <line x1="10" y1="12" x2="14" y2="12" />
-                  </svg>
-                </span>
-              </button>
             </div>
           )}
 
@@ -568,6 +543,177 @@ export default function Sidebar() {
             )}
           </button>
         </div>
+
+        {/* Bottom nav — mobile only (ala WA Android) */}
+        <div
+          className="md:hidden shrink-0 bg-white border-t border-slate-100 relative rounded-t-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
+          style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        >
+          {/* Indikator aktif yang meluncur antar tab (springy) */}
+          <div
+            className="absolute top-0 left-0 h-full w-1/4 flex justify-center pointer-events-none"
+            style={{
+              transform: `translateX(${bottomNavIndex * 100}%)`,
+              transition: "transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)",
+            }}
+          >
+            <span className="mt-1 h-9 w-16 rounded-full bg-gradient-to-b from-[#0e7490]/15 to-[#06b6d4]/10" />
+          </div>
+
+          <div className="relative flex items-stretch">
+            {/* Chat */}
+            <button
+              type="button"
+              onClick={() => {
+                setViewArchived(false);
+                setFilter("all");
+              }}
+              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
+            >
+              <span className={`transition-all duration-[400ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${bottomNavIndex === 0 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+                </svg>
+              </span>
+              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 0 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Chat</span>
+            </button>
+
+            {/* Grup */}
+            <button
+              type="button"
+              onClick={() => {
+                setViewArchived(false);
+                setFilter("group");
+              }}
+              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
+            >
+              <span className={`transition-all duration-300 ${bottomNavIndex === 1 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 00-3-3.87" />
+                  <path d="M16 3.13a4 4 0 010 7.75" />
+                </svg>
+              </span>
+              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 1 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Grup</span>
+            </button>
+
+            {/* Arsip */}
+            <button
+              type="button"
+              onClick={() => setViewArchived(true)}
+              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
+            >
+              <span className={`relative transition-all duration-300 ${bottomNavIndex === 2 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="21 8 21 21 3 21 3 8" />
+                  <rect x="1" y="3" width="22" height="5" />
+                  <line x1="10" y1="12" x2="14" y2="12" />
+                </svg>
+                {archivedCount > 0 && (
+                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#06b6d4] text-white text-[10px] font-semibold flex items-center justify-center">
+                    {archivedCount > 99 ? "99+" : archivedCount}
+                  </span>
+                )}
+              </span>
+              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 2 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Arsip</span>
+            </button>
+
+            {/* Anda */}
+            <button
+              type="button"
+              onClick={() => setShowProfile(true)}
+              className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
+            >
+              <span className={`rounded-full transition-all duration-300 ${showProfile ? "ring-2 ring-[#0e7490] -translate-y-0.5" : "ring-0"}`}>
+                {me ? (
+                  <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={24} />
+                ) : (
+                  <span className="block w-6 h-6 rounded-full bg-slate-200" />
+                )}
+              </span>
+              <span className={`text-[11px] transition-colors duration-300 ${showProfile ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Anda</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Profil — desktop panel (nutup kolom chat, ala WA desktop) */}
+        {showProfile && (
+          <div className="hidden md:flex absolute inset-0 z-30 bg-slate-50 flex-col">
+            {/* Header */}
+            <div className="bg-[#0f172a] text-white px-2 py-3 flex items-center gap-4 shrink-0 min-h-[60px]">
+              <button
+                type="button"
+                onClick={() => setShowProfile(false)}
+                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                aria-label="Kembali"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
+                </svg>
+              </button>
+              <div className="text-lg font-semibold">Profil</div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto">
+              {/* Avatar besar */}
+              <div className="flex flex-col items-center py-8 bg-white border-b border-slate-100">
+                {me ? (
+                  <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={140} />
+                ) : (
+                  <div className="w-[140px] h-[140px] rounded-full bg-slate-200" />
+                )}
+                <div className="mt-4 text-xl font-semibold text-slate-900">{me?.name ?? "..."}</div>
+                {me?.role && (
+                  <span className="mt-1 text-xs font-medium text-[#0e7490] bg-cyan-50 px-2.5 py-0.5 rounded-full">
+                    {me.role}
+                  </span>
+                )}
+              </div>
+
+              {/* Nama */}
+              <div className="flex items-start gap-4 px-5 py-4 bg-white border-b border-slate-100">
+                <svg className="mt-0.5 text-slate-400 shrink-0" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+                <div className="min-w-0">
+                  <div className="text-xs text-slate-500">Nama</div>
+                  <div className="text-[15px] text-slate-900 break-words">{me?.name ?? "—"}</div>
+                </div>
+              </div>
+
+              {/* Jabatan */}
+              <div className="flex items-start gap-4 px-5 py-4 bg-white border-b border-slate-100">
+                <svg className="mt-0.5 text-slate-400 shrink-0" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="7" width="20" height="14" rx="2" />
+                  <path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2" />
+                </svg>
+                <div className="min-w-0">
+                  <div className="text-xs text-slate-500">Jabatan</div>
+                  <div className="text-[15px] text-slate-900 break-words">{me?.role || "—"}</div>
+                </div>
+              </div>
+
+              {/* Keluar */}
+              <div className="p-4">
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-red-50 text-red-600 font-medium text-sm hover:bg-red-100 active:scale-95 transition"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
+                    <polyline points="16 17 21 12 16 7" />
+                    <line x1="21" y1="12" x2="9" y2="12" />
+                  </svg>
+                  Keluar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {rowMenu && (
@@ -603,6 +749,85 @@ export default function Sidebar() {
           }}
         />
       )}
+
+      {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) */}
+      {showProfile && (
+        <div className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col animate-slide-in-right">
+          {/* Header */}
+          <div className="bg-[#0f172a] text-white px-2 py-3 flex items-center gap-4 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowProfile(false)}
+              className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+              aria-label="Kembali"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+            </button>
+            <div className="text-lg font-semibold">Profil</div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto">
+            {/* Avatar besar */}
+            <div className="flex flex-col items-center py-8 bg-white border-b border-slate-100">
+              {me ? (
+                <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={120} />
+              ) : (
+                <div className="w-[120px] h-[120px] rounded-full bg-slate-200" />
+              )}
+              <div className="mt-4 text-xl font-semibold text-slate-900">{me?.name ?? "..."}</div>
+              {me?.role && (
+                <span className="mt-1 text-xs font-medium text-[#0e7490] bg-cyan-50 px-2.5 py-0.5 rounded-full">
+                  {me.role}
+                </span>
+              )}
+            </div>
+
+            {/* Nama */}
+            <div className="flex items-start gap-4 px-5 py-4 bg-white border-b border-slate-100">
+              <svg className="mt-0.5 text-slate-400 shrink-0" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                <circle cx="12" cy="7" r="4" />
+              </svg>
+              <div className="min-w-0">
+                <div className="text-xs text-slate-500">Nama</div>
+                <div className="text-[15px] text-slate-900 break-words">{me?.name ?? "—"}</div>
+              </div>
+            </div>
+
+            {/* Jabatan */}
+            <div className="flex items-start gap-4 px-5 py-4 bg-white border-b border-slate-100">
+              <svg className="mt-0.5 text-slate-400 shrink-0" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="7" width="20" height="14" rx="2" />
+                <path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2" />
+              </svg>
+              <div className="min-w-0">
+                <div className="text-xs text-slate-500">Jabatan</div>
+                <div className="text-[15px] text-slate-900 break-words">{me?.role || "—"}</div>
+              </div>
+            </div>
+
+            {/* Keluar */}
+            <div className="p-4">
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-red-50 text-red-600 font-medium text-sm hover:bg-red-100 active:scale-95 transition"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
+                  <polyline points="16 17 21 12 16 7" />
+                  <line x1="21" y1="12" x2="9" y2="12" />
+                </svg>
+                Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
