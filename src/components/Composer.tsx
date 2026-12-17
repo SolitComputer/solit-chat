@@ -262,10 +262,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const busy = disabled || uploading || sending;
 
   return (
-    <div className="bg-slate-100 border-t border-slate-200 px-3 py-2 relative">
+    <div className="bg-[color:var(--surface-sunken)] border-t border-[color:var(--border-default)] px-3 py-2 relative">
       {/* Reply preview */}
       {replyTo && !editing && (
-        <div className="mb-2 bg-white rounded-lg px-3 py-2 flex items-start gap-2 shadow-sm border-l-4 border-[#0e7490]">
+        <div className="mb-2 bg-white rounded-xl px-3 py-2 flex items-start gap-2 shadow-[var(--sh-xs)] border-l-[3px] border-[color:var(--brand-700)]">
           <div className="flex-1 min-w-0">
             <div
               className="text-[11px] font-semibold"
@@ -301,7 +301,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
       {/* Edit banner */}
       {editing && (
-        <div className="mb-2 bg-amber-50 rounded-lg px-3 py-2 flex items-center gap-2 border-l-4 border-amber-500">
+        <div className="mb-2 bg-amber-50 rounded-xl px-3 py-2 flex items-center gap-2 border-l-[3px] border-amber-500">
           <div className="flex-1 min-w-0">
             <div className="text-[11px] font-semibold text-amber-700">
               Mengedit pesan
@@ -321,7 +321,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
       {/* File preview */}
       {file && !editing && (
-        <div className="mb-2 bg-white rounded-xl p-2 flex items-center gap-3 shadow-sm">
+        <div className="mb-2 bg-white rounded-xl p-2 flex items-center gap-3 shadow-[var(--sh-xs)] ring-1 ring-slate-200">
           {previewUrl ? (
             <img src={previewUrl} alt="" className="w-14 h-14 rounded-md object-cover" />
           ) : (
@@ -413,7 +413,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           placeholder={editing ? "Edit pesan..." : "Ketik pesan"}
           rows={1}
           disabled={busy}
-          className="flex-1 bg-white rounded-2xl px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] shadow-sm disabled:opacity-60 ring-1 ring-slate-200 focus:ring-[#0e7490]/40"
+          className="flex-1 bg-white rounded-2xl px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] shadow-[var(--sh-xs)] disabled:opacity-60 ring-1 ring-slate-200 focus:ring-2 focus:ring-[color:var(--ring-brand)] transition-shadow"
         />
 
         {!editing && !text.trim() && !file ? (
@@ -421,7 +421,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             type="button"
             onClick={() => setRecording(true)}
             disabled={busy}
-            className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] hover:bg-[#0e7490] text-white flex items-center justify-center disabled:opacity-40 shadow-sm"
+            className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
             title="Rekam voice note"
             aria-label="Rekam voice note"
           >
@@ -434,7 +434,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             type="button"
             onClick={handleSend}
             disabled={busy || (editing ? !text.trim() : !text.trim() && !file)}
-            className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] hover:bg-[#0e7490] text-white flex items-center justify-center disabled:opacity-40 shadow-sm"
+            className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
             title={editing ? "Simpan" : "Kirim"}
             aria-label={editing ? "Simpan" : "Kirim"}
           >

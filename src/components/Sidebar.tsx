@@ -10,6 +10,8 @@ import { acquireTopic } from "@/lib/realtimeManager";
 import { formatConvTime } from "@/lib/format";
 import NewChatModal from "@/components/NewChatModal";
 import NewGroupModal from "@/components/NewGroupModal";
+import EmptyState from "@/components/EmptyState";
+import { ChatListSkeleton } from "@/components/Skeleton";
 
 type Conv = {
   type: "dm" | "group";
@@ -42,6 +44,7 @@ export default function Sidebar() {
   const [fabOpen, setFabOpen] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
+  const [loading, setLoading] = useState(true);
   const pathname = usePathname();
   const router = useRouter();
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -53,6 +56,7 @@ export default function Sidebar() {
       setConvs(d.conversations);
       setArchivedCount(d.archived_count ?? 0);
     }
+    setLoading(false);
   }, [viewArchived]);
 
   useEffect(() => {
@@ -166,15 +170,17 @@ export default function Sidebar() {
   return (
     <div className="flex h-full w-full">
       {/* ===== RAIL IKON KIRI — DESKTOP ONLY ===== */}
-      <div className="hidden md:flex w-[64px] shrink-0 bg-[#0f172a] flex-col items-center py-3 border-r border-black/20">
+      <div className="hidden md:flex w-[64px] shrink-0 bg-[color:var(--surface-topbar)] flex-col items-center py-3 border-r border-black/20">
         {/* Chats */}
         <button
           type="button"
           onClick={() => setViewArchived(false)}
           title="Chats"
           aria-label="Chats"
-          className={`w-11 h-11 rounded-xl flex items-center justify-center transition ${
-            !viewArchived ? "bg-[#0e7490] text-white" : "text-white/55 hover:bg-white/10 hover:text-white"
+          className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all ${
+            !viewArchived
+              ? "bg-[color:var(--brand-700)] text-white shadow-[var(--sh-sm)]"
+              : "text-white/55 hover:bg-white/10 hover:text-white"
           }`}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -188,8 +194,10 @@ export default function Sidebar() {
           onClick={() => setViewArchived(true)}
           title="Arsip"
           aria-label="Arsip"
-          className={`relative mt-1 w-11 h-11 rounded-xl flex items-center justify-center transition ${
-            viewArchived ? "bg-[#0e7490] text-white" : "text-white/55 hover:bg-white/10 hover:text-white"
+          className={`relative mt-1 w-11 h-11 rounded-xl flex items-center justify-center transition-all ${
+            viewArchived
+              ? "bg-[color:var(--brand-700)] text-white shadow-[var(--sh-sm)]"
+              : "text-white/55 hover:bg-white/10 hover:text-white"
           }`}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -198,7 +206,7 @@ export default function Sidebar() {
             <line x1="10" y1="12" x2="14" y2="12" />
           </svg>
           {archivedCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#06b6d4] text-white text-[10px] font-semibold flex items-center justify-center">
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[color:var(--brand-500)] text-white text-[10px] font-semibold flex items-center justify-center">
               {archivedCount > 99 ? "99+" : archivedCount}
             </span>
           )}
@@ -222,9 +230,9 @@ export default function Sidebar() {
       </div>
 
       {/* ===== KOLOM DAFTAR CHAT ===== */}
-      <div className="relative flex-1 flex flex-col min-w-0 h-full bg-white">
+      <div className="relative flex-1 flex flex-col min-w-0 h-full bg-[color:var(--surface-panel)]">
         {/* Header */}
-        <div className="bg-[#0f172a] text-white px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]">
+        <div className="bg-[color:var(--surface-topbar)] text-white px-3 py-2.5 flex items-center gap-2 shadow-[var(--sh-sm)] min-h-[60px]">
           {/* Judul — mobile pakai brand (ala WA), desktop ringkas "Chats" */}
           <div className="flex-1 min-w-0 flex items-center">
             <div className="md:hidden text-xl font-bold truncate">
@@ -306,7 +314,7 @@ export default function Sidebar() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={viewArchived ? "Cari di arsip..." : "Cari atau mulai chat"}
-              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"
+              className="w-full bg-[color:var(--surface-sunken)] rounded-full pl-9 pr-3 py-2 text-sm outline-none transition focus:bg-white focus:ring-2 focus:ring-[color:var(--ring-brand)]"
             />
           </div>
         </div>
@@ -321,13 +329,15 @@ export default function Sidebar() {
                   key={chip.key}
                   type="button"
                   onClick={() => setFilter(chip.key)}
-                  className={`shrink-0 px-3 py-1 rounded-full text-[13px] font-medium transition ${
-                    activeChip ? "bg-[#0e7490] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  className={`shrink-0 px-3 py-1 rounded-full text-[13px] font-medium transition-all active:scale-95 ${
+                    activeChip
+                      ? "bg-[color:var(--brand-700)] text-white shadow-[var(--sh-xs)]"
+                      : "bg-[color:var(--surface-sunken)] text-slate-600 hover:bg-slate-200"
                   }`}
                 >
                   {chip.label}
                   {chip.count ? (
-                    <span className={`ml-1.5 ${activeChip ? "text-cyan-100" : "text-[#0e7490]"}`}>
+                    <span className={`ml-1.5 ${activeChip ? "text-cyan-100" : "text-[color:var(--brand-700)]"}`}>
                       {chip.count}
                     </span>
                   ) : null}
@@ -358,9 +368,9 @@ export default function Sidebar() {
             <button
               type="button"
               onClick={() => setViewArchived(true)}
-              className="md:hidden w-full flex items-center gap-3 px-3 py-3 border-b border-slate-100 hover:bg-slate-50 text-left"
+              className="md:hidden w-full flex items-center gap-3 px-3 py-3 border-b border-slate-100 hover:bg-slate-50 text-left transition-colors"
             >
-              <span className="w-12 flex items-center justify-center text-[#0e7490] shrink-0">
+              <span className="w-12 flex items-center justify-center text-[color:var(--brand-700)] shrink-0">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="21 8 21 21 3 21 3 8" />
                   <rect x="1" y="3" width="22" height="5" />
@@ -372,16 +382,52 @@ export default function Sidebar() {
             </button>
           )}
 
-          {filtered.length === 0 && (
-            <div className="p-6 text-center text-sm text-slate-400">
-              {viewArchived
-                ? "Arsip kosong."
-                : filter === "unread"
-                ? "Tidak ada chat belum dibaca."
-                : filter === "group"
-                ? "Belum ada grup."
-                : "Belum ada percakapan."}
-            </div>
+          {loading && convs.length === 0 && <ChatListSkeleton rows={7} />}
+
+          {!loading && filtered.length === 0 && (
+            <EmptyState
+              icon={
+                viewArchived ? (
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="21 8 21 21 3 21 3 8" />
+                    <rect x="1" y="3" width="22" height="5" />
+                    <line x1="10" y1="12" x2="14" y2="12" />
+                  </svg>
+                ) : filter === "group" ? (
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                  </svg>
+                ) : (
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+                  </svg>
+                )
+              }
+              title={
+                viewArchived
+                  ? "Arsip kosong"
+                  : filter === "unread"
+                  ? "Semua chat sudah dibaca"
+                  : filter === "group"
+                  ? "Belum ada grup"
+                  : q
+                  ? "Tidak ada hasil"
+                  : "Belum ada percakapan"
+              }
+              subtitle={
+                q
+                  ? `Tidak menemukan chat dengan kata "${q}".`
+                  : viewArchived
+                  ? "Chat yang kamu arsipkan akan muncul di sini."
+                  : filter === "group"
+                  ? "Buat grup baru untuk mulai berkomunikasi dengan tim."
+                  : filter === "unread"
+                  ? "Nggak ada pesan belum dibaca. Mantul."
+                  : "Mulai chat baru dengan rekan kerjamu."
+              }
+              size="sm"
+            />
           )}
           {filtered.map((c) => {
             const href = c.type === "dm" ? `/dm/${c.id}` : `/group/${c.id}`;
@@ -395,8 +441,10 @@ export default function Sidebar() {
                 onTouchEnd={clearLong}
                 onTouchMove={clearLong}
                 onTouchCancel={clearLong}
-                className={`group relative flex items-center gap-3 px-3 py-2.5 border-b border-slate-100 transition hover:bg-slate-50 ${
-                  active ? "bg-cyan-50" : ""
+                className={`group relative flex items-center gap-3 px-3 py-2.5 border-b border-slate-100/70 transition-colors ${
+                  active
+                    ? "bg-cyan-50/80 md:bg-cyan-50"
+                    : "hover:bg-[color:var(--surface-panel-hover)] active:bg-slate-100"
                 }`}
               >
                 <div className="relative">
@@ -404,11 +452,11 @@ export default function Sidebar() {
                     id={c.type === "dm" ? c.id : `group:${c.id}`}
                     name={c.name}
                     photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : null}
-                    size={48}
+                    size={52}
                     shape={c.type === "group" ? "square" : "circle"}
                   />
                   {c.type === "group" && (
-                    <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-slate-200 text-[#0e7490]">
+                    <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-slate-200 text-[color:var(--brand-700)]">
                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
                         <circle cx="9" cy="7" r="4" />
@@ -420,9 +468,9 @@ export default function Sidebar() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-baseline justify-between gap-2">
-                    <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-semibold text-slate-900" : "font-medium"}`}>
+                    <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-semibold text-slate-900" : "font-medium text-slate-800"}`}>
                       {c.pinned_at && (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#0e7490" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-700)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                           <line x1="12" y1="17" x2="12" y2="22" />
                           <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
                         </svg>
@@ -431,8 +479,8 @@ export default function Sidebar() {
                     </div>
                     <div className="shrink-0 flex items-center">
                       <span
-                        className={`text-[11px] ${
-                          c.unread_count > 0 ? "text-[#0e7490] font-medium" : "text-slate-400"
+                        className={`text-[11px] tabular-nums ${
+                          c.unread_count > 0 ? "text-[color:var(--brand-700)] font-semibold" : "text-slate-400"
                         } md:group-hover:hidden`}
                       >
                         {formatConvTime(c.last_time)}
@@ -461,7 +509,7 @@ export default function Sidebar() {
                       <span className="truncate">{c.last_message || "—"}</span>
                     </div>
                     {c.unread_count > 0 && (
-                      <span className="bg-[#06b6d4] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-sm">
+                      <span className="bg-[color:var(--brand-500)] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[var(--sh-xs)] tabular-nums">
                         {c.unread_count > 99 ? "99+" : c.unread_count}
                       </span>
                     )}
@@ -492,8 +540,8 @@ export default function Sidebar() {
                 }}
                 className="flex items-center gap-2 active:scale-95 transition"
               >
-                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow">Chat Baru</span>
-                <span className="w-11 h-11 rounded-full bg-white text-[#0e7490] shadow-lg flex items-center justify-center">
+                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Chat Baru</span>
+                <span className="w-11 h-11 rounded-full bg-white text-[color:var(--brand-700)] shadow-[var(--sh-md)] flex items-center justify-center">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
                   </svg>
@@ -508,8 +556,8 @@ export default function Sidebar() {
                 }}
                 className="flex items-center gap-2 active:scale-95 transition"
               >
-                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow">Grup Baru</span>
-                <span className="w-11 h-11 rounded-full bg-white text-[#0e7490] shadow-lg flex items-center justify-center">
+                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Grup Baru</span>
+                <span className="w-11 h-11 rounded-full bg-white text-[color:var(--brand-700)] shadow-[var(--sh-md)] flex items-center justify-center">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
                     <circle cx="9" cy="7" r="4" />
@@ -526,7 +574,7 @@ export default function Sidebar() {
             onClick={() => setFabOpen((x) => !x)}
             title="Menu"
             aria-label="Menu baru"
-            className="w-14 h-14 rounded-2xl bg-[#0e7490] hover:bg-[#0b5c72] active:scale-95 text-white shadow-lg flex items-center justify-center transition"
+            className="w-14 h-14 rounded-2xl bg-[color:var(--brand-700)] hover:bg-[color:var(--brand-800)] active:scale-95 text-white shadow-[var(--sh-fab)] flex items-center justify-center transition"
           >
             {fabOpen ? (
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -544,7 +592,7 @@ export default function Sidebar() {
 
         {/* Bottom nav — mobile only (ala WA Android) */}
         <div
-          className="md:hidden shrink-0 bg-white border-t border-slate-100 relative rounded-t-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
+          className="md:hidden shrink-0 bg-[color:var(--surface-panel)] border-t border-[color:var(--border-subtle)] relative rounded-t-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
           style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
         >
           {/* Indikator aktif yang meluncur antar tab (springy) */}
@@ -555,7 +603,7 @@ export default function Sidebar() {
               transition: "transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)",
             }}
           >
-            <span className="mt-1 h-9 w-16 rounded-full bg-gradient-to-b from-[#0e7490]/15 to-[#06b6d4]/10" />
+            <span className="mt-1 h-9 w-16 rounded-full bg-gradient-to-b from-[color:var(--brand-700)]/15 to-[color:var(--brand-500)]/10" />
           </div>
 
           <div className="relative flex items-stretch">
@@ -568,12 +616,12 @@ export default function Sidebar() {
               }}
               className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
             >
-              <span className={`transition-all duration-[400ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${bottomNavIndex === 0 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+              <span className={`transition-all duration-[400ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${bottomNavIndex === 0 ? "text-[color:var(--brand-700)] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
                 </svg>
               </span>
-              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 0 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Chat</span>
+              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 0 ? "text-[color:var(--brand-700)] font-semibold" : "text-slate-400"}`}>Chat</span>
             </button>
 
             {/* Grup */}
@@ -585,7 +633,7 @@ export default function Sidebar() {
               }}
               className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
             >
-              <span className={`transition-all duration-300 ${bottomNavIndex === 1 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+              <span className={`transition-all duration-300 ${bottomNavIndex === 1 ? "text-[color:var(--brand-700)] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
                   <circle cx="9" cy="7" r="4" />
@@ -593,7 +641,7 @@ export default function Sidebar() {
                   <path d="M16 3.13a4 4 0 010 7.75" />
                 </svg>
               </span>
-              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 1 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Grup</span>
+              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 1 ? "text-[color:var(--brand-700)] font-semibold" : "text-slate-400"}`}>Grup</span>
             </button>
 
             {/* Arsip */}
@@ -602,19 +650,19 @@ export default function Sidebar() {
               onClick={() => setViewArchived(true)}
               className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
             >
-              <span className={`relative transition-all duration-300 ${bottomNavIndex === 2 ? "text-[#0e7490] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
+              <span className={`relative transition-all duration-300 ${bottomNavIndex === 2 ? "text-[color:var(--brand-700)] -translate-y-0.5 scale-110" : "text-slate-400"}`}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="21 8 21 21 3 21 3 8" />
                   <rect x="1" y="3" width="22" height="5" />
                   <line x1="10" y1="12" x2="14" y2="12" />
                 </svg>
                 {archivedCount > 0 && (
-                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#06b6d4] text-white text-[10px] font-semibold flex items-center justify-center">
+                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[color:var(--brand-500)] text-white text-[10px] font-semibold flex items-center justify-center">
                     {archivedCount > 99 ? "99+" : archivedCount}
                   </span>
                 )}
               </span>
-              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 2 ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Arsip</span>
+              <span className={`text-[11px] transition-colors duration-300 ${bottomNavIndex === 2 ? "text-[color:var(--brand-700)] font-semibold" : "text-slate-400"}`}>Arsip</span>
             </button>
 
             {/* Anda */}
@@ -623,14 +671,14 @@ export default function Sidebar() {
               onClick={() => setShowProfile(true)}
               className="flex-1 flex flex-col items-center gap-1 pt-2 pb-1.5 active:scale-90 transition-transform"
             >
-              <span className={`rounded-full transition-all duration-300 ${showProfile ? "ring-2 ring-[#0e7490] -translate-y-0.5" : "ring-0"}`}>
+              <span className={`rounded-full transition-all duration-300 ${showProfile ? "ring-2 ring-[color:var(--brand-700)] -translate-y-0.5" : "ring-0"}`}>
                 {me ? (
                   <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={24} />
                 ) : (
                   <span className="block w-6 h-6 rounded-full bg-slate-200" />
                 )}
               </span>
-              <span className={`text-[11px] transition-colors duration-300 ${showProfile ? "text-[#0e7490] font-semibold" : "text-slate-400"}`}>Anda</span>
+              <span className={`text-[11px] transition-colors duration-300 ${showProfile ? "text-[color:var(--brand-700)] font-semibold" : "text-slate-400"}`}>Anda</span>
             </button>
           </div>
         </div>
@@ -639,7 +687,7 @@ export default function Sidebar() {
         {showProfile && (
           <div className="hidden md:flex absolute inset-0 z-30 bg-slate-50 flex-col">
             {/* Header */}
-            <div className="bg-[#0f172a] text-white px-2 py-3 flex items-center gap-4 shrink-0 min-h-[60px]">
+            <div className="bg-[color:var(--surface-topbar)] text-white px-2 py-3 flex items-center gap-4 shrink-0 min-h-[60px]">
               <button
                 type="button"
                 onClick={() => setShowProfile(false)}
@@ -664,7 +712,7 @@ export default function Sidebar() {
                 )}
                 <div className="mt-4 text-xl font-semibold text-slate-900">{me?.name ?? "..."}</div>
                 {me?.role && (
-                  <span className="mt-1 text-xs font-medium text-[#0e7490] bg-cyan-50 px-2.5 py-0.5 rounded-full">
+                  <span className="mt-1 text-xs font-medium text-[color:var(--brand-700)] bg-cyan-50 px-2.5 py-0.5 rounded-full">
                     {me.role}
                   </span>
                 )}
@@ -752,7 +800,7 @@ export default function Sidebar() {
       {showProfile && (
         <div className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col animate-slide-in-right">
           {/* Header */}
-          <div className="bg-[#0f172a] text-white px-2 py-3 flex items-center gap-4 shrink-0">
+          <div className="bg-[color:var(--surface-topbar)] text-white px-2 py-3 flex items-center gap-4 shrink-0">
             <button
               type="button"
               onClick={() => setShowProfile(false)}
@@ -777,7 +825,7 @@ export default function Sidebar() {
               )}
               <div className="mt-4 text-xl font-semibold text-slate-900">{me?.name ?? "..."}</div>
               {me?.role && (
-                <span className="mt-1 text-xs font-medium text-[#0e7490] bg-cyan-50 px-2.5 py-0.5 rounded-full">
+                <span className="mt-1 text-xs font-medium text-[color:var(--brand-700)] bg-cyan-50 px-2.5 py-0.5 rounded-full">
                   {me.role}
                 </span>
               )}

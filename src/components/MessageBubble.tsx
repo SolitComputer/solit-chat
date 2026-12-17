@@ -15,6 +15,7 @@ type Props = {
   conv: ConvKind;
   memberCount?: number; // group
   showSender?: boolean; // group, incoming, first in run
+  consecutive?: boolean; // pesan dari sender yg sama dengan sebelumnya (rapatkan)
   replyTo?: BubbleMsg | null;
   selectMode: boolean;
   selected: boolean;
@@ -37,6 +38,7 @@ export default function MessageBubble({
   conv,
   memberCount,
   showSender,
+  consecutive,
   replyTo,
   selectMode,
   selected,
@@ -137,24 +139,37 @@ export default function MessageBubble({
     }
   }
 
-  const bubbleBase = mine
-    ? "bg-gradient-to-br from-[#cffafe] to-[#e0f2fe] text-slate-900"
-    : "bg-white text-slate-900";
-  const bubbleClass = `relative max-w-[78%] md:max-w-[65%] rounded-2xl ${
-    mine ? "rounded-tr-sm" : "rounded-tl-sm"
-  } px-2 py-1.5 text-[14px] shadow-sm ring-1 ${
-    mine ? "ring-cyan-100" : "ring-slate-200"
-  } ${bubbleBase} ${selected ? "ring-2 ring-[#0891b2]" : ""} ${
-    highlight ? "ring-2 ring-amber-400 bg-amber-50/80" : ""
-  }`;
+  // Radius dinamis — pesan "nyambung" dari sender sama di-rapetin corner-nya
+  // ala Telegram/iMessage: tail ada di pesan pertama, sisanya smooth.
+  const cornerClass = mine
+    ? consecutive
+      ? "rounded-2xl rounded-tr-md"
+      : "rounded-2xl rounded-tr-sm"
+    : consecutive
+      ? "rounded-2xl rounded-tl-md"
+      : "rounded-2xl rounded-tl-sm";
+  const toneClass = mine ? "bubble-out text-slate-900" : "bubble-in text-slate-900";
+  const bubbleClass = [
+    "relative max-w-[78%] md:max-w-[65%] px-2 py-1.5 text-[14px]",
+    "shadow-[var(--sh-xs)] ring-1",
+    cornerClass,
+    toneClass,
+    selected ? "!ring-2 !ring-[color:var(--brand-600)]" : "",
+    highlight ? "!ring-2 !ring-amber-400 !bg-amber-50/80" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const translateX = mine ? -dragX : dragX;
   const swipeIntent = dragX >= SWIPE_TRIGGER;
 
+  // Spasi antar bubble: rapat kalau consecutive, lega kalau bukan.
+  const wrapSpacing = consecutive ? "mt-[2px]" : "mt-1.5";
+
   return (
     <div
       id={`msg-${msg.id}`}
-      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20`}
+      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20 ${wrapSpacing}`}
       onClick={onClick}
     >
       {/* Swipe hint icon */}
@@ -162,7 +177,7 @@ export default function MessageBubble({
         <div
           className={`absolute top-1/2 -translate-y-1/2 ${
             mine ? "right-1" : "left-1"
-          } w-8 h-8 rounded-full bg-[#0e7490] text-white flex items-center justify-center transition-opacity`}
+          } w-8 h-8 rounded-full bg-[color:var(--brand-700)] text-white flex items-center justify-center transition-opacity`}
           style={{ opacity: Math.min(1, dragX / SWIPE_TRIGGER) }}
           aria-hidden
         >
@@ -187,7 +202,7 @@ export default function MessageBubble({
           type="checkbox"
           checked={selected}
           onChange={() => onToggleSelect()}
-          className="w-4 h-4 accent-[#0891b2] mb-2"
+          className="w-4 h-4 accent-[color:var(--brand-600)] mb-2"
           onClick={(e) => e.stopPropagation()}
         />
       )}
@@ -215,7 +230,7 @@ export default function MessageBubble({
       >
         {msg.pinned_at && !msg.is_deleted && (
           <div
-            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#0e7490] text-white flex items-center justify-center shadow"
+            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[color:var(--brand-700)] text-white flex items-center justify-center shadow-[var(--sh-sm)]"
             title="Dipin"
           >
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -241,7 +256,7 @@ export default function MessageBubble({
               e.stopPropagation();
               onJumpReply?.(replyTo.id);
             }}
-            className="w-full text-left mx-0 mb-1 bg-black/5 border-l-4 border-[#0e7490] rounded px-2 py-1"
+            className="w-full text-left mx-0 mb-1 bg-black/[0.06] border-l-[3px] border-[color:var(--brand-700)] rounded-md px-2 py-1.5"
           >
             <div
               className="text-[11px] font-semibold truncate"
@@ -297,11 +312,11 @@ export default function MessageBubble({
           </>
         )}
 
-        <div className="flex items-center justify-end gap-1 pl-2 pr-1 pt-0.5 text-[10px] text-slate-500">
+        <div className="flex items-center justify-end gap-1 pl-2 pr-1 pt-0.5 text-[10px] text-slate-500/90">
           {msg.edited_at && !msg.is_deleted && (
-            <span className="italic">diedit</span>
+            <span className="italic opacity-80">diedit</span>
           )}
-          <span>{formatTime(msg.created_at)}</span>
+          <span className="tabular-nums">{formatTime(msg.created_at)}</span>
           {tickState && <Ticks state={tickState} />}
         </div>
       </div>

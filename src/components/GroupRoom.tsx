@@ -12,6 +12,8 @@ import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfoPanel";
+import { MessageListSkeleton } from "@/components/Skeleton";
+import EmptyState from "@/components/EmptyState";
 import { groupTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
@@ -480,14 +482,25 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
 
   if (notMember) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center text-slate-500 p-6">
-        <div className="text-base font-medium mb-2">Grup tidak tersedia</div>
-        <div className="text-sm text-center mb-4">
-          Kamu bukan anggota grup ini (atau grup sudah dibubarkan).
-        </div>
-        <Link href="/" className="text-sm text-[#0e7490] font-medium">
-          ← Kembali
-        </Link>
+      <div className="flex-1 flex flex-col items-center justify-center p-6">
+        <EmptyState
+          icon={
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+            </svg>
+          }
+          title="Grup tidak tersedia"
+          subtitle="Kamu bukan anggota grup ini (atau grup sudah dibubarkan)."
+          action={
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 text-sm font-medium text-[color:var(--brand-700)] hover:underline"
+            >
+              ← Kembali ke daftar chat
+            </Link>
+          }
+        />
       </div>
     );
   }
@@ -651,18 +664,26 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         onScroll={handleScroll}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
       >
-        {loading && (
-          <div className="text-center text-xs text-slate-500">Memuat pesan...</div>
-        )}
+        {loading && <MessageListSkeleton rows={6} />}
         {!loading && messages.length === 0 && (
-          <div className="text-center text-xs text-slate-500 mt-8">
-            Belum ada pesan di grup ini.
-          </div>
+          <EmptyState
+            icon={
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 00-3-3.87" />
+                <path d="M16 3.13a4 4 0 010 7.75" />
+              </svg>
+            }
+            title="Belum ada pesan di grup ini"
+            subtitle="Jadilah yang pertama memulai obrolan."
+            className="mt-6"
+          />
         )}
         {groupedMsgs.map((g) => (
-          <section key={g.key} className="space-y-1 pb-1">
-            <div className="sticky top-0 z-10 flex justify-center pointer-events-none py-1">
-              <div className="bg-white/90 backdrop-blur text-[11px] text-slate-600 px-2.5 py-1 rounded-md shadow-sm">
+          <section key={g.key} className="pb-1">
+            <div className="sticky top-0 z-10 flex justify-center pointer-events-none py-1.5">
+              <div className="bg-white/90 backdrop-blur text-[11px] font-medium text-slate-600 px-2.5 py-1 rounded-full shadow-[var(--sh-xs)] ring-1 ring-slate-200/70">
                 {formatDateSeparator(g.dateIso)}
               </div>
             </div>
@@ -678,6 +699,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
                   conv="group"
                   memberCount={memberCount}
                   showSender={!samePrevSender}
+                  consecutive={samePrevSender}
                   replyTo={replyToMsg}
                   selectMode={selectMode}
                   selected={!!selected[m.id]}
@@ -710,7 +732,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         <button
           type="button"
           onClick={scrollToBottom}
-          className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-lg ring-1 ring-slate-200 flex items-center justify-center text-[#0e7490] hover:bg-slate-50"
+          className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-[var(--sh-md)] ring-1 ring-slate-200 flex items-center justify-center text-[color:var(--brand-700)] hover:bg-slate-50 transition-transform hover:-translate-y-0.5 animate-fade-in"
           title="Ke pesan terbaru"
           aria-label="Ke pesan terbaru"
         >

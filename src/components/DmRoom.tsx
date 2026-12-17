@@ -11,6 +11,8 @@ import PinnedBanner from "@/components/PinnedBanner";
 import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
+import { MessageListSkeleton } from "@/components/Skeleton";
+import EmptyState from "@/components/EmptyState";
 import { dmTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
@@ -534,22 +536,29 @@ export default function DmRoom({ userId }: { userId: string }) {
         onScroll={handleScroll}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
       >
-        {loading && (
-          <div className="text-center text-xs text-slate-500">Memuat pesan...</div>
-        )}
+        {loading && <MessageListSkeleton rows={6} />}
         {!loading && messages.length === 0 && (
-          <div className="text-center text-xs text-slate-500 mt-8">
-            Belum ada pesan. Mulai percakapan dengan {other?.name ?? "user ini"}.
-          </div>
+          <EmptyState
+            icon={
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+              </svg>
+            }
+            title="Belum ada pesan"
+            subtitle={`Mulai percakapan dengan ${other?.name ?? "user ini"}.`}
+            className="mt-6"
+          />
         )}
         {groupedMsgs.map((g) => (
-          <section key={g.key} className="space-y-1 pb-1">
-            <div className="sticky top-0 z-10 flex justify-center pointer-events-none py-1">
-              <div className="bg-white/90 backdrop-blur text-[11px] text-slate-600 px-2.5 py-1 rounded-md shadow-sm">
+          <section key={g.key} className="pb-1">
+            <div className="sticky top-0 z-10 flex justify-center pointer-events-none py-1.5">
+              <div className="bg-white/90 backdrop-blur text-[11px] font-medium text-slate-600 px-2.5 py-1 rounded-full shadow-[var(--sh-xs)] ring-1 ring-slate-200/70">
                 {formatDateSeparator(g.dateIso)}
               </div>
             </div>
-            {g.items.map((m) => {
+            {g.items.map((m, i) => {
+              const prev = i > 0 ? g.items[i - 1] : null;
+              const samePrevSender = !!(prev && prev.sender_id === m.sender_id);
               const replyToMsg = m.reply_to_id ? messageMap.get(m.reply_to_id) ?? null : null;
               return (
                 <MessageBubble
@@ -557,6 +566,7 @@ export default function DmRoom({ userId }: { userId: string }) {
                   msg={m}
                   mine={m.sender_id === me}
                   conv="dm"
+                  consecutive={samePrevSender}
                   replyTo={replyToMsg}
                   selectMode={selectMode}
                   selected={!!selected[m.id]}
@@ -590,7 +600,7 @@ export default function DmRoom({ userId }: { userId: string }) {
         <button
           type="button"
           onClick={scrollToBottom}
-          className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-lg ring-1 ring-slate-200 flex items-center justify-center text-[#0e7490] hover:bg-slate-50"
+          className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-[var(--sh-md)] ring-1 ring-slate-200 flex items-center justify-center text-[color:var(--brand-700)] hover:bg-slate-50 transition-transform hover:-translate-y-0.5 animate-fade-in"
           title="Ke pesan terbaru"
           aria-label="Ke pesan terbaru"
         >
