@@ -7,6 +7,21 @@ type PushPayload = {
   data?: Record<string, string>;
 };
 
+// FCM nolak key "reserved" di data payload (from, notification, message_type,
+// atau prefix google/gcm). Rename otomatis biar nggak ditolak.
+function sanitizeData(data?: Record<string, string>): Record<string, string> {
+  const reserved = new Set(["from", "notification", "message_type"]);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data ?? {})) {
+    const safeKey =
+      reserved.has(k) || k.startsWith("google") || k.startsWith("gcm")
+        ? `x_${k}`
+        : k;
+    out[safeKey] = String(v);
+  }
+  return out;
+}
+
 export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
   try {
     const messaging = getFirebaseMessaging();
@@ -42,7 +57,7 @@ export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
         title: payload.title,
         body: payload.body.slice(0, 200),
       },
-      data: payload.data ?? {},
+      data: sanitizeData(payload.data),
       android: { priority: "high", notification: { sound: "default" } },
     });
 
