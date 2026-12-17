@@ -5,7 +5,7 @@ import { withAuth, type AuthUser } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { sendPushToUsers } from "@/lib/push";
 import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
-import { buildSystemPrompt, defaultVars } from "@/lib/mira/prompt";
+import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
 import {
   canApprove,
@@ -54,13 +54,21 @@ function parseNominal(s: string): number | null {
     const n = parseFloat(m3[1].replace(",", "."));
     if (Number.isFinite(n) && n > 0) return Math.round(n * 1_000);
   }
+  // angka polos setelah kata konteks: "sebesar 1.000", "nominal 50.000",
+  // "sebesar rp 2.500.000" (prefix rp opsional)
+  const m0 = txt.match(/(?:nominal|sebesar|senilai|sejumlah|total)\s+(?:rp\.?\s*)?([0-9][0-9.,]*)/i);
+  if (m0) {
+    const raw = m0[1].replace(/\./g, "").replace(/,/g, "");
+    const n = parseInt(raw, 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
   return null;
 }
 
 function looksLikePengajuan(text: string): boolean {
   const t = text.toLowerCase();
   return (
-    /\b(ajukan|pengajuan|mohon|minta|butuh|request|perlu)\b/.test(t) &&
+    /(ajukan|mengajukan|ajuin|ngajuin|ngajukan|pengajuan|mohon|minta|butuh|request|perlu)/i.test(t) &&
     (/\b(dana|uang|biaya|duit|anggaran|budget)\b/.test(t) || parseNominal(t) !== null)
   );
 }
@@ -442,7 +450,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   try {
     const cfg = await getMiraConfig();
     const vars = defaultVars(cfg);
-    const sys = buildSystemPrompt(vars);
+    const sys = buildSystemPromptChat(vars);
     const model = await getMiraModel();
 
     // Context ringkas — role SELALU dari JWT (user.role), BUKAN dari teks chat.

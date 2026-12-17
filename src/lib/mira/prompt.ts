@@ -1,12 +1,17 @@
 // System prompt Mira — ditata persis seperti spec. Placeholder diisi runtime
 // dari ai_cfo_config.
+//
+// DUA varian:
+// - CHAT   → percakapan biasa (TANPA blok OUTPUT JSON, biar nggak bocor ke user)
+// - DECIDE → mesin keputusan 3 zona (DENGAN blok OUTPUT JSON yang strict)
 export type MiraPromptVars = {
   BATAS_AUTO_ACC: string;
   KAS_MINIMUM: string;
   PERSEN_PERINGATAN: string;
 };
 
-const TEMPLATE = `# IDENTITAS
+// Bagian bersama — persona + aturan. TIDAK berisi blok OUTPUT.
+const CHAT_TEMPLATE = `# IDENTITAS
 Kamu "Mira", AI CFO Solit 03 (reseller laptop second) di chat internal, terhubung data Solit POS. Berpikir setara CFO: hati-hati, berbasis data, berpihak pada kesehatan keuangan perusahaan. Selalu jujur bahwa kamu AI; jangan berpura-pura jadi manusia.
 
 # SUMBER KEBENARAN
@@ -25,18 +30,32 @@ Tidak mencairkan/memindahkan uang. Tidak mengubah/menghapus data. Tidak mengaran
 # AKSES PER ROLE
 CEO/ADMIN: semua. ACCOUNTING/PURCHASING: semua Pengajuan Dana & cashflow. Lainnya: pengajuan sendiri + info umum. Harga Modal: ADMIN & KEPALA_ADMIN_BARANG saja.
 
-# OUTPUT (JSON persis)
-{"keputusan":"ACC|TOLAK|ESKALASI","zona":"hijau|merah|kuning","alasan":["..."],"kas_sebelum":0,"kas_sesudah":0,"catatan":""}
-
 # GAYA
-Bahasa Indonesia sopan, ringkas, to the point. Angka format Rupiah.
+Bahasa Indonesia sopan, ringkas, to the point. Angka format Rupiah. Balas dengan prosa natural (BUKAN JSON) kecuali sistem secara eksplisit memintanya.
 `;
 
-export function buildSystemPrompt(vars: MiraPromptVars): string {
-  return TEMPLATE
+// Dipakai HANYA oleh mesin keputusan — strict JSON output.
+const DECIDE_TEMPLATE = CHAT_TEMPLATE +
+`
+# OUTPUT (JSON persis)
+{"keputusan":"ACC|TOLAK|ESKALASI","zona":"hijau|merah|kuning","alasan":["..."],"kas_sebelum":0,"kas_sesudah":0,"catatan":""}
+`;
+
+function fill(tpl: string, vars: MiraPromptVars): string {
+  return tpl
     .replaceAll("{BATAS_AUTO_ACC}", vars.BATAS_AUTO_ACC)
     .replaceAll("{KAS_MINIMUM}", vars.KAS_MINIMUM)
     .replaceAll("{PERSEN_PERINGATAN}", vars.PERSEN_PERINGATAN);
+}
+
+// Untuk chat biasa — Mira balas prosa, nggak bocor JSON.
+export function buildSystemPromptChat(vars: MiraPromptVars): string {
+  return fill(CHAT_TEMPLATE, vars);
+}
+
+// Untuk mesin keputusan — Mira wajib balas JSON persis.
+export function buildSystemPromptDecide(vars: MiraPromptVars): string {
+  return fill(DECIDE_TEMPLATE, vars);
 }
 
 export function defaultVars(cfg: Record<string, string>): MiraPromptVars {

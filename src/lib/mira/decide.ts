@@ -13,7 +13,7 @@ import {
   getMiraConfig,
   getMiraModel,
 } from "@/lib/mira/client";
-import { buildSystemPrompt, defaultVars } from "@/lib/mira/prompt";
+import { buildSystemPromptDecide, defaultVars } from "@/lib/mira/prompt";
 import {
   countSplitPengajuan,
   getKasPosition,
@@ -91,7 +91,7 @@ export async function decidePengajuan(
   if (anthropic) {
     try {
       const model = await getMiraModel();
-      const sys = buildSystemPrompt(vars);
+      const sys = buildSystemPromptDecide(vars);
       const context = {
         pemohon: {
           id: user.id,
