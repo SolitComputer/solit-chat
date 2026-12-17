@@ -1,6 +1,9 @@
 "use client";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import AttachPopup from "@/components/AttachPopup";
+import EmojiPicker from "@/components/EmojiPicker";
+import ImageCropModal from "@/components/ImageCropModal";
+import ImageAnnotateModal from "@/components/ImageAnnotateModal";
 import GifPicker, { GifItem } from "@/components/GifPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
@@ -55,9 +58,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [err, setErr] = useState<string | null>(null);
 
   const [showAttach, setShowAttach] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
   const [showGif, setShowGif] = useState(false);
   const [showPoll, setShowPoll] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [showCrop, setShowCrop] = useState(false);
+  const [showAnnotate, setShowAnnotate] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<HTMLInputElement>(null);
@@ -121,6 +127,42 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setFile(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
+  }
+
+  // Crop foto (poin 8) — hasil crop gantiin file + preview, lalu lanjut caption/kirim.
+  function onCropped(blob: Blob) {
+    const base = (file?.name ?? "foto").replace(/\.[^.]+$/, "");
+    const cropped = new File([blob], `${base}-crop.jpg`, { type: "image/jpeg" });
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(cropped);
+    setPreviewUrl(URL.createObjectURL(cropped));
+    setShowCrop(false);
+  }
+
+  // Edit foto: teks + bentuk (poin 9 & 10) — hasil edit gantiin file + preview.
+  function onAnnotated(blob: Blob) {
+    const base = (file?.name ?? "foto").replace(/\.[^.]+$/, "");
+    const edited = new File([blob], `${base}-edit.jpg`, { type: "image/jpeg" });
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(edited);
+    setPreviewUrl(URL.createObjectURL(edited));
+    setShowAnnotate(false);
+  }
+  function insertEmoji(emoji: string) {
+    const el = textRef.current;
+    const base = el ? el.value : text;
+    const start = el?.selectionStart ?? base.length;
+    const end = el?.selectionEnd ?? base.length;
+    setText(base.slice(0, start) + emoji + base.slice(end));
+    requestAnimationFrame(() => {
+      if (!el) return;
+      const pos = start + emoji.length;
+      try {
+        el.setSelectionRange(pos, pos);
+      } catch {
+        /* noop */
+      }
+    });
   }
 
   async function handleSend() {
@@ -333,6 +375,34 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <div className="text-sm truncate">{file.name}</div>
             <div className="text-xs text-slate-500">{formatBytes(file.size)}</div>
           </div>
+          {previewUrl && (
+            <button
+              type="button"
+              onClick={() => setShowCrop(true)}
+              className="text-slate-500 hover:text-[#0e7490] px-2"
+              title="Potong foto"
+              aria-label="Potong foto"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 2v14a2 2 0 002 2h14" />
+                <path d="M18 22V8a2 2 0 00-2-2H2" />
+              </svg>
+            </button>
+          )}
+          {previewUrl && (
+            <button
+              type="button"
+              onClick={() => setShowAnnotate(true)}
+              className="text-slate-500 hover:text-[#0e7490] px-2"
+              title="Tulis / gambar di foto"
+              aria-label="Edit foto"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             onClick={clearFile}
@@ -394,6 +464,28 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </button>
         )}
 
+        {/* Emoji button */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setShowEmoji((x) => !x)}
+            disabled={busy}
+            className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 disabled:opacity-40"
+            title="Emoji"
+            aria-label="Emoji"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+              <line x1="9" y1="9" x2="9.01" y2="9" />
+              <line x1="15" y1="9" x2="15.01" y2="9" />
+            </svg>
+          </button>
+          {showEmoji && (
+            <EmojiPicker onPick={insertEmoji} onClose={() => setShowEmoji(false)} />
+          )}
+        </div>
+
         <input ref={fileRef} type="file" hidden onChange={onFileChosen} />
         <input ref={captureRef} type="file" hidden onChange={onFileChosen} />
 
@@ -410,7 +502,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               else if (replyTo) onCancelReply();
             }
           }}
-          placeholder={editing ? "Edit pesan..." : "Ketik pesan"}
+          placeholder={editing ? "Edit pesan..." : file ? "Tambahkan keterangan..." : "Ketik pesan"}
           rows={1}
           disabled={busy}
           className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white transition-all placeholder:text-slate-400"
@@ -456,6 +548,20 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
       {showGif && <GifPicker onPick={sendGif} onClose={() => setShowGif(false)} />}
       {showPoll && <PollModal onCreated={sendPoll} onClose={() => setShowPoll(false)} />}
+      {showCrop && previewUrl && (
+        <ImageCropModal
+          src={previewUrl}
+          onCancel={() => setShowCrop(false)}
+          onCropped={onCropped}
+        />
+      )}
+      {showAnnotate && previewUrl && (
+        <ImageAnnotateModal
+          src={previewUrl}
+          onCancel={() => setShowAnnotate(false)}
+          onDone={onAnnotated}
+        />
+      )}
     </div>
   );
 });

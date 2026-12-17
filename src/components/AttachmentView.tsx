@@ -9,6 +9,8 @@ type Props = {
   size?: number | null;
   duration?: number | null; // detik (voice)
   tone?: "out" | "in";
+  caption?: string | null; // teks pesan → ditampilkan di preview foto (poin 22)
+  onForward?: () => void; // teruskan foto dari preview (poin 22)
 };
 
 function fmtSeconds(n: number): string {
@@ -158,9 +160,35 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
   );
 }
 
-export default function AttachmentView({ url, type, name, size, duration, tone = "in" }: Props) {
+export default function AttachmentView({
+  url,
+  type,
+  name,
+  size,
+  duration,
+  tone = "in",
+  caption,
+  onForward,
+}: Props) {
   const [big, setBig] = useState(false);
   if (!url) return null;
+
+  async function downloadImage(src: string, filename: string) {
+    try {
+      const res = await fetch(src);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = filename || "image";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      window.open(src, "_blank"); // fallback kalau fetch/CORS gagal
+    }
+  }
 
   if (type === "voice") {
     return <VoicePlayer url={url} duration={duration} tone={tone} />;
@@ -183,11 +211,80 @@ export default function AttachmentView({ url, type, name, size, duration, tone =
         </button>
         {big && (
           <div
-            className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/90 flex flex-col"
             onClick={() => setBig(false)}
+            onTouchStart={(e) => e.stopPropagation()}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={url} alt={name ?? ""} className="max-h-full max-w-full object-contain" />
+            {/* Top bar */}
+            <div
+              className="flex items-center gap-2 px-3 py-2 text-white"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setBig(false)}
+                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                title="Tutup"
+                aria-label="Tutup"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+              <div className="flex-1 min-w-0 truncate text-sm">{name ?? "Foto"}</div>
+              <button
+                type="button"
+                onClick={() => downloadImage(url, name ?? "foto")}
+                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                title="Download"
+                aria-label="Download"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+              </button>
+              {onForward && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBig(false);
+                    onForward();
+                  }}
+                  className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                  title="Teruskan"
+                  aria-label="Teruskan"
+                >
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="15 17 20 12 15 7" />
+                    <path d="M4 18v-2a4 4 0 014-4h12" />
+                  </svg>
+                </button>
+              )}
+            </div>
+
+            {/* Gambar */}
+            <div className="flex-1 flex items-center justify-center overflow-hidden px-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={url}
+                alt={name ?? ""}
+                className="max-h-full max-w-full object-contain"
+                onClick={(e) => e.stopPropagation()}
+              />
+            </div>
+
+            {/* Caption (lihat keterangan foto) */}
+            {caption && caption.trim() && (
+              <div
+                className="px-4 py-3 text-white text-sm bg-black/40 whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {caption}
+              </div>
+            )}
           </div>
         )}
       </>
