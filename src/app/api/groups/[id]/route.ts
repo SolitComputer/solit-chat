@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { CHAT_BUCKET } from "@/lib/storage";
+import { isAdmin } from "@/lib/isAdmin";
 
 export const runtime = "nodejs";
 
@@ -16,6 +18,17 @@ async function getMembership(groupId: string, userId: string) {
   return data;
 }
 
+// Foto grup disimpan sebagai path storage (bucket private). Ubah ke signed URL 1 jam
+// biar bisa langsung dipakai di <img>. URL eksternal (http) dilewatkan apa adanya.
+async function signAvatar(url: string | null): Promise<string | null> {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  const { data } = await supabaseAdmin.storage
+    .from(CHAT_BUCKET)
+    .createSignedUrl(url, 3600);
+  return data?.signedUrl ?? null;
+}
+
 async function fetchDetail(groupId: string) {
   const { data: group, error: gErr } = await supabaseAdmin
     .from("chat_groups")
@@ -23,6 +36,7 @@ async function fetchDetail(groupId: string) {
     .eq("id", groupId)
     .maybeSingle();
   if (gErr || !group) return { group: null as any, members: [] as any[] };
+  (group as any).avatar_url = await signAvatar((group as any).avatar_url ?? null);
 
   const { data: rows } = await supabaseAdmin
     .from("chat_group_members")
@@ -96,8 +110,10 @@ export const PATCH = withAuth(async (req, ctx, user) => {
     return NextResponse.json({ success: false, message: "Grup tidak ditemukan" }, { status: 404 });
   }
   const isOwner = me?.role === "owner" || g.created_by === user.id;
-  if (!isOwner) {
-    return NextResponse.json({ success: false, message: "Hanya owner yang boleh atur grup" }, { status: 403 });
+  // Poin 1: admin aplikasi (role ADMIN) boleh kelola grup mana pun, bukan cuma owner.
+  const canManage = isOwner || isAdmin(user);
+  if (!canManage) {
+    return NextResponse.json({ success: false, message: "Hanya owner/admin yang boleh atur grup" }, { status: 403 });
   }
 
   if (action === "rename") {
@@ -134,6 +150,16 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       .delete()
       .eq("group_id", id)
       .eq("user_id", uid);
+    if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } else if (action === "set_avatar") {
+    const url =
+      typeof body.avatar_url === "string" && body.avatar_url.trim()
+        ? body.avatar_url.trim()
+        : null;
+    const { error } = await supabaseAdmin
+      .from("chat_groups")
+      .update({ avatar_url: url })
+      .eq("id", id);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   } else {
     return NextResponse.json({ success: false, message: "Action tidak dikenal" }, { status: 400 });

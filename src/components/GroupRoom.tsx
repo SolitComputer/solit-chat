@@ -15,6 +15,7 @@ import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfo
 import { groupTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
+import { canStillEdit } from "@/lib/editWindow";
 import { isAdmin as isAdminHelper } from "@/lib/isAdmin";
 import { useIsTouch } from "@/lib/useIsTouch";
 import type { BubbleMsg } from "@/lib/chatTypes";
@@ -214,7 +215,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   function headerMenuItems(): HeaderMenuItem[] {
     const isGroupOwner = group ? (group.created_by === me || group.my_role === "owner") : false;
     const items: HeaderMenuItem[] = [];
-    if (isGroupOwner) {
+    if (canManage) {
       items.push({
         key: "add",
         label: "Tambah Anggota",
@@ -244,6 +245,12 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         setSelectMode(true);
         setSelected({});
       },
+    });
+    items.push({
+      key: "clear",
+      label: "Bersihkan Obrolan",
+      danger: true,
+      onClick: doClearChat,
     });
     items.push({
       key: "close",
@@ -329,8 +336,45 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     roomBroadcast("pinned");
   }
 
+  // Bersihkan Obrolan (poin 11) — sembunyikan semua pesan lama di sisi user ini saja.
+  async function doClearChat() {
+    if (
+      !confirm(
+        "Bersihkan semua pesan di grup ini? Hanya hilang di perangkat kamu — anggota lain tetap punya salinannya."
+      )
+    ) {
+      return;
+    }
+    const r = await fetch("/api/conversations/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ peer_type: "group", peer_id: groupId }),
+    });
+    const d = await r.json();
+    if (d.success) {
+      setMessages([]);
+      await loadMessages();
+    }
+  }
+
   function doCopy(m: BubbleMsg) {
     const text = m.content || m.attachment_name || "";
+    if (!text) return;
+    navigator.clipboard?.writeText(text).catch(() => {});
+  }
+
+  // Salin banyak pesan sekaligus (poin 12) — gabung per baris, urut waktu kirim.
+  function doCopyMany(msgs: BubbleMsg[]) {
+    const text = msgs
+      .filter((m) => !m.is_deleted)
+      .slice()
+      .sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      )
+      .map((m) => (m.content || m.attachment_name || "").trim())
+      .filter(Boolean)
+      .join("\n");
     if (!text) return;
     navigator.clipboard?.writeText(text).catch(() => {});
   }
@@ -383,7 +427,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         ? { key: "unpin", label: "Lepas Pin" }
         : { key: "pin", label: "Pin" },
     ];
-    if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id) {
+    if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id && canStillEdit(msg.created_at)) {
       items.push({ key: "edit", label: "Edit" });
     }
     items.push({ key: "select", label: "Pilih" });
@@ -408,10 +452,34 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     setTimeout(() => el.classList.remove("ring-2", "ring-[#0891b2]"), 1200);
   }
 
+  // Loncat ke pesan pertama pada/sesudah tanggal yang dipilih (poin 16).
+  function jumpToDate(ymd: string) {
+    if (!ymd) return;
+    const toKey = (iso: string) => {
+      const d = new Date(iso);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+        d.getDate()
+      ).padStart(2, "0")}`;
+    };
+    const target =
+      messages.find((m) => toKey(m.created_at) >= ymd) ??
+      messages[messages.length - 1];
+    if (target) {
+      setSearchOpen(false);
+      jumpTo(target.id);
+    }
+  }
+
   const isOwner = useMemo(() => {
     if (!group || !me) return false;
     return group.created_by === me || group.my_role === "owner";
   }, [group, me]);
+
+  // Poin 1: owner ATAU admin aplikasi boleh kelola grup (nama/foto/anggota).
+  const canManage = useMemo(
+    () => isOwner || (meUser ? isAdminHelper(meUser) : false),
+    [isOwner, meUser]
+  );
 
   const selectedIds = Object.keys(selected).filter((k) => selected[k]);
   const selectedMsgs = selectedIds
@@ -446,8 +514,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       setReplyTo(selectedMsgs[0]);
       setSelectMode(false);
       setSelected({});
-    } else if (action === "copy" && selectedMsgs.length === 1) {
-      doCopy(selectedMsgs[0]);
+    } else if (action === "copy") {
+      doCopyMany(selectedMsgs);
       setSelectMode(false);
       setSelected({});
     } else if (action === "forward") {
@@ -500,16 +568,16 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         <MobileSelectBar
           count={selectedMsgs.length}
           canReply={selectedMsgs.length === 1}
-          canCopy={
-            selectedMsgs.length === 1 &&
-            !!(selectedMsgs[0].content || selectedMsgs[0].attachment_name)
-          }
+          canCopy={selectedMsgs.some(
+            (m) => !m.is_deleted && !!(m.content || m.attachment_name)
+          )}
           canEdit={
             !!singleSel &&
             singleSel.sender_id === me &&
             !singleSel.is_deleted &&
             !singleSel.attachment_url &&
-            !singleSel.poll_id
+            !singleSel.poll_id &&
+            canStillEdit(singleSel.created_at)
           }
           canDelete={allDeletable}
           pinLabel={singleSel ? (singleSel.pinned_at ? "unpin" : "pin") : null}
@@ -538,7 +606,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             }}
             className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-90"
           >
-            <Avatar id={`group:${groupId}`} name={group?.name ?? "G"} size={40} shape="square" />
+            <Avatar id={`group:${groupId}`} name={group?.name ?? "G"} photoUrl={group?.avatar_url ?? null} size={40} shape="square" />
             <div className="flex-1 min-w-0">
               <div className="text-[15px] font-medium truncate">
                 {group?.name ?? "..."}
@@ -571,6 +639,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           value={searchQ}
           total={searchHits.length}
           index={searchHits.length === 0 ? 0 : Math.min(searchIdx, searchHits.length - 1)}
+          onPickDate={jumpToDate}
           onChange={(v) => {
             setSearchQ(v);
             setSearchIdx(0);
@@ -614,6 +683,18 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           <div className="text-xs text-slate-600 flex-1">
             {selectedIds.length} dipilih
           </div>
+          <button
+            type="button"
+            disabled={selectedIds.length === 0}
+            onClick={() =>
+              doCopyMany(
+                selectedIds.map((id) => messageMap.get(id)).filter(Boolean) as BubbleMsg[]
+              )
+            }
+            className="text-sm text-[#0e7490] disabled:opacity-40 font-medium"
+          >
+            Salin
+          </button>
           <button
             type="button"
             disabled={selectedIds.length === 0}
@@ -757,7 +838,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           group={group}
           members={members}
           me={me}
-          isOwner={isOwner}
+          isOwner={canManage}
           initialMode={infoInitialMode}
           onClose={() => {
             setShowInfo(false);

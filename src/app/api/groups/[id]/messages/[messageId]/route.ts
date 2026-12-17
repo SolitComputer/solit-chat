@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isAdmin } from "@/lib/isAdmin";
+import { EDIT_WINDOW_MS } from "@/lib/editWindow";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ async function assertMember(groupId: string, userId: string) {
 async function loadMessage(gid: string, mid: string) {
   const { data } = await supabaseAdmin
     .from("group_messages")
-    .select("id, group_id, sender_id, content, pinned_at, is_deleted, attachment_url")
+    .select("id, group_id, sender_id, content, pinned_at, is_deleted, attachment_url, created_at")
     .eq("id", mid)
     .eq("group_id", gid)
     .maybeSingle();
@@ -62,6 +63,12 @@ export const PATCH = withAuth(async (req, ctx, user) => {
     if (msg.attachment_url) {
       return NextResponse.json(
         { success: false, message: "Pesan dengan lampiran tidak bisa diedit" },
+        { status: 400 }
+      );
+    }
+    if (Date.now() - new Date(msg.created_at).getTime() > EDIT_WINDOW_MS) {
+      return NextResponse.json(
+        { success: false, message: "Pesan hanya bisa diedit dalam 2 jam setelah dikirim" },
         { status: 400 }
       );
     }

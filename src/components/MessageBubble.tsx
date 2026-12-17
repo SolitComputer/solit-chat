@@ -25,6 +25,7 @@ type Props = {
   onLongPressSelect?: () => void; // mobile: tekan lama → masuk select mode
   onSwipeReply?: () => void; // mobile: geser → reply
   onJumpReply?: (id: string) => void;
+  onForward?: () => void; // teruskan pesan ini (dipakai preview foto, poin 22)
   onPollUpdate: (poll: Poll) => void;
 };
 
@@ -47,6 +48,7 @@ export default function MessageBubble({
   onLongPressSelect,
   onSwipeReply,
   onJumpReply,
+  onForward,
   onPollUpdate,
 }: Props) {
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -140,11 +142,11 @@ export default function MessageBubble({
   const bubbleBase = mine
     ? "bg-gradient-to-br from-[#cffafe] to-[#e0f2fe] text-slate-900"
     : "bg-white text-slate-900";
-  const bubbleClass = `relative max-w-[78%] md:max-w-[65%] rounded-2xl ${
+  const bubbleClass = `relative max-w-[78%] md:max-w-[65%] select-none [-webkit-touch-callout:none] rounded-2xl ${
     mine ? "rounded-tr-sm" : "rounded-tl-sm"
   } px-2 py-1.5 text-[14px] shadow-sm ring-1 ${
     mine ? "ring-cyan-100" : "ring-slate-200"
-  } ${bubbleBase} ${selected ? "ring-2 ring-[#0891b2]" : ""} ${
+  } ${bubbleBase} ${
     highlight ? "ring-2 ring-amber-400 bg-amber-50/80" : ""
   }`;
 
@@ -154,7 +156,9 @@ export default function MessageBubble({
   return (
     <div
       id={`msg-${msg.id}`}
-      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20`}
+      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20 transition-colors ${
+        selectMode ? "cursor-pointer" : ""
+      } ${selected ? "-mx-4 px-4 bg-[#0891b2]/10" : ""}`}
       onClick={onClick}
     >
       {/* Swipe hint icon */}
@@ -182,15 +186,7 @@ export default function MessageBubble({
         </div>
       )}
 
-      {selectMode && (
-        <input
-          type="checkbox"
-          checked={selected}
-          onChange={() => onToggleSelect()}
-          className="w-4 h-4 accent-[#0891b2] mb-2"
-          onClick={(e) => e.stopPropagation()}
-        />
-      )}
+
       {conv === "group" && !mine && (
         <div className="mb-0.5 shrink-0" style={{ visibility: showSender ? "visible" : "hidden" }}>
           <Avatar
@@ -284,6 +280,8 @@ export default function MessageBubble({
                 size={msg.attachment_size}
                 duration={msg.attachment_duration}
                 tone={mine ? "out" : "in"}
+                caption={msg.content}
+                onForward={onForward}
               />
             )}
             {msg.poll && (
