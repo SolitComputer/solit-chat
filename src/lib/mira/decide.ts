@@ -116,7 +116,7 @@ export async function decidePengajuan(
       };
       const resp = await anthropic.messages.create({
         model,
-        max_tokens: 800,
+        max_tokens: 2048,
         system: sys,
         messages: [
           {
@@ -127,8 +127,10 @@ export async function decidePengajuan(
           },
         ],
       });
-      const first = resp.content.find((b: any) => b.type === "text") as any;
-      aiRaw = first?.text ?? "";
+      aiRaw = (resp.content as any[])
+        .filter((b) => b.type === "text")
+        .map((b) => b.text ?? "")
+        .join("");
       aiJson = parseJsonLoose(aiRaw);
       console.error("[MIRADBG] model:", model, "| stop:", (resp as any).stop_reason, "| len:", aiRaw.length, "| parsed:", aiJson !== null);
       console.error("[MIRADBG] RAW:", JSON.stringify(aiRaw).slice(0, 1200));
