@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
+import { sendPushToUsers } from "@/lib/push";
 
 export const runtime = "nodejs";
 
@@ -172,6 +173,39 @@ export const POST = withAuth(async (req, ctx, user) => {
   const [withSigned] = await attachSignedUrls([data as any]);
   const [withPoll] = await attachPolls([withSigned as any], user.id);
   const [withPhoto] = await attachSenderPhotos([withPoll as any]);
+
+  // Fire-and-forget push ke semua member KECUALI pengirim. Title = nama grup,
+  // body = "<Nama>: <pesan>". Jangan await — jangan block response.
+  const otherMemberIds = ids.filter((uid) => uid !== user.id);
+  if (otherMemberIds.length > 0) {
+    (async () => {
+      const { data: g } = await supabaseAdmin
+        .from("chat_groups")
+        .select("name")
+        .eq("id", id)
+        .maybeSingle();
+      const groupName = (g as any)?.name ?? "Grup";
+      const preview =
+        text ||
+        (attachment_url
+          ? attachment_type === "image"
+            ? "📷 Foto"
+            : attachment_type === "voice"
+            ? "🎤 Pesan suara"
+            : attachment_type === "video"
+            ? "🎥 Video"
+            : "📎 Lampiran"
+          : poll_id
+          ? "📊 Polling"
+          : "Pesan baru");
+      await sendPushToUsers(otherMemberIds, {
+        title: groupName,
+        body: `${user.name}: ${preview}`,
+        data: { type: "group", groupId: id },
+      });
+    })().catch(() => {});
+  }
+
   return NextResponse.json({
     success: true,
     message: { ...withPhoto, read_count: 0 },

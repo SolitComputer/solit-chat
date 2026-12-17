@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
+import { sendPushToUsers } from "@/lib/push";
 
 export const runtime = "nodejs";
 
@@ -128,5 +129,27 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   const [withSigned] = await attachSignedUrls([data as any]);
   const [withPoll] = await attachPolls([withSigned as any], user.id);
+
+  // Fire-and-forget push ke penerima. Body pakai teks pesan, fallback ke
+  // deskripsi lampiran kalau kosong. Jangan await — jangan block response.
+  const pushBody =
+    text ||
+    (hasAttach
+      ? attachment_type === "image"
+        ? "📷 Foto"
+        : attachment_type === "voice"
+        ? "🎤 Pesan suara"
+        : attachment_type === "video"
+        ? "🎥 Video"
+        : "📎 Lampiran"
+      : hasPoll
+      ? "📊 Polling"
+      : "Pesan baru");
+  sendPushToUsers([receiver_id], {
+    title: user.name,
+    body: pushBody,
+    data: { type: "dm", from: user.id },
+  }).catch(() => {});
+
   return NextResponse.json({ success: true, message: withPoll });
 });
