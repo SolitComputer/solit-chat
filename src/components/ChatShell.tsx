@@ -4,7 +4,11 @@ import Sidebar from "@/components/Sidebar";
 
 export default function ChatShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const hasChatOpen = pathname.startsWith("/dm/") || pathname.startsWith("/group/");
+  const hasChatOpen =
+    pathname.startsWith("/dm/") ||
+    pathname.startsWith("/group/") ||
+    pathname === "/mira" ||
+    pathname === "/melody";
 
   return (
     <div className="flex h-screen bg-[color:var(--surface-app)]">

@@ -56,6 +56,7 @@ export default function Sidebar() {
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const didSwipe = useRef(false);
+  const aiTapStart = useRef<{ x: number; y: number } | null>(null);
   const [slideDir, setSlideDir] = useState<"left" | "right">("right");
   const prevIndexRef = useRef(0);
 
@@ -290,6 +291,22 @@ export default function Sidebar() {
       e.stopPropagation();
       didSwipe.current = false;
     }
+  }
+
+  // Mira/Melody: di HP, <Link> tanpa handler sentuh sendiri sering nggak dapat
+  // event click dari WebView. Jadi navigasi lewat touchend (tap) langsung.
+  function aiTapTouchStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    aiTapStart.current = { x: t.clientX, y: t.clientY };
+  }
+  function aiTapTouchEnd(e: React.TouchEvent, href: string) {
+    const s = aiTapStart.current;
+    aiTapStart.current = null;
+    if (!s) return;
+    const t = e.changedTouches[0];
+    const dx = Math.abs(t.clientX - s.x);
+    const dy = Math.abs(t.clientY - s.y);
+    if (dx < 10 && dy < 10) router.push(href); // tap murni (bukan scroll/geser)
   }
 
   // Geser ke kanan di halaman profil → balik (tutup profil)
@@ -684,11 +701,12 @@ export default function Sidebar() {
           {!viewArchived && !loading && me && canUseMira({ role: me.role, roles: me.roles }) && (
             <Link
               href="/mira"
+              onTouchStart={aiTapTouchStart}
+              onTouchEnd={(e) => aiTapTouchEnd(e, "/mira")}
               onClick={(e) => {
-                // HP: tap Link polos kadang ketelen handler geser di <nav>.
-                // Navigasi eksplisit via router biar konsisten (HP & desktop).
+                // Desktop: klik mouse. HP: udah ditangani touchend di atas.
                 e.preventDefault();
-                if (didSwipe.current) return; // lagi geser tab → jangan buka
+                if (didSwipe.current) return;
                 router.push("/mira");
               }}
               className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
@@ -741,6 +759,8 @@ export default function Sidebar() {
           {!viewArchived && !loading && me && canUseMelody({ role: me.role, roles: me.roles }) && (
             <Link
               href="/melody"
+              onTouchStart={aiTapTouchStart}
+              onTouchEnd={(e) => aiTapTouchEnd(e, "/melody")}
               onClick={(e) => {
                 e.preventDefault();
                 if (didSwipe.current) return;
