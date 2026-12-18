@@ -7,10 +7,13 @@ import ImageAnnotateModal from "@/components/ImageAnnotateModal";
 import GifPicker, { GifItem } from "@/components/GifPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
+import MentionPicker, { MentionPick } from "@/components/MentionPicker";
+import type { GroupMember } from "@/components/GroupInfoPanel";
 import { formatBytes } from "@/lib/format";
 import { useIsTouch } from "@/lib/useIsTouch";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import { avatarColor } from "@/lib/avatar";
+import { injectMention } from "@/lib/mentions";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
@@ -36,6 +39,9 @@ type Props = {
     attachment: OutgoingAttachment | null,
     pollId: string | null
   ) => Promise<void>;
+  // Opsional — kalau ada (mode grup), aktifin autocomplete @mention.
+  mentionMembers?: GroupMember[];
+  meId?: string | null;
 };
 
 const Composer = forwardRef<ComposerHandle, Props>(function Composer(
@@ -47,6 +53,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     onCancelEdit,
     onSaveEdit,
     onSend,
+    mentionMembers,
+    meId,
   },
   ref
 ) {
@@ -64,6 +72,11 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [recording, setRecording] = useState(false);
   const [showCrop, setShowCrop] = useState(false);
   const [showAnnotate, setShowAnnotate] = useState(false);
+
+  // Mention @ picker — anchor = index karakter "@" di textarea.
+  const [mentionAnchor, setMentionAnchor] = useState<number | null>(null);
+  const [mentionQuery, setMentionQuery] = useState("");
+  const mentionOpen = mentionAnchor !== null && !!mentionMembers;
 
   const fileRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<HTMLInputElement>(null);
@@ -148,6 +161,73 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setPreviewUrl(URL.createObjectURL(edited));
     setShowAnnotate(false);
   }
+  // Deteksi apakah ada "@" aktif di depan caret (triggered mention session).
+  // Return { anchor, query } atau null.
+  function detectMentionAt(value: string, caret: number): { anchor: number; query: string } | null {
+    if (!mentionMembers) return null;
+    // Cari "@" terdekat ke kiri yg didahului boundary, tanpa newline/whitespace di antaranya.
+    let i = caret - 1;
+    while (i >= 0) {
+      const ch = value[i];
+      if (ch === "@") {
+        const prev = i === 0 ? "" : value[i - 1];
+        const okBoundary = i === 0 || /[\s\(\[\{.,;:!?'"`\-]/.test(prev);
+        if (!okBoundary) return null;
+        const query = value.slice(i + 1, caret);
+        // Batal kalau query udah terlalu panjang (>30) atau mengandung newline/\t.
+        if (query.length > 30) return null;
+        return { anchor: i, query };
+      }
+      if (ch === "\n" || ch === " " || ch === "\t") return null;
+      i -= 1;
+    }
+    return null;
+  }
+
+  function updateMentionState(value: string, caret: number) {
+    const res = detectMentionAt(value, caret);
+    if (res) {
+      setMentionAnchor(res.anchor);
+      setMentionQuery(res.query);
+    } else if (mentionAnchor !== null) {
+      setMentionAnchor(null);
+      setMentionQuery("");
+    }
+  }
+
+  function onTextChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
+    const val = e.target.value;
+    setText(val);
+    const caret = e.target.selectionEnd ?? val.length;
+    updateMentionState(val, caret);
+  }
+
+  function onPickMention(p: MentionPick) {
+    const el = textRef.current;
+    const base = el ? el.value : text;
+    const caret = el?.selectionEnd ?? base.length;
+    if (mentionAnchor === null) return;
+    const pickedName = p.kind === "all" ? "all" : p.name;
+    const { text: newText, caret: newCaret } = injectMention(
+      base,
+      mentionAnchor,
+      caret,
+      pickedName
+    );
+    setText(newText);
+    setMentionAnchor(null);
+    setMentionQuery("");
+    requestAnimationFrame(() => {
+      if (!el) return;
+      try {
+        el.setSelectionRange(newCaret, newCaret);
+        el.focus();
+      } catch {
+        /* noop */
+      }
+    });
+  }
+
   function insertEmoji(emoji: string) {
     const el = textRef.current;
     const base = el ? el.value : text;
@@ -492,8 +572,47 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         <textarea
           ref={textRef}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={onTextChange}
+          onKeyUp={(e) => {
+            // Caret bisa berubah tanpa onChange (panah kiri/kanan) → re-detect mention.
+            const el = e.currentTarget;
+            updateMentionState(el.value, el.selectionEnd ?? el.value.length);
+          }}
+          onClick={(e) => {
+            const el = e.currentTarget;
+            updateMentionState(el.value, el.selectionEnd ?? el.value.length);
+          }}
           onKeyDown={(e) => {
+            // Picker mention aktif → ↑↓ Enter Esc diteruskan ke picker, bukan send.
+            if (mentionOpen) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent("mention-nav", { detail: { dir: "down" } })
+                );
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent("mention-nav", { detail: { dir: "up" } })
+                );
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent("mention-nav", { detail: { dir: "enter" } })
+                );
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMentionAnchor(null);
+                setMentionQuery("");
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               handleSend();
@@ -544,6 +663,19 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </button>
         )}
       </div>
+      )}
+
+      {mentionOpen && mentionMembers && (
+        <MentionPicker
+          members={mentionMembers}
+          query={mentionQuery}
+          meId={meId ?? null}
+          onPick={onPickMention}
+          onClose={() => {
+            setMentionAnchor(null);
+            setMentionQuery("");
+          }}
+        />
       )}
 
       {showGif && <GifPicker onPick={sendGif} onClose={() => setShowGif(false)} />}

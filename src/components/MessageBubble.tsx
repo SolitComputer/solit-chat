@@ -8,6 +8,7 @@ import { avatarColor } from "@/lib/avatar";
 import { formatTime } from "@/lib/format";
 import type { BubbleMsg, ConvKind } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
+import { parseMentions, type MentionMember } from "@/lib/mentions";
 
 type Props = {
   msg: BubbleMsg;
@@ -21,6 +22,8 @@ type Props = {
   selected: boolean;
   highlight?: boolean; // hit search
   isTouch?: boolean;
+  mentionMembers?: MentionMember[]; // grup: list anggota buat render @Name
+  meId?: string | null; // buat deteksi "saya di-tag"
   onToggleSelect: () => void;
   onOpenMenu: (x: number, y: number) => void;
   onLongPressSelect?: () => void; // mobile: tekan lama → masuk select mode
@@ -32,6 +35,59 @@ type Props = {
 
 const SWIPE_TRIGGER = 60;
 const SWIPE_MAX = 90;
+
+// Render konten pesan: text biasa + chip @mention / @all. Chip di-highlight
+// kuat kalau target tag = diri sendiri (berlaku juga untuk @all).
+function renderContentWithMentions(
+  content: string,
+  members: MentionMember[],
+  meId: string | null,
+  mine: boolean
+): React.ReactNode[] {
+  const segs = parseMentions(content, members);
+  if (segs.length === 0) return [content];
+  const out: React.ReactNode[] = [];
+  segs.forEach((s, i) => {
+    if (s.kind === "text") {
+      out.push(s.text);
+      return;
+    }
+    if (s.kind === "mention-all") {
+      // "@all" — buat semua anggota = highlight untuk semua (termasuk diri sendiri).
+      out.push(
+        <span
+          key={`m-${i}`}
+          className={
+            mine
+              ? "font-semibold bg-white/20 rounded px-1"
+              : "font-semibold bg-amber-100 text-amber-800 rounded px-1"
+          }
+        >
+          {s.raw}
+        </span>
+      );
+      return;
+    }
+    const isMe = !!meId && s.user_id === meId;
+    out.push(
+      <span
+        key={`m-${i}`}
+        className={
+          isMe
+            ? mine
+              ? "font-semibold bg-white/30 rounded px-1"
+              : "font-semibold bg-amber-100 text-amber-800 rounded px-1"
+            : mine
+              ? "font-semibold underline decoration-white/50 underline-offset-2"
+              : "font-semibold text-[color:var(--brand-700)]"
+        }
+      >
+        {s.raw}
+      </span>
+    );
+  });
+  return out;
+}
 
 export default function MessageBubble({
   msg,
@@ -45,6 +101,8 @@ export default function MessageBubble({
   selected,
   highlight,
   isTouch,
+  mentionMembers,
+  meId,
   onToggleSelect,
   onOpenMenu,
   onLongPressSelect,
@@ -306,7 +364,7 @@ export default function MessageBubble({
             )}
             {msg.content && (
               <div className="whitespace-pre-wrap break-words px-1.5 py-0.5">
-                {msg.content}
+                {renderContentWithMentions(msg.content, mentionMembers ?? [], meId ?? null, mine)}
               </div>
             )}
           </>

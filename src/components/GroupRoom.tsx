@@ -786,6 +786,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
                   selected={!!selected[m.id]}
                   highlight={highlightSet.has(m.id)}
                   isTouch={isTouch}
+                  mentionMembers={members}
+                  meId={me}
                   onToggleSelect={() =>
                     setSelected((p) => ({ ...p, [m.id]: !p[m.id] }))
                   }
@@ -831,6 +833,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         onCancelEdit={() => setEditing(null)}
         onSaveEdit={saveEdit}
         onSend={send}
+        mentionMembers={members}
+        meId={me}
       />
 
       {ctxMenu && (

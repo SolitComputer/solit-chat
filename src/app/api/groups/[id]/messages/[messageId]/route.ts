@@ -4,6 +4,23 @@ import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isAdmin } from "@/lib/isAdmin";
 import { EDIT_WINDOW_MS } from "@/lib/editWindow";
+import { extractMentions } from "@/lib/mentions";
+
+async function memberDirectory(
+  groupId: string
+): Promise<Array<{ user_id: string; name: string }>> {
+  const { data: mem } = await supabaseAdmin
+    .from("chat_group_members")
+    .select("user_id")
+    .eq("group_id", groupId);
+  const ids = (mem ?? []).map((r: any) => r.user_id);
+  if (ids.length === 0) return [];
+  const { data: users } = await supabaseAdmin
+    .from("users")
+    .select("id, name")
+    .in("id", ids);
+  return (users ?? []).map((u: any) => ({ user_id: u.id, name: u.name ?? "" }));
+}
 
 export const runtime = "nodejs";
 
@@ -78,9 +95,17 @@ export const PATCH = withAuth(async (req, ctx, user) => {
     if (content.length > 4000) {
       return NextResponse.json({ success: false, message: "Pesan terlalu panjang" }, { status: 400 });
     }
+    // Reparse mention supaya kolom mentions_* tetap konsisten dengan teks baru.
+    const directory = await memberDirectory(id);
+    const mentions = extractMentions(content, directory);
     const { error } = await supabaseAdmin
       .from("group_messages")
-      .update({ content, edited_at: new Date().toISOString() })
+      .update({
+        content,
+        edited_at: new Date().toISOString(),
+        mentions_user_ids: mentions.user_ids.length > 0 ? mentions.user_ids : null,
+        mentions_all: mentions.all,
+      })
       .eq("id", messageId);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
     return NextResponse.json({ success: true });
