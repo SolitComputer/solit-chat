@@ -85,7 +85,7 @@ export const GET = withAuth(async (_req, ctx, user) => {
   });
 });
 
-// PATCH /api/groups/[id] — owner-only; action: rename | add_members | remove_member
+// PATCH /api/groups/[id] — owner-only; action: rename | add_members | remove_member | set_role | set_avatar
 export const PATCH = withAuth(async (req, ctx, user) => {
   const { id } = (await ctx.params) as { id: string };
   if (!UUID.test(id)) {
@@ -148,6 +148,25 @@ export const PATCH = withAuth(async (req, ctx, user) => {
     const { error } = await supabaseAdmin
       .from("chat_group_members")
       .delete()
+      .eq("group_id", id)
+      .eq("user_id", uid);
+    if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } else if (action === "set_role") {
+    const uid = typeof body.user_id === "string" ? body.user_id : "";
+    const role = body.role === "owner" ? "owner" : body.role === "member" ? "member" : null;
+    if (!UUID.test(uid))
+      return NextResponse.json({ success: false, message: "user_id tidak valid" }, { status: 400 });
+    if (!role)
+      return NextResponse.json({ success: false, message: "role tidak valid" }, { status: 400 });
+    // Pembuat grup selalu owner — tidak boleh diturunkan
+    if (uid === g.created_by && role === "member")
+      return NextResponse.json({ success: false, message: "Pembuat grup tidak bisa diturunkan dari owner" }, { status: 400 });
+    const target = await getMembership(id, uid);
+    if (!target)
+      return NextResponse.json({ success: false, message: "User bukan anggota grup" }, { status: 404 });
+    const { error } = await supabaseAdmin
+      .from("chat_group_members")
+      .update({ role })
       .eq("group_id", id)
       .eq("user_id", uid);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });

@@ -30,6 +30,8 @@ type Props = {
   onSwipeReply?: () => void; // mobile: geser → reply
   onJumpReply?: (id: string) => void;
   onForward?: () => void; // teruskan pesan ini (dipakai preview foto, poin 22)
+  onSendReply?: (text: string) => void | Promise<void>; // balas foto dari dalam lightbox (ala WA)
+  onOpenMention?: (userId: string) => void; // pencet chip @mention → buka profil user
   onPollUpdate: (poll: Poll) => void;
 };
 
@@ -42,7 +44,9 @@ function renderContentWithMentions(
   content: string,
   members: MentionMember[],
   meId: string | null,
-  mine: boolean
+  mine: boolean,
+  onOpenMention?: (userId: string) => void,
+  clickable?: boolean
 ): React.ReactNode[] {
   const segs = parseMentions(content, members);
   if (segs.length === 0) return [content];
@@ -69,22 +73,35 @@ function renderContentWithMentions(
       return;
     }
     const isMe = !!meId && s.user_id === meId;
-    out.push(
-      <span
-        key={`m-${i}`}
-        className={
-          isMe
-            ? mine
-              ? "font-semibold bg-white/30 rounded px-1"
-              : "font-semibold bg-amber-100 text-amber-800 rounded px-1"
-            : mine
-              ? "font-semibold underline decoration-white/50 underline-offset-2"
-              : "font-semibold text-[color:var(--brand-700)]"
-        }
-      >
-        {s.raw}
-      </span>
-    );
+    const mentionCls = isMe
+      ? mine
+        ? "font-semibold bg-white/30 rounded px-1"
+        : "font-semibold bg-amber-100 text-amber-800 rounded px-1"
+      : mine
+        ? "font-semibold underline decoration-white/50 underline-offset-2"
+        : "font-semibold text-[color:var(--brand-700)]";
+    if (clickable && onOpenMention && s.user_id) {
+      const uid = s.user_id;
+      out.push(
+        <span
+          key={`m-${i}`}
+          role="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenMention(uid);
+          }}
+          className={`${mentionCls} cursor-pointer`}
+        >
+          {s.raw}
+        </span>
+      );
+    } else {
+      out.push(
+        <span key={`m-${i}`} className={mentionCls}>
+          {s.raw}
+        </span>
+      );
+    }
   });
   return out;
 }
@@ -109,6 +126,8 @@ export default function MessageBubble({
   onSwipeReply,
   onJumpReply,
   onForward,
+  onSendReply,
+  onOpenMention,
   onPollUpdate,
 }: Props) {
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -359,6 +378,7 @@ export default function MessageBubble({
                 senderName={mine ? "Anda" : (msg.sender_name ?? "")}
                 sentAt={msg.created_at}
                 onForward={onForward}
+                onSendReply={onSendReply}
               />
             )}
             {msg.poll && (
@@ -366,7 +386,7 @@ export default function MessageBubble({
             )}
             {msg.content && (
               <div className="whitespace-pre-wrap break-words px-1.5 py-0.5">
-                {renderContentWithMentions(msg.content, mentionMembers ?? [], meId ?? null, mine)}
+                {renderContentWithMentions(msg.content, mentionMembers ?? [], meId ?? null, mine, onOpenMention, !selectMode)}
               </div>
             )}
           </>

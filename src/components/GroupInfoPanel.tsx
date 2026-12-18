@@ -53,6 +53,7 @@ export default function GroupInfoPanel({
   const [allUsers, setAllUsers] = useState<U[]>([]);
   const [pick, setPick] = useState<Record<string, boolean>>({});
   const [q, setQ] = useState("");
+  const [memberSheet, setMemberSheet] = useState<GroupMember | null>(null);
   const groupPhotoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -150,6 +151,21 @@ export default function GroupInfoPanel({
   async function doRemove(uid: string) {
     if (!confirm("Keluarkan anggota ini?")) return;
     const ok = await patch("remove_member", { user_id: uid });
+    if (ok) onChanged();
+  }
+
+  // Jadikan / berhentikan owner (model banyak-owner, mirip admin WA)
+  async function doSetRole(uid: string, role: "owner" | "member") {
+    const ok = await patch("set_role", { user_id: uid, role });
+    setMemberSheet(null);
+    if (ok) onChanged();
+  }
+
+  // Keluarkan dari grup lewat sheet member
+  async function doRemoveFromSheet(uid: string) {
+    if (!confirm("Keluarkan anggota ini dari grup?")) return;
+    const ok = await patch("remove_member", { user_id: uid });
+    setMemberSheet(null);
     if (ok) onChanged();
   }
 
@@ -324,8 +340,17 @@ export default function GroupInfoPanel({
               {members.map((m) => {
                 const isCreator = m.user_id === group.created_by;
                 const isMe = m.user_id === me;
+                const memberIsOwner = m.role === "owner" || isCreator;
+                const canTap = isOwner && !isMe; // owner pencet anggota → sheet kelola
                 return (
-                  <div key={m.user_id} className="flex items-center gap-3 px-4 py-2.5">
+                  <div
+                    key={m.user_id}
+                    onClick={canTap ? () => setMemberSheet(m) : undefined}
+                    role={canTap ? "button" : undefined}
+                    className={`flex items-center gap-3 px-4 py-2.5 ${
+                      canTap ? "cursor-pointer hover:bg-slate-50 active:bg-slate-100" : ""
+                    }`}
+                  >
                     <Avatar id={m.user_id} name={m.name} photoUrl={m.profile_photo_url ?? null} size={40} />
                     <div className="flex-1 min-w-0">
                       <div className="font-medium text-sm truncate">
@@ -333,19 +358,15 @@ export default function GroupInfoPanel({
                       </div>
                       <div className="text-xs text-gray-500 truncate">{m.user_role}</div>
                     </div>
-                    {isCreator && (
+                    {memberIsOwner && (
                       <span className="text-[10px] font-semibold text-[#0e7490] bg-[#0e7490]/10 px-1.5 py-0.5 rounded">
                         OWNER
                       </span>
                     )}
-                    {isOwner && !isCreator && !isMe && (
-                      <button
-                        type="button"
-                        onClick={() => doRemove(m.user_id)}
-                        className="text-xs text-red-500 hover:underline"
-                      >
-                        Keluarkan
-                      </button>
+                    {canTap && (
+                      <svg className="text-slate-300" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
                     )}
                   </div>
                 );
@@ -433,6 +454,109 @@ export default function GroupInfoPanel({
           </div>
         )}
       </div>
+
+      {/* Sheet kelola anggota (owner) — ala WA */}
+      {memberSheet && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMemberSheet(null);
+          }}
+        >
+          <div className="absolute inset-0 bg-black/40" />
+          <div
+            className="relative w-full sm:max-w-sm bg-white rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-center pt-2 sm:hidden">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
+            <div className="flex flex-col items-center px-4 py-5 border-b">
+              <Avatar
+                id={memberSheet.user_id}
+                name={memberSheet.name}
+                photoUrl={memberSheet.profile_photo_url ?? null}
+                size={72}
+              />
+              <div className="mt-2 text-base font-semibold flex items-center gap-2">
+                {memberSheet.name}
+                {(memberSheet.role === "owner" || memberSheet.user_id === group.created_by) && (
+                  <span className="text-[10px] font-semibold text-[#0e7490] bg-[#0e7490]/10 px-1.5 py-0.5 rounded">
+                    OWNER
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-gray-500">{memberSheet.user_role}</div>
+            </div>
+
+            <div className="py-1">
+              {memberSheet.role === "owner" || memberSheet.user_id === group.created_by ? (
+                memberSheet.user_id !== group.created_by && (
+                  <button
+                    type="button"
+                    onClick={() => doSetRole(memberSheet.user_id, "member")}
+                    disabled={busy}
+                    className="w-full flex items-center gap-3 px-5 py-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <line x1="23" y1="11" x2="17" y2="11" />
+                    </svg>
+                    Berhentikan jadi Owner
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => doSetRole(memberSheet.user_id, "owner")}
+                  disabled={busy}
+                  className="w-full flex items-center gap-3 px-5 py-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <line x1="20" y1="8" x2="20" y2="14" />
+                    <line x1="23" y1="11" x2="17" y2="11" />
+                  </svg>
+                  Jadikan Owner
+                </button>
+              )}
+
+              {memberSheet.user_id !== group.created_by && (
+                <button
+                  type="button"
+                  onClick={() => doRemoveFromSheet(memberSheet.user_id)}
+                  disabled={busy}
+                  className="w-full flex items-center gap-3 px-5 py-3 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M18 8l-6 6M12 8l6 6" />
+                    <path d="M3 21v-2a4 4 0 014-4h4a4 4 0 014 4" />
+                    <circle cx="9" cy="7" r="4" />
+                  </svg>
+                  Keluarkan dari grup
+                </button>
+              )}
+
+              {memberSheet.user_id === group.created_by && (
+                <div className="px-5 py-3 text-xs text-gray-400 text-center">
+                  Pembuat grup — tidak bisa diturunkan atau dikeluarkan.
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMemberSheet(null)}
+              className="w-full py-3 text-sm text-gray-500 border-t hover:bg-slate-50"
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -189,6 +189,25 @@ export default function DmRoom({ userId }: { userId: string }) {
     inboxPing();
   }
 
+  // Balas 1 pesan tertentu langsung (dipakai bar "Balas" di lightbox foto).
+  // Nggak nyentuh state replyTo/composer — kirim teks dgn reply_to_id target.
+  async function sendReplyTo(target: BubbleMsg, text: string) {
+    const content = text.trim();
+    if (!content) return;
+    const r = await fetch("/api/dm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receiver_id: userId, content, reply_to_id: target.id }),
+    });
+    const d = await r.json();
+    if (!d.success) throw new Error(d.message || "Gagal");
+    setMessages((prev) =>
+      prev.some((m) => m.id === d.message.id) ? prev : [...prev, d.message]
+    );
+    roomBroadcast("new");
+    inboxPing();
+  }
+
   async function saveEdit(newText: string) {
     if (!editing) return;
     const r = await fetch(`/api/dm/${editing.id}`, {
@@ -665,6 +684,7 @@ export default function DmRoom({ userId }: { userId: string }) {
                   }}
                   onJumpReply={jumpTo}
                   onForward={() => openForward([m])}
+                  onSendReply={(text) => sendReplyTo(m, text)}
                   onPollUpdate={(p) => onPollUpdate(p, m.id)}
                 />
               );

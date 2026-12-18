@@ -12,6 +12,8 @@ import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfoPanel";
+import UserProfilePanel from "@/components/UserProfilePanel";
+import MessageInfoPanel from "@/components/MessageInfoPanel";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { groupTopic, userTopic } from "@/lib/topics";
@@ -53,8 +55,15 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
+  const [infoMsg, setInfoMsg] = useState<BubbleMsg | null>(null);
 
   const [atBottom, setAtBottom] = useState(true);
+  const [profileUser, setProfileUser] = useState<{
+    id: string;
+    name: string;
+    role: string;
+    photoUrl: string | null;
+  } | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -165,6 +174,18 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       if (m.user_id !== me) broadcastTopic(userTopic(m.user_id), "inbox", { by: me });
     });
     broadcastTopic(userTopic(me), "inbox", { by: me });
+  }
+
+  // Pencet chip @mention → buka profil anggota (Info Kontak).
+  function openMemberProfile(uid: string) {
+    const m = members.find((x) => x.user_id === uid);
+    if (!m) return;
+    setProfileUser({
+      id: uid,
+      name: m.name,
+      role: m.user_role,
+      photoUrl: m.profile_photo_url ?? null,
+    });
   }
 
   const messageMap = useMemo(() => {
@@ -299,6 +320,24 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     inboxPingAll();
   }
 
+  // Balas 1 pesan tertentu langsung (dipakai bar "Balas" di lightbox foto).
+  async function sendReplyTo(target: BubbleMsg, text: string) {
+    const content = text.trim();
+    if (!content) return;
+    const r = await fetch(`/api/groups/${groupId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, reply_to_id: target.id }),
+    });
+    const d = await r.json();
+    if (!d.success) throw new Error(d.message || "Gagal");
+    setMessages((prev) =>
+      prev.some((m) => m.id === d.message.id) ? prev : [...prev, d.message]
+    );
+    roomBroadcast("new");
+    inboxPingAll();
+  }
+
   async function saveEdit(newText: string) {
     if (!editing) return;
     const r = await fetch(`/api/groups/${groupId}/messages/${editing.id}`, {
@@ -413,6 +452,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     } else if (action === "select") {
       setSelectMode(true);
       setSelected({ [msg.id]: true });
+    } else if (action === "info") {
+      setInfoMsg(msg);
     } else if (action === "delete") {
       doDelete([msg.id]);
     }
@@ -429,6 +470,9 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         ? { key: "unpin", label: "Lepas Pin" }
         : { key: "pin", label: "Pin" },
     ];
+    if (mine && !msg.is_deleted) {
+      items.push({ key: "info", label: "Info" });
+    }
     if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id && canStillEdit(msg.created_at)) {
       items.push({ key: "edit", label: "Edit" });
     }
@@ -531,6 +575,10 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       setReplyTo(null);
       setSelectMode(false);
       setSelected({});
+    } else if (action === "info" && selectedMsgs.length === 1) {
+      setInfoMsg(selectedMsgs[0]);
+      setSelectMode(false);
+      setSelected({});
     } else if (action === "delete") {
       doDelete(
         selectedMsgs
@@ -593,6 +641,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             canStillEdit(singleSel.created_at)
           }
           canDelete={allDeletable}
+          canInfo={!!singleSel && singleSel.sender_id === me && !singleSel.is_deleted}
           pinLabel={singleSel ? (singleSel.pinned_at ? "unpin" : "pin") : null}
           onAction={handleSelectAction}
           onCancel={() => {
@@ -802,6 +851,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
                     setEditing(null);
                   }}
                   onJumpReply={jumpTo}
+                  onOpenMention={openMemberProfile}
+                  onSendReply={(text) => sendReplyTo(m, text)}
                   onPollUpdate={(p) => onPollUpdate(p, m.id)}
                 />
               );
@@ -859,6 +910,14 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         />
       )}
 
+      {infoMsg && (
+        <MessageInfoPanel
+          groupId={groupId}
+          message={infoMsg}
+          onClose={() => setInfoMsg(null)}
+        />
+      )}
+
       {showInfo && group && (
         <GroupInfoPanel
           group={group}
@@ -882,6 +941,16 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             inboxPingAll();
             router.push("/");
           }}
+        />
+      )}
+
+      {profileUser && (
+        <UserProfilePanel
+          userId={profileUser.id}
+          name={profileUser.name}
+          role={profileUser.role}
+          photoUrl={profileUser.photoUrl}
+          onClose={() => setProfileUser(null)}
         />
       )}
     </div>

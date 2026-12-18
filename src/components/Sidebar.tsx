@@ -48,6 +48,9 @@ export default function Sidebar() {
   const [showProfile, setShowProfile] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selectMode = selected.size > 0;
+  const longPressedRef = useRef(false);
   const pathname = usePathname();
   const router = useRouter();
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -77,6 +80,11 @@ export default function Sidebar() {
   useEffect(() => {
     load();
   }, [load, pathname]);
+
+  // Keluar mode-pilih otomatis pas pindah daftar ↔ arsip
+  useEffect(() => {
+    setSelected(new Set());
+  }, [viewArchived]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -117,6 +125,69 @@ export default function Sidebar() {
     await load();
   }
 
+  // ===== Mode pilih (ala WA) =====
+  function convKey(c: Conv) {
+    return `${c.type}:${c.id}`;
+  }
+  function toggleSelect(c: Conv) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const k = convKey(c);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  }
+  function enterSelect(c: Conv) {
+    setSelected((prev) => new Set(prev).add(convKey(c)));
+  }
+  function clearSelection() {
+    setSelected(new Set());
+  }
+
+  const selectedConvs = useMemo(
+    () => convs.filter((c) => selected.has(convKey(c))),
+    [convs, selected]
+  );
+  const allPinned = selectedConvs.length > 0 && selectedConvs.every((c) => c.pinned_at);
+
+  // Sematkan/Arsipkan banyak chat sekaligus (pakai API yang sudah ada)
+  async function applyBulkState(action: "pin" | "unpin" | "archive" | "unarchive") {
+    const targets = selectedConvs;
+    await Promise.all(
+      targets.map((c) =>
+        fetch("/api/conversation-state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ peer_type: c.type, peer_id: c.id, action }),
+        })
+      )
+    );
+    clearSelection();
+    await load();
+  }
+
+  // Hapus = bersihkan obrolan (pesan ilang buat kamu) + sembunyikan dari daftar.
+  // NB: pakai endpoint /api/conversations/clear yang sudah ada.
+  async function deleteSelected() {
+    const targets = selectedConvs;
+    if (targets.length === 0) return;
+    if (!window.confirm(`Hapus ${targets.length} chat? Pesan akan dibersihkan untuk Anda.`)) return;
+    const keys = new Set(targets.map(convKey));
+    await Promise.all(
+      targets.map((c) =>
+        fetch("/api/conversations/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ peer_type: c.type, peer_id: c.id }),
+        })
+      )
+    );
+    // Optimistic: langsung hilangkan dari daftar (sengaja TIDAK load() biar nggak balik)
+    setConvs((prev) => prev.filter((c) => !keys.has(convKey(c))));
+    clearSelection();
+  }
+
   function menuItemsFor(c: Conv): MenuItem[] {
     const items: MenuItem[] = [];
     items.push(
@@ -137,15 +208,14 @@ export default function Sidebar() {
     setRowMenu({ x: e.clientX, y: e.clientY, conv: c });
   }
 
-  function onRowTouchStart(e: React.TouchEvent, c: Conv) {
-    const t = e.touches[0];
-    const x = t.clientX;
-    const y = t.clientY;
+  function onRowTouchStart(_e: React.TouchEvent, c: Conv) {
+    longPressedRef.current = false;
     longPressRef.current = setTimeout(() => {
       if (typeof navigator !== "undefined" && "vibrate" in navigator) {
         try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
       }
-      setRowMenu({ x, y, conv: c });
+      longPressedRef.current = true;
+      enterSelect(c); // teken lama → masuk mode pilih (ala WA)
     }, 450);
   }
   function clearLong() {
@@ -388,7 +458,72 @@ export default function Sidebar() {
 
       {/* ===== KOLOM DAFTAR CHAT ===== */}
       <div className="relative flex-1 flex flex-col min-w-0 h-full bg-[color:var(--surface-panel)]">
+        {/* Action bar mode-pilih (ala WA) — gantikan header pas ada chat terpilih */}
+        {selectMode && (
+          <div className="bg-[#0f172a] text-white px-2 md:px-3 py-2.5 flex items-center gap-1 shadow-sm min-h-[60px]">
+            <button
+              type="button"
+              onClick={clearSelection}
+              className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+              aria-label="Batal"
+              title="Batal"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+            <div className="flex-1 min-w-0 text-lg font-semibold tabular-nums">{selected.size}</div>
+
+            {/* Sematkan / Lepas Sematan */}
+            <button
+              type="button"
+              onClick={() => applyBulkState(allPinned ? "unpin" : "pin")}
+              className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+              aria-label={allPinned ? "Lepas Sematan" : "Sematkan"}
+              title={allPinned ? "Lepas Sematan" : "Sematkan"}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="17" x2="12" y2="22" />
+                <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
+              </svg>
+            </button>
+
+            {/* Arsipkan / Keluarkan dari Arsip */}
+            <button
+              type="button"
+              onClick={() => applyBulkState(viewArchived ? "unarchive" : "archive")}
+              className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+              aria-label={viewArchived ? "Keluarkan dari Arsip" : "Arsipkan"}
+              title={viewArchived ? "Keluarkan dari Arsip" : "Arsipkan"}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="21 8 21 21 3 21 3 8" />
+                <rect x="1" y="3" width="22" height="5" />
+                <line x1="10" y1="12" x2="14" y2="12" />
+              </svg>
+            </button>
+
+            {/* Hapus */}
+            <button
+              type="button"
+              onClick={deleteSelected}
+              className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+              aria-label="Hapus"
+              title="Hapus"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6" />
+                <path d="M10 11v6M14 11v6" />
+                <path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2" />
+              </svg>
+            </button>
+          </div>
+        )}
+
         {/* Header */}
+        {!selectMode && (
         <div className="bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]">
           <div className="flex-1 min-w-0 flex items-center">
             <div className="md:hidden text-xl font-bold truncate">
@@ -454,6 +589,7 @@ export default function Sidebar() {
             )}
           </div>
         </div>
+        )}
 
         {/* Search — pill + ikon (ala WA) */}
         <div className="px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70">
@@ -548,6 +684,13 @@ export default function Sidebar() {
           {!viewArchived && !loading && me && canUseMira({ role: me.role, roles: me.roles }) && (
             <Link
               href="/mira"
+              onClick={(e) => {
+                // HP: tap Link polos kadang ketelen handler geser di <nav>.
+                // Navigasi eksplisit via router biar konsisten (HP & desktop).
+                e.preventDefault();
+                if (didSwipe.current) return; // lagi geser tab → jangan buka
+                router.push("/mira");
+              }}
               className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
                 pathname === "/mira" ? "bg-[color:var(--brand-soft)]" : ""
               }`}
@@ -598,6 +741,11 @@ export default function Sidebar() {
           {!viewArchived && !loading && me && canUseMelody({ role: me.role, roles: me.roles }) && (
             <Link
               href="/melody"
+              onClick={(e) => {
+                e.preventDefault();
+                if (didSwipe.current) return;
+                router.push("/melody");
+              }}
               className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
                 pathname === "/melody" ? "bg-[color:var(--brand-soft)]" : ""
               }`}
@@ -704,9 +852,27 @@ export default function Sidebar() {
                 onTouchEnd={clearLong}
                 onTouchMove={clearLong}
                 onTouchCancel={clearLong}
-                className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
-                  active ? "bg-cyan-50" : ""
+                onClick={(e) => {
+                  // Buang klik sisa dari long-press (biar nggak ke-toggle balik / navigasi)
+                  if (longPressedRef.current) {
+                    e.preventDefault();
+                    longPressedRef.current = false;
+                    return;
+                  }
+                  // Mode pilih: tap = pilih/batal, bukan buka chat
+                  if (selectMode) {
+                    e.preventDefault();
+                    toggleSelect(c);
+                  }
+                }}
+                className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition select-none ${
+                  selected.has(`${c.type}:${c.id}`)
+                    ? "bg-[color:var(--brand-50)]"
+                    : active
+                    ? "bg-cyan-50"
+                    : "hover:bg-slate-50"
                 }`}
+                style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
               >
                 <div className="relative">
                   <Avatar
@@ -716,6 +882,13 @@ export default function Sidebar() {
                     size={52}
                     shape={c.type === "group" ? "square" : "circle"}
                   />
+                  {selected.has(`${c.type}:${c.id}`) && (
+                    <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center ring-2 ring-white z-10">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    </span>
+                  )}
                   {c.type === "group" && (
                     <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-[color:var(--brand-600)]">
                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -762,7 +935,7 @@ export default function Sidebar() {
                   <div className="flex items-center justify-between gap-2 mt-0.5">
                     <div className={`flex items-center gap-1 min-w-0 text-[13px] ${c.unread_count > 0 ? "text-slate-700 font-medium" : "text-slate-500"}`}>
                       {c.last_outgoing && (
-                        <span className="hidden md:inline-flex shrink-0">
+                        <span className="inline-flex shrink-0">
                           <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
                         </span>
                       )}
@@ -788,7 +961,7 @@ export default function Sidebar() {
             onClick={() => setFabOpen(false)}
           />
         )}
-        <div className="md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3">
+        <div className={`md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3 ${selectMode ? "hidden" : ""}`}>
           {fabOpen && (
             <div className="flex flex-col items-end gap-3 mb-1">
               {/* Chat Baru */}

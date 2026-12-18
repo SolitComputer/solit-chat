@@ -13,6 +13,7 @@ type Props = {
   senderName?: string | null; // nama pengirim → header lightbox gaya WA
   sentAt?: string | null; // waktu kirim (ISO) → header lightbox gaya WA
   onForward?: () => void; // teruskan foto dari preview (poin 22)
+  onSendReply?: (text: string) => void | Promise<void>; // balas foto dari dalam lightbox (ala WA)
 };
 
 function fmtSeconds(n: number): string {
@@ -192,9 +193,26 @@ export default function AttachmentView({
   senderName,
   sentAt,
   onForward,
+  onSendReply,
 }: Props) {
   const [big, setBig] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
   if (!url) return null;
+
+  async function handleSendReply() {
+    const t = replyText.trim();
+    if (!t || !onSendReply) return;
+    setSendingReply(true);
+    try {
+      await onSendReply(t);
+      setReplyText(""); // sukses → kosongin, viewer tetap kebuka
+    } catch {
+      /* noop — teks dibiarin biar user bisa coba lagi */
+    } finally {
+      setSendingReply(false);
+    }
+  }
 
   async function downloadImage(src: string, filename: string) {
     try {
@@ -313,6 +331,42 @@ export default function AttachmentView({
                 onClick={(e) => e.stopPropagation()}
               >
                 {caption}
+              </div>
+            )}
+
+            {/* Bar balas (ala WA) — kirim balasan ke foto tanpa keluar viewer */}
+            {onSendReply && (
+              <div
+                className="px-3 py-2 bg-black/40"
+                style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendReply();
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Balas"
+                    className="flex-1 min-w-0 bg-white/15 text-white placeholder-white/50 rounded-full px-4 py-2.5 text-sm outline-none focus:bg-white/20"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!replyText.trim() || sendingReply}
+                    className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] text-white flex items-center justify-center disabled:opacity-40"
+                    aria-label="Kirim balasan"
+                    title="Kirim"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13" />
+                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                    </svg>
+                  </button>
+                </form>
               </div>
             )}
           </div>

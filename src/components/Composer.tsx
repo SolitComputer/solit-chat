@@ -96,6 +96,13 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     if (!isTouchDevice) textRef.current?.focus();
   };
 
+  // Setelah KIRIM: fokusin lagi input DI SEMUA device (termasuk HP) biar keyboard
+  // tetap naik & bisa langsung ngetik tanpa tap ulang. Pakai rAF biar jalan SETELAH
+  // textarea aktif lagi. Beda dari focusDesktop yang skip HP (buat kasus BUKA chat).
+  const focusInput = () => {
+    requestAnimationFrame(() => textRef.current?.focus());
+  };
+
   // Enter edit mode → pre-fill text (edit tetap fokus biar langsung bisa ngetik,
   // bahkan di HP — tapi edit biasanya dipicu dari action bar manual).
   useEffect(() => {
@@ -318,7 +325,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     } finally {
       setSending(false);
     }
-    focusDesktop();
+    focusInput();
   }
 
   async function sendGif(g: GifItem) {
@@ -630,8 +637,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             }
           }}
           placeholder={editing ? "Edit pesan..." : file ? "Tambahkan keterangan..." : "Ketik pesan"}
-          rows={1}
-          disabled={busy}
+           rows={1}
+          disabled={disabled || uploading}
           className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white transition-all placeholder:text-slate-400"
         />
 
@@ -651,6 +658,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         ) : (
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={handleSend}
             disabled={busy || (editing ? !text.trim() : !text.trim() && !file)}
             className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"

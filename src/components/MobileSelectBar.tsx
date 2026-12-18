@@ -7,6 +7,7 @@ export type SelectAction =
   | "pin"
   | "unpin"
   | "edit"
+  | "info"
   | "delete";
 
 type Props = {
@@ -15,6 +16,7 @@ type Props = {
   canCopy: boolean; // 1 dipilih + ada content
   canEdit: boolean; // 1 dipilih + mine + no attachment/poll + !deleted
   canDelete: boolean; // semua mine (atau admin grup)
+  canInfo?: boolean; // 1 dipilih + pesan sendiri (grup) → lihat "Dibaca oleh"
   pinLabel: "pin" | "unpin" | null; // 1 dipilih → "pin"/"unpin"; else null
   onAction: (a: SelectAction) => void;
   onCancel: () => void;
@@ -26,6 +28,7 @@ export default function MobileSelectBar({
   canCopy,
   canEdit,
   canDelete,
+  canInfo,
   pinLabel,
   onAction,
   onCancel,
@@ -86,6 +89,15 @@ export default function MobileSelectBar({
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 20h9" />
             <path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
+          </svg>
+        </IconBtn>
+      )}
+      {canInfo && (
+        <IconBtn label="Info" onClick={() => onAction("info")}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="16" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12.01" y2="8" />
           </svg>
         </IconBtn>
       )}
