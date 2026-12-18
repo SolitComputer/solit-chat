@@ -239,11 +239,45 @@ export const POST = withAuth(async (req, _ctx, user) => {
       })
       .eq("id", decId);
 
+    // Tahap 2b: tulis keputusan admin ke kolom approval fund_requests.
+    // DILARANG sentuh is_executed/executed_*/realisasi_*/is_cancelled/cancelled_*.
+    const frId: string | null = d.fund_request_id ?? null;
+    if (frId) {
+      if (action === "approve") {
+        await supabaseAdmin
+          .from("fund_requests")
+          .update({
+            is_approved: true,
+            approved_by_id: user.id,
+            approved_by_name: user.name,
+            approved_at: new Date().toISOString(),
+          })
+          .eq("id", frId)
+          .eq("is_executed", false)
+          .eq("is_cancelled", false)
+          .eq("is_rejected", false);
+      } else {
+        await supabaseAdmin
+          .from("fund_requests")
+          .update({
+            is_rejected: true,
+            rejected_by_id: user.id,
+            rejected_by_name: user.name,
+            rejected_at: new Date().toISOString(),
+            rejection_reason: (alasanManual || "Ditolak admin tanpa alasan tambahan").slice(0, 500),
+          })
+          .eq("id", frId)
+          .eq("is_executed", false)
+          .eq("is_cancelled", false)
+          .eq("is_approved", false);
+      }
+    }
+
     await supabaseAdmin.from("ai_cfo_audit_log").insert({
       decision_id: decId,
       user_id: user.id,
       event: action === "approve" ? "approved_by_human" : "rejected_by_human",
-      payload: { by: user.id, name: user.name, role: user.role, alasan: alasanManual },
+      payload: { by: user.id, name: user.name, role: user.role, alasan: alasanManual, fund_request_id: frId },
     });
 
     // Reply ke admin
@@ -320,6 +354,39 @@ export const POST = withAuth(async (req, _ctx, user) => {
         .from("ai_cfo_decisions")
         .update({ fund_request_id: fr?.id ?? null })
         .eq("id", res.decisionId);
+    }
+
+    // Tahap 2a: tulis keputusan Mira ke kolom approval fund_requests.
+    // Zona kuning (eskalasi) → JANGAN disentuh, biarkan status "Menunggu"
+    // sampai admin manusia memutuskan (handler SETUJU/TOLAK).
+    // DILARANG sentuh is_executed/executed_*/realisasi_*/is_cancelled/cancelled_*.
+    if (fr?.id && res.zona === "hijau") {
+      await supabaseAdmin
+        .from("fund_requests")
+        .update({
+          is_approved: true,
+          approved_by_id: null,
+          approved_by_name: "Mira (AI CFO)",
+          approved_at: new Date().toISOString(),
+        })
+        .eq("id", fr.id)
+        .eq("is_executed", false)
+        .eq("is_cancelled", false)
+        .eq("is_rejected", false);
+    } else if (fr?.id && res.zona === "merah") {
+      await supabaseAdmin
+        .from("fund_requests")
+        .update({
+          is_rejected: true,
+          rejected_by_id: "MIRA_AI",
+          rejected_by_name: "Mira (AI CFO)",
+          rejected_at: new Date().toISOString(),
+          rejection_reason: (res.alasan || []).join("; ").slice(0, 500),
+        })
+        .eq("id", fr.id)
+        .eq("is_executed", false)
+        .eq("is_cancelled", false)
+        .eq("is_approved", false);
     }
 
     const frFailedNote = frErr
