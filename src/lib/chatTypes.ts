@@ -28,6 +28,8 @@ export type BubbleMsg = {
 
   // Group
   read_count?: number;
+  mentions_user_ids?: string[] | null;
+  mentions_all?: boolean | null;
 };
 
 export type ConvKind = "dm" | "group";

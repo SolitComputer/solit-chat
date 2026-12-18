@@ -8,8 +8,15 @@ import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
 import {
+  weekRangeWIB,
+  computeWeeklyCashflowReport,
+  generateWeeklyReportNarration,
+} from "@/lib/mira/report";
+import {
   canApprove,
   canSeeFinance,
+  canSeeKas,
+  canUseMira,
   getKasPosition,
   getRiwayatPengajuan,
 } from "@/lib/mira/data";
@@ -77,6 +84,24 @@ function looksLikeConfirmYes(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (t.length === 0 || t.length > 40) return false;
   return /^(ya|iya|benar|betul|betu|yoi|ok(e|ey|elah)?|yup|yes|lanjut|setuju|siap|yoih|y|sip)\b[\s.!,]*$/.test(t);
+}
+
+// Detect permintaan Laporan Keuangan Mingguan — frase longgar di Bahasa Indonesia.
+// Return objek { requested: boolean, label: "ini" | "lalu" } biar pemanggil
+// tahu apakah user minta minggu berjalan atau minggu sebelumnya.
+function looksLikeLaporanRequest(text: string): { requested: boolean; label: "ini" | "lalu" } {
+  const t = text.toLowerCase();
+  const matchesFrase =
+    /\blaporan\s+keuangan\b/.test(t) ||
+    /\brekap\s+keuangan\b/.test(t) ||
+    /\breport\s+keuangan\b/.test(t) ||
+    /\blaporan\s+(?:cashflow|minggu|mingguan)\b/.test(t) ||
+    /\brekap\s+(?:cashflow|minggu|mingguan)\b/.test(t) ||
+    /\bcashflow\s+(?:minggu|mingguan)\b/.test(t);
+  if (!matchesFrase) return { requested: false, label: "ini" };
+  const label: "ini" | "lalu" =
+    /\bminggu\s+(?:lalu|kemarin|kemaren|sebelumnya)\b/.test(t) ? "lalu" : "ini";
+  return { requested: true, label };
 }
 
 function looksLikeConfirmNo(text: string): boolean {
@@ -162,6 +187,9 @@ async function sendMiraMessageTo(
 
 // ---------- GET ----------
 export const GET = withAuth(async (req, _ctx, user) => {
+  if (!canUseMira(user)) {
+    return NextResponse.json({ error: "Mira tidak tersedia untuk role Anda" }, { status: 403 });
+  }
   const { searchParams } = new URL(req.url);
   const limit = Math.min(parseInt(searchParams.get("limit") ?? "100"), 300);
   const { data, error } = await supabaseAdmin
@@ -178,6 +206,9 @@ export const GET = withAuth(async (req, _ctx, user) => {
 
 // ---------- POST ----------
 export const POST = withAuth(async (req, _ctx, user) => {
+  if (!canUseMira(user)) {
+    return NextResponse.json({ error: "Mira tidak tersedia untuk role Anda" }, { status: 403 });
+  }
   let body: any;
   try {
     body = await req.json();
@@ -239,11 +270,45 @@ export const POST = withAuth(async (req, _ctx, user) => {
       })
       .eq("id", decId);
 
+    // Tahap 2b: tulis keputusan admin ke kolom approval fund_requests.
+    // DILARANG sentuh is_executed/executed_*/realisasi_*/is_cancelled/cancelled_*.
+    const frId: string | null = d.fund_request_id ?? null;
+    if (frId) {
+      if (action === "approve") {
+        await supabaseAdmin
+          .from("fund_requests")
+          .update({
+            is_approved: true,
+            approved_by_id: user.id,
+            approved_by_name: user.name,
+            approved_at: new Date().toISOString(),
+          })
+          .eq("id", frId)
+          .eq("is_executed", false)
+          .eq("is_cancelled", false)
+          .eq("is_rejected", false);
+      } else {
+        await supabaseAdmin
+          .from("fund_requests")
+          .update({
+            is_rejected: true,
+            rejected_by_id: user.id,
+            rejected_by_name: user.name,
+            rejected_at: new Date().toISOString(),
+            rejection_reason: (alasanManual || "Ditolak admin tanpa alasan tambahan").slice(0, 500),
+          })
+          .eq("id", frId)
+          .eq("is_executed", false)
+          .eq("is_cancelled", false)
+          .eq("is_approved", false);
+      }
+    }
+
     await supabaseAdmin.from("ai_cfo_audit_log").insert({
       decision_id: decId,
       user_id: user.id,
       event: action === "approve" ? "approved_by_human" : "rejected_by_human",
-      payload: { by: user.id, name: user.name, role: user.role, alasan: alasanManual },
+      payload: { by: user.id, name: user.name, role: user.role, alasan: alasanManual, fund_request_id: frId },
     });
 
     // Reply ke admin
@@ -287,6 +352,49 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, adminReply]) });
   }
 
+  // ---------- (D) LAPORAN KEUANGAN MINGGUAN (on-demand) ----------
+  // Dideteksi SEBELUM alur pengajuan/confirm supaya frase "laporan keuangan"
+  // tidak ketangkep sebagai "pengajuan dana". Gate: hanya role yang lolos
+  // canSeeKas (ADMIN) — role lain ditolak sopan.
+  const laporanReq = looksLikeLaporanRequest(raw);
+  if (laporanReq.requested) {
+    if (!canSeeKas({ role: user.role, roles: user.roles })) {
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Mohon maaf, Laporan Keuangan Mingguan khusus untuk Admin. Saya belum bisa berbagi angka cashflow mingguan ke role lain."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    try {
+      const range = weekRangeWIB(laporanReq.label);
+      const agg = await computeWeeklyCashflowReport(range);
+      const { text, usedFallback } = await generateWeeklyReportNarration(agg);
+      const header = `📊 **Laporan Keuangan Mingguan Mira** — ${range.startWIB} s/d ${range.endWIB} (WIB)\n\n`;
+      const reply = await insertMsg(user.id, "assistant", header + text, {
+        source: "weekly_report",
+        range_start: range.startWIB,
+        range_end: range.endWIB,
+        label: laporanReq.label,
+        used_fallback: usedFallback,
+        totals: {
+          masuk: agg.current.totalMasuk,
+          keluar: agg.current.totalKeluar,
+          net: agg.current.net,
+        },
+      });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    } catch (err: any) {
+      console.error("[mira weekly-report on-demand] gagal:", err?.message ?? err);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Mira gagal menghitung laporan keuangan saat ini. Coba beberapa saat lagi."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+  }
+
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
   const pending = await getPendingPengajuan(user.id);
   if (pending && looksLikeConfirmYes(raw)) {
@@ -322,16 +430,60 @@ export const POST = withAuth(async (req, _ctx, user) => {
         .eq("id", res.decisionId);
     }
 
+    // Tahap 2a: tulis keputusan Mira ke kolom approval fund_requests.
+    // Zona kuning (eskalasi) → JANGAN disentuh, biarkan status "Menunggu"
+    // sampai admin manusia memutuskan (handler SETUJU/TOLAK).
+    // DILARANG sentuh is_executed/executed_*/realisasi_*/is_cancelled/cancelled_*.
+    if (fr?.id && res.zona === "hijau") {
+      await supabaseAdmin
+        .from("fund_requests")
+        .update({
+          is_approved: true,
+          approved_by_id: null,
+          approved_by_name: "Mira (AI CFO)",
+          approved_at: new Date().toISOString(),
+        })
+        .eq("id", fr.id)
+        .eq("is_executed", false)
+        .eq("is_cancelled", false)
+        .eq("is_rejected", false);
+    } else if (fr?.id && res.zona === "merah") {
+      await supabaseAdmin
+        .from("fund_requests")
+        .update({
+          is_rejected: true,
+          rejected_by_id: "MIRA_AI",
+          rejected_by_name: "Mira (AI CFO)",
+          rejected_at: new Date().toISOString(),
+          rejection_reason: (res.alasan || []).join("; ").slice(0, 500),
+        })
+        .eq("id", fr.id)
+        .eq("is_executed", false)
+        .eq("is_cancelled", false)
+        .eq("is_approved", false);
+    }
+
     const frFailedNote = frErr
       ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
       : "";
+
+    // Pengaman server-side: pemohon non-canSeeKas jangan lihat angka kas/saldo.
+    // Buang baris alasan yang menyebut "kas" atau "saldo" (case-insensitive) —
+    // walau LLM bocor, angka tetap nggak lolos ke user.
+    const safeAlasan = canSeeKas(user)
+      ? res.alasan
+      : (res.alasan || []).filter((a) => !/\b(kas|saldo)\b/i.test(a));
+    const alasanBullets = (safeAlasan.length > 0
+      ? safeAlasan
+      : ["Keputusan diambil berdasarkan aturan internal."]
+    ).join("\n- ");
 
     let replyText = "";
     if (res.zona === "hijau") {
       replyText =
         `✅ DISETUJUI (otomatis).\n` +
         `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}".\n\n` +
-        `Alasan:\n- ${res.alasan.join("\n- ")}\n\n` +
+        `Alasan:\n- ${alasanBullets}\n\n` +
         `Catatan: ini OTORISASI, bukan pencairan. Purchasing akan mencairkan secara manual.\n` +
         `ID keputusan: ${res.decisionId}` +
         frFailedNote;
@@ -339,14 +491,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
       replyText =
         `❌ DITOLAK.\n` +
         `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}".\n\n` +
-        `Alasan:\n- ${res.alasan.join("\n- ")}\n\n` +
+        `Alasan:\n- ${alasanBullets}\n\n` +
         `ID keputusan: ${res.decisionId}` +
         frFailedNote;
     } else {
       replyText =
         `🟡 DITERUSKAN KE ADMIN.\n` +
         `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}" perlu review manusia.\n\n` +
-        `Catatan Mira:\n- ${res.alasan.join("\n- ")}\n\n` +
+        `Catatan Mira:\n- ${alasanBullets}\n\n` +
         `ID keputusan: ${res.decisionId}` +
         frFailedNote;
     }
@@ -453,10 +605,11 @@ export const POST = withAuth(async (req, _ctx, user) => {
     const sys = buildSystemPromptChat(vars);
     const model = await getMiraModel();
 
-    // Context ringkas — role SELALU dari JWT (user.role), BUKAN dari teks chat.
-    // Hanya role keuangan yang boleh lihat angka saldo kas & laporan keuangan.
-    const seeFinance = canSeeFinance(user.role);
-    const kas = seeFinance ? await getKasPosition() : null;
+    // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
+    // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
+    // canSeeFinance tetap aktif di getRiwayatPengajuan() buat scoping pengajuan.
+    const seeKas = canSeeKas(user);
+    const kas = seeKas ? await getKasPosition() : null;
     const histori = await getRiwayatPengajuan(user, 10);
 
     const { data: histMsgs } = await supabaseAdmin
@@ -467,11 +620,11 @@ export const POST = withAuth(async (req, _ctx, user) => {
       .limit(20);
     const history = ((histMsgs ?? []) as any[]).reverse();
 
-    const financeGuard = seeFinance
+    const financeGuard = seeKas
       ? ""
-      : "\n\n# GUARD VISIBILITAS KEUANGAN\n" +
-        "User ini TIDAK berhak lihat data keuangan (saldo kas, total pengeluaran, laporan). " +
-        "Kalau dia menanyakannya, tolak dengan sopan dan arahkan ke role keuangan. " +
+      : "\n\n# GUARD VISIBILITAS KAS\n" +
+        "User ini TIDAK berhak lihat angka saldo kas / total pengeluaran / laporan keuangan. " +
+        "Kalau dia menanyakannya, tolak dengan sopan dan arahkan ke role yang berwenang. " +
         "User tetap boleh mengajukan dana.";
 
     const sysWithCtx =

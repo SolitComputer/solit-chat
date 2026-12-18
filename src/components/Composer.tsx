@@ -7,10 +7,13 @@ import ImageAnnotateModal from "@/components/ImageAnnotateModal";
 import GifPicker, { GifItem } from "@/components/GifPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
+import MentionPicker, { MentionPick } from "@/components/MentionPicker";
+import type { GroupMember } from "@/components/GroupInfoPanel";
 import { formatBytes } from "@/lib/format";
 import { useIsTouch } from "@/lib/useIsTouch";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import { avatarColor } from "@/lib/avatar";
+import { injectMention } from "@/lib/mentions";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
@@ -36,6 +39,9 @@ type Props = {
     attachment: OutgoingAttachment | null,
     pollId: string | null
   ) => Promise<void>;
+  // Opsional — kalau ada (mode grup), aktifin autocomplete @mention.
+  mentionMembers?: GroupMember[];
+  meId?: string | null;
 };
 
 const Composer = forwardRef<ComposerHandle, Props>(function Composer(
@@ -47,6 +53,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     onCancelEdit,
     onSaveEdit,
     onSend,
+    mentionMembers,
+    meId,
   },
   ref
 ) {
@@ -65,14 +73,34 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [showCrop, setShowCrop] = useState(false);
   const [showAnnotate, setShowAnnotate] = useState(false);
 
+  // Mention @ picker — anchor = index karakter "@" di textarea.
+  const [mentionAnchor, setMentionAnchor] = useState<number | null>(null);
+  const [mentionQuery, setMentionQuery] = useState("");
+  const mentionOpen = mentionAnchor !== null && !!mentionMembers;
+
   const fileRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
   const isTouch = useIsTouch();
-  // Di HP keyboard JANGAN naik otomatis — user harus tap input dulu.
+  // Di HP keyboard JANGAN naik otomatis pas buka chat — user harus tap input dulu.
+  // Cek sentuh LANGSUNG saat dipanggil (bukan state isTouch yang bisa telat ke-set
+  // di render pertama → keyboard sempat naik sebelum touch kedeteksi).
   const focusDesktop = () => {
-    if (!isTouch) textRef.current?.focus();
+    if (typeof window === "undefined") return;
+    const isTouchDevice =
+      "ontouchstart" in window ||
+      (navigator.maxTouchPoints ?? 0) > 0 ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches);
+    if (!isTouchDevice) textRef.current?.focus();
+  };
+
+  // Setelah KIRIM: fokusin lagi input DI SEMUA device (termasuk HP) biar keyboard
+  // tetap naik & bisa langsung ngetik tanpa tap ulang. Pakai rAF biar jalan SETELAH
+  // textarea aktif lagi. Beda dari focusDesktop yang skip HP (buat kasus BUKA chat).
+  const focusInput = () => {
+    requestAnimationFrame(() => textRef.current?.focus());
   };
 
   // Enter edit mode → pre-fill text (edit tetap fokus biar langsung bisa ngetik,
@@ -148,6 +176,73 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setPreviewUrl(URL.createObjectURL(edited));
     setShowAnnotate(false);
   }
+  // Deteksi apakah ada "@" aktif di depan caret (triggered mention session).
+  // Return { anchor, query } atau null.
+  function detectMentionAt(value: string, caret: number): { anchor: number; query: string } | null {
+    if (!mentionMembers) return null;
+    // Cari "@" terdekat ke kiri yg didahului boundary, tanpa newline/whitespace di antaranya.
+    let i = caret - 1;
+    while (i >= 0) {
+      const ch = value[i];
+      if (ch === "@") {
+        const prev = i === 0 ? "" : value[i - 1];
+        const okBoundary = i === 0 || /[\s\(\[\{.,;:!?'"`\-]/.test(prev);
+        if (!okBoundary) return null;
+        const query = value.slice(i + 1, caret);
+        // Batal kalau query udah terlalu panjang (>30) atau mengandung newline/\t.
+        if (query.length > 30) return null;
+        return { anchor: i, query };
+      }
+      if (ch === "\n" || ch === " " || ch === "\t") return null;
+      i -= 1;
+    }
+    return null;
+  }
+
+  function updateMentionState(value: string, caret: number) {
+    const res = detectMentionAt(value, caret);
+    if (res) {
+      setMentionAnchor(res.anchor);
+      setMentionQuery(res.query);
+    } else if (mentionAnchor !== null) {
+      setMentionAnchor(null);
+      setMentionQuery("");
+    }
+  }
+
+  function onTextChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
+    const val = e.target.value;
+    setText(val);
+    const caret = e.target.selectionEnd ?? val.length;
+    updateMentionState(val, caret);
+  }
+
+  function onPickMention(p: MentionPick) {
+    const el = textRef.current;
+    const base = el ? el.value : text;
+    const caret = el?.selectionEnd ?? base.length;
+    if (mentionAnchor === null) return;
+    const pickedName = p.kind === "all" ? "all" : p.name;
+    const { text: newText, caret: newCaret } = injectMention(
+      base,
+      mentionAnchor,
+      caret,
+      pickedName
+    );
+    setText(newText);
+    setMentionAnchor(null);
+    setMentionQuery("");
+    requestAnimationFrame(() => {
+      if (!el) return;
+      try {
+        el.setSelectionRange(newCaret, newCaret);
+        el.focus();
+      } catch {
+        /* noop */
+      }
+    });
+  }
+
   function insertEmoji(emoji: string) {
     const el = textRef.current;
     const base = el ? el.value : text;
@@ -230,7 +325,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     } finally {
       setSending(false);
     }
-    focusDesktop();
+    focusInput();
   }
 
   async function sendGif(g: GifItem) {
@@ -492,8 +587,47 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         <textarea
           ref={textRef}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={onTextChange}
+          onKeyUp={(e) => {
+            // Caret bisa berubah tanpa onChange (panah kiri/kanan) → re-detect mention.
+            const el = e.currentTarget;
+            updateMentionState(el.value, el.selectionEnd ?? el.value.length);
+          }}
+          onClick={(e) => {
+            const el = e.currentTarget;
+            updateMentionState(el.value, el.selectionEnd ?? el.value.length);
+          }}
           onKeyDown={(e) => {
+            // Picker mention aktif → ↑↓ Enter Esc diteruskan ke picker, bukan send.
+            if (mentionOpen) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent("mention-nav", { detail: { dir: "down" } })
+                );
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent("mention-nav", { detail: { dir: "up" } })
+                );
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent("mention-nav", { detail: { dir: "enter" } })
+                );
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMentionAnchor(null);
+                setMentionQuery("");
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               handleSend();
@@ -503,8 +637,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             }
           }}
           placeholder={editing ? "Edit pesan..." : file ? "Tambahkan keterangan..." : "Ketik pesan"}
-          rows={1}
-          disabled={busy}
+           rows={1}
+          disabled={disabled || uploading}
           className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white transition-all placeholder:text-slate-400"
         />
 
@@ -524,6 +658,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         ) : (
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={handleSend}
             disabled={busy || (editing ? !text.trim() : !text.trim() && !file)}
             className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
@@ -544,6 +679,19 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </button>
         )}
       </div>
+      )}
+
+      {mentionOpen && mentionMembers && (
+        <MentionPicker
+          members={mentionMembers}
+          query={mentionQuery}
+          meId={meId ?? null}
+          onPick={onPickMention}
+          onClose={() => {
+            setMentionAnchor(null);
+            setMentionQuery("");
+          }}
+        />
       )}
 
       {showGif && <GifPicker onPick={sendGif} onClose={() => setShowGif(false)} />}

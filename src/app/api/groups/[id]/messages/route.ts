@@ -4,13 +4,15 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { sendPushToUsers } from "@/lib/push";
+import { extractMentions } from "@/lib/mentions";
 
 export const runtime = "nodejs";
 
 const SELECT =
   "id, group_id, sender_id, sender_name, sender_role, content, reply_to_id, " +
   "is_deleted, edited_at, created_at, pinned_at, poll_id, attachment_duration, " +
-  "attachment_url, attachment_type, attachment_name, attachment_size";
+  "attachment_url, attachment_type, attachment_name, attachment_size, " +
+  "mentions_user_ids, mentions_all";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function assertMember(groupId: string, userId: string) {
@@ -29,6 +31,24 @@ async function memberIds(groupId: string): Promise<string[]> {
     .select("user_id")
     .eq("group_id", groupId);
   return (data ?? []).map((r: any) => r.user_id);
+}
+
+// Direktori anggota grup (id + nama user asli dari tabel users).
+// Dipakai buat parse mention @Name → user_id.
+async function memberDirectory(
+  groupId: string
+): Promise<Array<{ user_id: string; name: string }>> {
+  const { data: mem } = await supabaseAdmin
+    .from("chat_group_members")
+    .select("user_id")
+    .eq("group_id", groupId);
+  const ids = (mem ?? []).map((r: any) => r.user_id);
+  if (ids.length === 0) return [];
+  const { data: users } = await supabaseAdmin
+    .from("users")
+    .select("id, name")
+    .in("id", ids);
+  return (users ?? []).map((u: any) => ({ user_id: u.id, name: u.name ?? "" }));
 }
 
 async function attachSenderPhotos<T extends { sender_id?: string | null }>(
@@ -159,6 +179,11 @@ export const POST = withAuth(async (req, ctx, user) => {
     return NextResponse.json({ success: false, message: "Pesan terlalu panjang" }, { status: 400 });
   }
 
+  // Parse mention @all / @Name (hanya kalau ada teks). Longest-match terhadap
+  // nama anggota grup aktual (lihat src/lib/mentions.ts).
+  const directory = text ? await memberDirectory(id) : [];
+  const mentions = text ? extractMentions(text, directory) : { user_ids: [], all: false };
+
   const { data, error } = await supabaseAdmin
     .from("group_messages")
     .insert({
@@ -174,6 +199,8 @@ export const POST = withAuth(async (req, ctx, user) => {
       attachment_name,
       attachment_size,
       attachment_duration,
+      mentions_user_ids: mentions.user_ids.length > 0 ? mentions.user_ids : null,
+      mentions_all: mentions.all,
     })
     .select(SELECT)
     .single();
@@ -186,8 +213,8 @@ export const POST = withAuth(async (req, ctx, user) => {
   const [withPoll] = await attachPolls([withSigned as any], user.id);
   const [withPhoto] = await attachSenderPhotos([withPoll as any]);
 
-  // Fire-and-forget push ke semua member KECUALI pengirim. Title = nama grup,
-  // body = "<Nama>: <pesan>". Jangan await — jangan block response.
+  // Fire-and-forget push ke semua member KECUALI pengirim. Yang di-tag (@all
+  // atau @Name tertentu) dapat notif KHUSUS dengan title "Kamu disebut".
   const otherMemberIds = ids.filter((uid) => uid !== user.id);
   if (otherMemberIds.length > 0) {
     (async () => {
@@ -210,11 +237,33 @@ export const POST = withAuth(async (req, ctx, user) => {
           : poll_id
           ? "📊 Polling"
           : "Pesan baru");
-      await sendPushToUsers(otherMemberIds, {
-        title: groupName,
-        body: `${user.name}: ${preview}`,
-        data: { type: "group", groupId: id },
+
+      // Set yang kena tag — exclude pengirim walau dia @all-in sendiri.
+      const taggedSet = new Set<string>();
+      if (mentions.all) {
+        otherMemberIds.forEach((uid) => taggedSet.add(uid));
+      }
+      mentions.user_ids.forEach((uid) => {
+        if (uid !== user.id) taggedSet.add(uid);
       });
+
+      const tagged = Array.from(taggedSet);
+      const normal = otherMemberIds.filter((uid) => !taggedSet.has(uid));
+
+      if (tagged.length > 0) {
+        await sendPushToUsers(tagged, {
+          title: `${groupName} · Kamu disebut`,
+          body: `${user.name}: ${preview}`,
+          data: { type: "group_mention", groupId: id },
+        });
+      }
+      if (normal.length > 0) {
+        await sendPushToUsers(normal, {
+          title: groupName,
+          body: `${user.name}: ${preview}`,
+          data: { type: "group", groupId: id },
+        });
+      }
     })().catch(() => {});
   }
 

@@ -10,6 +10,7 @@ export type MenuAction =
   | "edit"
   | "select"
   | "delete"
+  | "info"
   | "archive"
   | "unarchive";
 

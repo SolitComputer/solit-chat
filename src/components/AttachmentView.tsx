@@ -10,14 +10,57 @@ type Props = {
   duration?: number | null; // detik (voice)
   tone?: "out" | "in";
   caption?: string | null; // teks pesan → ditampilkan di preview foto (poin 22)
+  senderName?: string | null; // nama pengirim → header lightbox gaya WA
+  sentAt?: string | null; // waktu kirim (ISO) → header lightbox gaya WA
   onForward?: () => void; // teruskan foto dari preview (poin 22)
+  onSendReply?: (text: string) => void | Promise<void>; // balas foto dari dalam lightbox (ala WA)
 };
+
+// Deteksi media berdasarkan type field (string pendek "image"/"gif"/"video",
+// atau MIME lengkap "image/jpeg") DAN ekstensi file. Ini bikin foto/video lama
+// yang tersimpan dengan attachment_type nyeleneh (null/MIME) tetep kedeteksi
+// sebagai gambar/video, bukan jatuh ke fallback link download.
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|bmp|avif|svg|tiff?)$/i;
+const GIF_EXT_RE = /\.gif$/i;
+const VIDEO_EXT_RE = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|3g2)$/i;
+
+function isImageLike(type?: string | null, name?: string | null): boolean {
+  if (type === "image" || type === "gif") return true;
+  if (typeof type === "string" && type.toLowerCase().startsWith("image/")) return true;
+  if (name && (IMAGE_EXT_RE.test(name) || GIF_EXT_RE.test(name))) return true;
+  return false;
+}
+function isVideoLike(type?: string | null, name?: string | null): boolean {
+  if (type === "video") return true;
+  if (typeof type === "string" && type.toLowerCase().startsWith("video/")) return true;
+  if (name && VIDEO_EXT_RE.test(name)) return true;
+  return false;
+}
 
 function fmtSeconds(n: number): string {
   const s = Math.max(0, Math.floor(n));
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+// Waktu kirim gaya WhatsApp untuk header lightbox foto:
+// "Hari ini 14.39", "Kemarin 07.47", atau "18/12/2026 14.39".
+function fmtWhen(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const time = `${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}`;
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  const yst = new Date(now);
+  yst.setDate(now.getDate() - 1);
+  if (sameDay(d, now)) return `Hari ini ${time}`;
+  if (sameDay(d, yst)) return `Kemarin ${time}`;
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${time}`;
 }
 
 function VoicePlayer({ url, duration, tone }: { url: string; duration?: number | null; tone: "out" | "in" }) {
@@ -168,10 +211,29 @@ export default function AttachmentView({
   duration,
   tone = "in",
   caption,
+  senderName,
+  sentAt,
   onForward,
+  onSendReply,
 }: Props) {
   const [big, setBig] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
   if (!url) return null;
+
+  async function handleSendReply() {
+    const t = replyText.trim();
+    if (!t || !onSendReply) return;
+    setSendingReply(true);
+    try {
+      await onSendReply(t);
+      setReplyText(""); // sukses → kosongin, viewer tetap kebuka
+    } catch {
+      /* noop — teks dibiarin biar user bisa coba lagi */
+    } finally {
+      setSendingReply(false);
+    }
+  }
 
   async function downloadImage(src: string, filename: string) {
     try {
@@ -194,7 +256,7 @@ export default function AttachmentView({
     return <VoicePlayer url={url} duration={duration} tone={tone} />;
   }
 
-  if (type === "image" || type === "gif") {
+  if (isImageLike(type, name)) {
     return (
       <>
         <button
@@ -211,32 +273,39 @@ export default function AttachmentView({
         </button>
         {big && (
           <div
-            className="fixed inset-0 z-50 bg-black/90 flex flex-col"
+            className="fixed inset-0 z-50 bg-black flex flex-col"
             onClick={() => setBig(false)}
             onTouchStart={(e) => e.stopPropagation()}
           >
-            {/* Top bar */}
+            {/* Top bar — gaya WhatsApp: back + nama/waktu (kiri), aksi (kanan) */}
             <div
-              className="flex items-center gap-2 px-3 py-2 text-white"
+              className="flex items-center gap-1 px-2 py-2 text-white bg-black/30"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => setBig(false)}
-                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
-                title="Tutup"
-                aria-label="Tutup"
+                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+                title="Kembali"
+                aria-label="Kembali"
               >
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
                 </svg>
               </button>
-              <div className="flex-1 min-w-0 truncate text-sm">{name ?? "Foto"}</div>
+              <div className="flex-1 min-w-0 leading-tight">
+                <div className="text-sm font-semibold truncate">
+                  {senderName || name || "Foto"}
+                </div>
+                {fmtWhen(sentAt) && (
+                  <div className="text-[11px] text-white/70 truncate">{fmtWhen(sentAt)}</div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => downloadImage(url, name ?? "foto")}
-                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
                 title="Download"
                 aria-label="Download"
               >
@@ -253,7 +322,7 @@ export default function AttachmentView({
                     setBig(false);
                     onForward();
                   }}
-                  className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                  className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
                   title="Teruskan"
                   aria-label="Teruskan"
                 >
@@ -285,13 +354,49 @@ export default function AttachmentView({
                 {caption}
               </div>
             )}
+
+            {/* Bar balas (ala WA) — kirim balasan ke foto tanpa keluar viewer */}
+            {onSendReply && (
+              <div
+                className="px-3 py-2 bg-black/40"
+                style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendReply();
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Balas"
+                    className="flex-1 min-w-0 bg-white/15 text-white placeholder-white/50 rounded-full px-4 py-2.5 text-sm outline-none focus:bg-white/20"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!replyText.trim() || sendingReply}
+                    className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] text-white flex items-center justify-center disabled:opacity-40"
+                    aria-label="Kirim balasan"
+                    title="Kirim"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13" />
+                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                    </svg>
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         )}
       </>
     );
   }
 
-  if (type === "video") {
+  if (isVideoLike(type, name)) {
     return (
       <div className="-mx-1 -mt-1 mb-1 rounded-lg overflow-hidden ring-1 ring-black/10 bg-black">
         <video src={url} controls preload="metadata" className="max-h-72 w-auto max-w-full block" />
