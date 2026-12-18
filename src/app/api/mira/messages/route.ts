@@ -8,6 +8,11 @@ import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
 import {
+  weekRangeWIB,
+  computeWeeklyCashflowReport,
+  generateWeeklyReportNarration,
+} from "@/lib/mira/report";
+import {
   canApprove,
   canSeeFinance,
   canSeeKas,
@@ -79,6 +84,24 @@ function looksLikeConfirmYes(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (t.length === 0 || t.length > 40) return false;
   return /^(ya|iya|benar|betul|betu|yoi|ok(e|ey|elah)?|yup|yes|lanjut|setuju|siap|yoih|y|sip)\b[\s.!,]*$/.test(t);
+}
+
+// Detect permintaan Laporan Keuangan Mingguan — frase longgar di Bahasa Indonesia.
+// Return objek { requested: boolean, label: "ini" | "lalu" } biar pemanggil
+// tahu apakah user minta minggu berjalan atau minggu sebelumnya.
+function looksLikeLaporanRequest(text: string): { requested: boolean; label: "ini" | "lalu" } {
+  const t = text.toLowerCase();
+  const matchesFrase =
+    /\blaporan\s+keuangan\b/.test(t) ||
+    /\brekap\s+keuangan\b/.test(t) ||
+    /\breport\s+keuangan\b/.test(t) ||
+    /\blaporan\s+(?:cashflow|minggu|mingguan)\b/.test(t) ||
+    /\brekap\s+(?:cashflow|minggu|mingguan)\b/.test(t) ||
+    /\bcashflow\s+(?:minggu|mingguan)\b/.test(t);
+  if (!matchesFrase) return { requested: false, label: "ini" };
+  const label: "ini" | "lalu" =
+    /\bminggu\s+(?:lalu|kemarin|kemaren|sebelumnya)\b/.test(t) ? "lalu" : "ini";
+  return { requested: true, label };
 }
 
 function looksLikeConfirmNo(text: string): boolean {
@@ -327,6 +350,49 @@ export const POST = withAuth(async (req, _ctx, user) => {
     }
 
     return NextResponse.json({ success: true, messages: compact([userMsg, adminReply]) });
+  }
+
+  // ---------- (D) LAPORAN KEUANGAN MINGGUAN (on-demand) ----------
+  // Dideteksi SEBELUM alur pengajuan/confirm supaya frase "laporan keuangan"
+  // tidak ketangkep sebagai "pengajuan dana". Gate: hanya role yang lolos
+  // canSeeKas (ADMIN) — role lain ditolak sopan.
+  const laporanReq = looksLikeLaporanRequest(raw);
+  if (laporanReq.requested) {
+    if (!canSeeKas({ role: user.role, roles: user.roles })) {
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Mohon maaf, Laporan Keuangan Mingguan khusus untuk Admin. Saya belum bisa berbagi angka cashflow mingguan ke role lain."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    try {
+      const range = weekRangeWIB(laporanReq.label);
+      const agg = await computeWeeklyCashflowReport(range);
+      const { text, usedFallback } = await generateWeeklyReportNarration(agg);
+      const header = `📊 **Laporan Keuangan Mingguan Mira** — ${range.startWIB} s/d ${range.endWIB} (WIB)\n\n`;
+      const reply = await insertMsg(user.id, "assistant", header + text, {
+        source: "weekly_report",
+        range_start: range.startWIB,
+        range_end: range.endWIB,
+        label: laporanReq.label,
+        used_fallback: usedFallback,
+        totals: {
+          masuk: agg.current.totalMasuk,
+          keluar: agg.current.totalKeluar,
+          net: agg.current.net,
+        },
+      });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    } catch (err: any) {
+      console.error("[mira weekly-report on-demand] gagal:", err?.message ?? err);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Mira gagal menghitung laporan keuangan saat ini. Coba beberapa saat lagi."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
   }
 
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
