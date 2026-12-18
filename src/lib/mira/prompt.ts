@@ -48,6 +48,7 @@ const DECIDE_TEMPLATE = BASE_TEMPLATE +
 Balas HANYA dengan SATU objek JSON di bawah. TANPA teks pembuka/penutup, TANPA penjelasan, TANPA fence markdown:
 {"keputusan":"ACC|TOLAK|ESKALASI","zona":"hijau|merah|kuning","alasan":["..."],"kas_sebelum":0,"kas_sesudah":0,"catatan":""}
 alasan: MAKS 3 poin, tiap poin 1 kalimat pendek. catatan: MAKS 1 kalimat.
+Jika pemohon_boleh_lihat_kas = false: DILARANG menulis angka saldo/kas di 'alasan' maupun 'catatan'. Ganti frasa tanpa angka, misal "kas perusahaan mencukupi". Tetap nilai keputusan pakai data kas yang diberikan.
 
 # GAYA
 Bahasa Indonesia sopan, ringkas. Angka format Rupiah.

@@ -12,6 +12,7 @@ import NewChatModal from "@/components/NewChatModal";
 import NewGroupModal from "@/components/NewGroupModal";
 import EmptyState from "@/components/EmptyState";
 import { ChatListSkeleton } from "@/components/Skeleton";
+import { canUseMira } from "@/lib/mira/data";
 
 type Conv = {
   type: "dm" | "group";
@@ -28,7 +29,7 @@ type Conv = {
   last_status?: "sent" | "delivered" | "read";
 };
 
-type Me = { id: string; name: string; role: string; profile_photo_url?: string | null };
+type Me = { id: string; name: string; role: string; roles?: string[]; profile_photo_url?: string | null };
 
 type Filter = "all" | "unread" | "group";
 
@@ -542,8 +543,8 @@ export default function Sidebar() {
 
           {loading && convs.length === 0 && <ChatListSkeleton rows={7} />}
 
-          {/* ===== Mira · CFO AI — PINNED paling atas ===== */}
-          {!viewArchived && !loading && (
+          {/* ===== Mira · CFO AI — PINNED paling atas (role-gated) ===== */}
+          {!viewArchived && !loading && me && canUseMira({ role: me.role, roles: me.roles }) && (
             <Link
               href="/mira"
               className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${

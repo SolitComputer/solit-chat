@@ -63,6 +63,28 @@ export function isConflictRole(roles: string[] | string): boolean {
 export function canSeeFinance(role: string): boolean {
   return FINANCE_ROLES.includes(String(role ?? "").toUpperCase());
 }
+
+// Gate AKSES Mira — hanya ADMIN/CEO/ACCOUNTING/PURCHASING + semua role
+// yang diawali "KEPALA". Role lain nggak boleh akses Mira sama sekali.
+export function canUseMira(user: { role?: string; roles?: string[] }): boolean {
+  const ALLOWED = new Set(["ADMIN", "CEO", "ACCOUNTING", "PURCHASING"]);
+  const all = [user.role, ...(user.roles ?? [])]
+    .filter(Boolean)
+    .map((r) => String(r).toUpperCase());
+  return all.some((r) => ALLOWED.has(r) || r.startsWith("KEPALA"));
+}
+
+// Gate LIHAT ANGKA KAS — lebih ketat daripada canSeeFinance (yang dipakai
+// buat scoping pengajuan). Hanya ADMIN yang boleh lihat angka saldo kas;
+// role lain tetap bisa pakai Mira & ajukan dana, tapi angka kas disembunyiin.
+// Tambahin ACCOUNTING/PURCHASING ke ALLOWED kalau nanti dibutuhkan.
+export function canSeeKas(user: { role?: string; roles?: string[] }): boolean {
+  const ALLOWED = new Set(["ADMIN"]);
+  const all = [user.role, ...(user.roles ?? [])]
+    .filter(Boolean)
+    .map((r) => String(r).toUpperCase());
+  return all.some((r) => ALLOWED.has(r));
+}
 // Backwards compat (dipakai di tempat lain)
 export function isAdminRole(roles: string[] | string): boolean {
   return isConflictRole(roles);

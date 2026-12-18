@@ -10,6 +10,8 @@ import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
 import {
   canApprove,
   canSeeFinance,
+  canSeeKas,
+  canUseMira,
   getKasPosition,
   getRiwayatPengajuan,
 } from "@/lib/mira/data";
@@ -162,6 +164,9 @@ async function sendMiraMessageTo(
 
 // ---------- GET ----------
 export const GET = withAuth(async (req, _ctx, user) => {
+  if (!canUseMira(user)) {
+    return NextResponse.json({ error: "Mira tidak tersedia untuk role Anda" }, { status: 403 });
+  }
   const { searchParams } = new URL(req.url);
   const limit = Math.min(parseInt(searchParams.get("limit") ?? "100"), 300);
   const { data, error } = await supabaseAdmin
@@ -178,6 +183,9 @@ export const GET = withAuth(async (req, _ctx, user) => {
 
 // ---------- POST ----------
 export const POST = withAuth(async (req, _ctx, user) => {
+  if (!canUseMira(user)) {
+    return NextResponse.json({ error: "Mira tidak tersedia untuk role Anda" }, { status: 403 });
+  }
   let body: any;
   try {
     body = await req.json();
@@ -393,12 +401,23 @@ export const POST = withAuth(async (req, _ctx, user) => {
       ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
       : "";
 
+    // Pengaman server-side: pemohon non-canSeeKas jangan lihat angka kas/saldo.
+    // Buang baris alasan yang menyebut "kas" atau "saldo" (case-insensitive) —
+    // walau LLM bocor, angka tetap nggak lolos ke user.
+    const safeAlasan = canSeeKas(user)
+      ? res.alasan
+      : (res.alasan || []).filter((a) => !/\b(kas|saldo)\b/i.test(a));
+    const alasanBullets = (safeAlasan.length > 0
+      ? safeAlasan
+      : ["Keputusan diambil berdasarkan aturan internal."]
+    ).join("\n- ");
+
     let replyText = "";
     if (res.zona === "hijau") {
       replyText =
         `✅ DISETUJUI (otomatis).\n` +
         `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}".\n\n` +
-        `Alasan:\n- ${res.alasan.join("\n- ")}\n\n` +
+        `Alasan:\n- ${alasanBullets}\n\n` +
         `Catatan: ini OTORISASI, bukan pencairan. Purchasing akan mencairkan secara manual.\n` +
         `ID keputusan: ${res.decisionId}` +
         frFailedNote;
@@ -406,14 +425,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
       replyText =
         `❌ DITOLAK.\n` +
         `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}".\n\n` +
-        `Alasan:\n- ${res.alasan.join("\n- ")}\n\n` +
+        `Alasan:\n- ${alasanBullets}\n\n` +
         `ID keputusan: ${res.decisionId}` +
         frFailedNote;
     } else {
       replyText =
         `🟡 DITERUSKAN KE ADMIN.\n` +
         `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}" perlu review manusia.\n\n` +
-        `Catatan Mira:\n- ${res.alasan.join("\n- ")}\n\n` +
+        `Catatan Mira:\n- ${alasanBullets}\n\n` +
         `ID keputusan: ${res.decisionId}` +
         frFailedNote;
     }
@@ -520,10 +539,11 @@ export const POST = withAuth(async (req, _ctx, user) => {
     const sys = buildSystemPromptChat(vars);
     const model = await getMiraModel();
 
-    // Context ringkas — role SELALU dari JWT (user.role), BUKAN dari teks chat.
-    // Hanya role keuangan yang boleh lihat angka saldo kas & laporan keuangan.
-    const seeFinance = canSeeFinance(user.role);
-    const kas = seeFinance ? await getKasPosition() : null;
+    // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
+    // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
+    // canSeeFinance tetap aktif di getRiwayatPengajuan() buat scoping pengajuan.
+    const seeKas = canSeeKas(user);
+    const kas = seeKas ? await getKasPosition() : null;
     const histori = await getRiwayatPengajuan(user, 10);
 
     const { data: histMsgs } = await supabaseAdmin
@@ -534,11 +554,11 @@ export const POST = withAuth(async (req, _ctx, user) => {
       .limit(20);
     const history = ((histMsgs ?? []) as any[]).reverse();
 
-    const financeGuard = seeFinance
+    const financeGuard = seeKas
       ? ""
-      : "\n\n# GUARD VISIBILITAS KEUANGAN\n" +
-        "User ini TIDAK berhak lihat data keuangan (saldo kas, total pengeluaran, laporan). " +
-        "Kalau dia menanyakannya, tolak dengan sopan dan arahkan ke role keuangan. " +
+      : "\n\n# GUARD VISIBILITAS KAS\n" +
+        "User ini TIDAK berhak lihat angka saldo kas / total pengeluaran / laporan keuangan. " +
+        "Kalau dia menanyakannya, tolak dengan sopan dan arahkan ke role yang berwenang. " +
         "User tetap boleh mengajukan dana.";
 
     const sysWithCtx =

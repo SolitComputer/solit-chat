@@ -15,6 +15,7 @@ import {
 } from "@/lib/mira/client";
 import { buildSystemPromptDecide, defaultVars } from "@/lib/mira/prompt";
 import {
+  canSeeKas,
   countSplitPengajuan,
   getKasPosition,
   getRiwayatKategori,
@@ -86,7 +87,6 @@ export async function decidePengajuan(
 
   // ---- Panggil AI untuk rekomendasi awal ----
   const anthropic = getAnthropic();
-  console.error("[MIRADBG] client:", anthropic ? "OK" : "NULL");
   let aiJson: any = null;
   let aiRaw = "";
   if (anthropic) {
@@ -113,6 +113,7 @@ export async function decidePengajuan(
         riwayat_kategori: riwayat.slice(0, 5),
         riwayat_kategori_median_nominal: median,
         pengajuan_pemohon_7hari: splitCount,
+        pemohon_boleh_lihat_kas: canSeeKas(user),
       };
       const resp = await anthropic.messages.create({
         model,
@@ -132,11 +133,8 @@ export async function decidePengajuan(
         .map((b) => b.text ?? "")
         .join("");
       aiJson = parseJsonLoose(aiRaw);
-      console.error("[MIRADBG] model:", model, "| stop:", (resp as any).stop_reason, "| len:", aiRaw.length, "| parsed:", aiJson !== null);
-      console.error("[MIRADBG] RAW:", JSON.stringify(aiRaw).slice(0, 1200));
     } catch (e) {
       console.error("[mira.decide] AI error:", e);
-      console.error("[MIRADBG] THREW:", String((e as any)?.message ?? e));
     }
   }
 
