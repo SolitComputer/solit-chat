@@ -13,6 +13,7 @@ import NewGroupModal from "@/components/NewGroupModal";
 import EmptyState from "@/components/EmptyState";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
+import { canUseMelody } from "@/lib/melody/access";
 
 type Conv = {
   type: "dm" | "group";
@@ -587,6 +588,59 @@ export default function Sidebar() {
                 <div className="flex items-center justify-between gap-2 mt-0.5">
                   <div className="text-[13px] text-slate-500 truncate">
                     CFO AI · nilai pengajuan dana
+                  </div>
+                </div>
+              </div>
+            </Link>
+          )}
+
+          {/* ===== Melody · AI CEO — PINNED, visible untuk SEMUA karyawan login ===== */}
+          {!viewArchived && !loading && me && canUseMelody({ role: me.role, roles: me.roles }) && (
+            <Link
+              href="/melody"
+              className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
+                pathname === "/melody" ? "bg-[color:var(--brand-soft)]" : ""
+              }`}
+            >
+              <div className="relative">
+                <span
+                  className="inline-flex items-center justify-center shrink-0 rounded-full text-white shadow-[var(--sh-sm)]"
+                  style={{
+                    width: 52,
+                    height: 52,
+                    background: "linear-gradient(135deg, #a855f7 0%, #ec4899 100%)",
+                  }}
+                  aria-label="Melody"
+                >
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 18V5l12-2v13" />
+                    <circle cx="6" cy="18" r="3" />
+                    <circle cx="18" cy="16" r="3" />
+                  </svg>
+                </span>
+                <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-fuchsia-600">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
+                  </svg>
+                </span>
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-[15px] font-semibold text-slate-900 truncate flex items-center gap-1">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ec4899" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M9 18V5l12-2v13" />
+                      <circle cx="6" cy="18" r="3" />
+                      <circle cx="18" cy="16" r="3" />
+                    </svg>
+                    <span className="truncate">Melody</span>
+                    <span className="ml-1 px-1.5 py-0.5 rounded bg-fuchsia-50 text-[10px] font-semibold text-fuchsia-700 uppercase tracking-wide">
+                      AI
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 mt-0.5">
+                  <div className="text-[13px] text-slate-500 truncate">
+                    AI CEO · analisa stok, sales & absen
                   </div>
                 </div>
               </div>
