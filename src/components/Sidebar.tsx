@@ -206,6 +206,15 @@ export default function Sidebar() {
 
   function onRowContextMenu(e: React.MouseEvent, c: Conv) {
     e.preventDefault();
+    // Di HP (layar sentuh), long-press sudah masuk mode pilih (action bar atas),
+    // jadi JANGAN munculin popup "Sematkan/Arsipkan". Popup ini khusus klik-kanan desktop.
+    const isTouchDevice =
+      typeof window !== "undefined" &&
+      ("ontouchstart" in window ||
+        (navigator.maxTouchPoints ?? 0) > 0 ||
+        (typeof window.matchMedia === "function" &&
+          window.matchMedia("(pointer: coarse)").matches));
+    if (isTouchDevice) return;
     setRowMenu({ x: e.clientX, y: e.clientY, conv: c });
   }
 
