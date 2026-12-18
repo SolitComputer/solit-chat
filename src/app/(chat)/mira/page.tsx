@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import MiraRoom from "@/components/MiraRoom";
 import { getCurrentUser } from "@/lib/auth";
-import { canUseMira } from "@/lib/mira/data";
+import { canUseMira } from "@/lib/mira/access";
 
 export const dynamic = "force-dynamic";
 

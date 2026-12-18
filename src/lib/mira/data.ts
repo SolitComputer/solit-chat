@@ -39,56 +39,26 @@ export type RiwayatKategoriRow = {
 };
 
 // ---- Role helpers ----
-const APPROVER_ROLES = new Set(["ADMIN", "CEO"]);
-const CONFLICT_ROLES = new Set([
-  "ADMIN",
-  "CEO",
-  "ACCOUNTING",
-  "PURCHASING",
-  "KEPALA_ADMIN_BARANG",
-]);
-// Visibilitas keuangan — role diambil dari JWT, JANGAN dari isi chat.
-// Hanya role keuangan yang boleh lihat angka saldo kas & laporan keuangan.
-// Semua role tetap boleh ajukan dana.
-const FINANCE_ROLES = ["ADMIN", "ACCOUNTING", "PURCHASING"];
-
-export function canApprove(roles: string[] | string): boolean {
-  const arr = Array.isArray(roles) ? roles : [roles];
-  return arr.some((r) => APPROVER_ROLES.has(String(r).toUpperCase()));
-}
-export function isConflictRole(roles: string[] | string): boolean {
-  const arr = Array.isArray(roles) ? roles : [roles];
-  return arr.some((r) => CONFLICT_ROLES.has(String(r).toUpperCase()));
-}
-export function canSeeFinance(role: string): boolean {
-  return FINANCE_ROLES.includes(String(role ?? "").toUpperCase());
-}
-
-// Gate AKSES Mira — hanya ADMIN/CEO/ACCOUNTING/PURCHASING + semua role
-// yang diawali "KEPALA". Role lain nggak boleh akses Mira sama sekali.
-export function canUseMira(user: { role?: string; roles?: string[] }): boolean {
-  const ALLOWED = new Set(["ADMIN", "CEO", "ACCOUNTING", "PURCHASING"]);
-  const all = [user.role, ...(user.roles ?? [])]
-    .filter(Boolean)
-    .map((r) => String(r).toUpperCase());
-  return all.some((r) => ALLOWED.has(r) || r.startsWith("KEPALA"));
-}
-
-// Gate LIHAT ANGKA KAS — lebih ketat daripada canSeeFinance (yang dipakai
-// buat scoping pengajuan). Hanya ADMIN yang boleh lihat angka saldo kas;
-// role lain tetap bisa pakai Mira & ajukan dana, tapi angka kas disembunyiin.
-// Tambahin ACCOUNTING/PURCHASING ke ALLOWED kalau nanti dibutuhkan.
-export function canSeeKas(user: { role?: string; roles?: string[] }): boolean {
-  const ALLOWED = new Set(["ADMIN"]);
-  const all = [user.role, ...(user.roles ?? [])]
-    .filter(Boolean)
-    .map((r) => String(r).toUpperCase());
-  return all.some((r) => ALLOWED.has(r));
-}
-// Backwards compat (dipakai di tempat lain)
-export function isAdminRole(roles: string[] | string): boolean {
-  return isConflictRole(roles);
-}
+// Pindah ke src/lib/mira/access.ts (pure, tanpa import supabaseAdmin) supaya
+// komponen client (Sidebar, /mira page) bisa import helper access TANPA
+// menarik supabaseAdmin ke bundle browser. Re-export di sini biar kode
+// server lama yang import dari "@/lib/mira/data" tetap jalan tanpa perubahan.
+import {
+  canApprove,
+  isConflictRole,
+  canSeeFinance,
+  canUseMira,
+  canSeeKas,
+  isAdminRole,
+} from "@/lib/mira/access";
+export {
+  canApprove,
+  isConflictRole,
+  canSeeFinance,
+  canUseMira,
+  canSeeKas,
+  isAdminRole,
+};
 
 // ---- Deteksi arah direction (masuk vs keluar) sekali per proses ----
 let dirCache: { in: Set<string>; out: Set<string>; detectedAt: string } | null = null;

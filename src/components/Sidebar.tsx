@@ -12,7 +12,7 @@ import NewChatModal from "@/components/NewChatModal";
 import NewGroupModal from "@/components/NewGroupModal";
 import EmptyState from "@/components/EmptyState";
 import { ChatListSkeleton } from "@/components/Skeleton";
-import { canUseMira } from "@/lib/mira/data";
+import { canUseMira } from "@/lib/mira/access";
 
 type Conv = {
   type: "dm" | "group";
