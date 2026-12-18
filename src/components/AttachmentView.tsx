@@ -10,6 +10,8 @@ type Props = {
   duration?: number | null; // detik (voice)
   tone?: "out" | "in";
   caption?: string | null; // teks pesan → ditampilkan di preview foto (poin 22)
+  senderName?: string | null; // nama pengirim → header lightbox gaya WA
+  sentAt?: string | null; // waktu kirim (ISO) → header lightbox gaya WA
   onForward?: () => void; // teruskan foto dari preview (poin 22)
 };
 
@@ -18,6 +20,25 @@ function fmtSeconds(n: number): string {
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+// Waktu kirim gaya WhatsApp untuk header lightbox foto:
+// "Hari ini 14.39", "Kemarin 07.47", atau "18/12/2026 14.39".
+function fmtWhen(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const time = `${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}`;
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  const yst = new Date(now);
+  yst.setDate(now.getDate() - 1);
+  if (sameDay(d, now)) return `Hari ini ${time}`;
+  if (sameDay(d, yst)) return `Kemarin ${time}`;
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${time}`;
 }
 
 function VoicePlayer({ url, duration, tone }: { url: string; duration?: number | null; tone: "out" | "in" }) {
@@ -168,6 +189,8 @@ export default function AttachmentView({
   duration,
   tone = "in",
   caption,
+  senderName,
+  sentAt,
   onForward,
 }: Props) {
   const [big, setBig] = useState(false);
@@ -211,32 +234,39 @@ export default function AttachmentView({
         </button>
         {big && (
           <div
-            className="fixed inset-0 z-50 bg-black/90 flex flex-col"
+            className="fixed inset-0 z-50 bg-black flex flex-col"
             onClick={() => setBig(false)}
             onTouchStart={(e) => e.stopPropagation()}
           >
-            {/* Top bar */}
+            {/* Top bar — gaya WhatsApp: back + nama/waktu (kiri), aksi (kanan) */}
             <div
-              className="flex items-center gap-2 px-3 py-2 text-white"
+              className="flex items-center gap-1 px-2 py-2 text-white bg-black/30"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => setBig(false)}
-                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
-                title="Tutup"
-                aria-label="Tutup"
+                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+                title="Kembali"
+                aria-label="Kembali"
               >
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
                 </svg>
               </button>
-              <div className="flex-1 min-w-0 truncate text-sm">{name ?? "Foto"}</div>
+              <div className="flex-1 min-w-0 leading-tight">
+                <div className="text-sm font-semibold truncate">
+                  {senderName || name || "Foto"}
+                </div>
+                {fmtWhen(sentAt) && (
+                  <div className="text-[11px] text-white/70 truncate">{fmtWhen(sentAt)}</div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => downloadImage(url, name ?? "foto")}
-                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
                 title="Download"
                 aria-label="Download"
               >
@@ -253,7 +283,7 @@ export default function AttachmentView({
                     setBig(false);
                     onForward();
                   }}
-                  className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center"
+                  className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
                   title="Teruskan"
                   aria-label="Teruskan"
                 >

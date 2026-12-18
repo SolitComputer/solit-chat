@@ -356,6 +356,8 @@ export default function MessageBubble({
                 duration={msg.attachment_duration}
                 tone={mine ? "out" : "in"}
                 caption={msg.content}
+                senderName={mine ? "Anda" : (msg.sender_name ?? "")}
+                sentAt={msg.created_at}
                 onForward={onForward}
               />
             )}
