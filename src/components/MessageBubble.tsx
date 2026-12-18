@@ -204,17 +204,16 @@ export default function MessageBubble({
     if (selectMode) onToggleSelect();
   }
 
-  // ticks
+  // ticks — selalu ✓✓: abu kalau belum dibaca, biru kalau sudah dibaca.
   let tickState: "sent" | "delivered" | "read" | null = null;
   if (mine && !msg.is_deleted) {
     if (conv === "dm") {
-      tickState = msg.is_read ? "read" : "sent";
+      tickState = msg.is_read ? "read" : "delivered";
     } else {
       const others = Math.max(0, (memberCount ?? 0) - 1);
       const rc = msg.read_count ?? 0;
-      if (rc === 0) tickState = "sent";
-      else if (rc < others) tickState = "delivered";
-      else tickState = "read";
+      // Biru hanya kalau SEMUA anggota lain sudah baca; selain itu abu (✓✓).
+      tickState = others > 0 && rc >= others ? "read" : "delivered";
     }
   }
 
