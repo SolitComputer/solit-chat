@@ -11,11 +11,13 @@ import PinnedBanner from "@/components/PinnedBanner";
 import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
+import UserProfilePanel from "@/components/UserProfilePanel";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { dmTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
+import { canStillEdit } from "@/lib/editWindow";
 import { useIsTouch } from "@/lib/useIsTouch";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
@@ -48,6 +50,7 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [searchIdx, setSearchIdx] = useState(0);
 
   const [atBottom, setAtBottom] = useState(true);
+  const [showProfile, setShowProfile] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -109,13 +112,8 @@ export default function DmRoom({ userId }: { userId: string }) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
-  // Sinyal "read" + inbox ping sekarang di-fire dari dalam load() tiap kali
-  // GET /api/dm nge-mark pesan jadi read (read_changed=true). Jadi nggak cuma
-  // pas initial open — tiap pesan baru masuk ke room terbuka juga ter-sync.
-
   function roomBroadcast(event: string) {
     if (!me) return;
-    // Pakai channel room yang sudah dipegang realtimeManager (acquireTopic).
     broadcastTopic(dmTopic(me, userId), event, { by: me });
   }
 
@@ -230,8 +228,45 @@ export default function DmRoom({ userId }: { userId: string }) {
     roomBroadcast("pinned");
   }
 
+  // Bersihkan Obrolan (poin 11) — sembunyikan semua pesan lama di sisi user ini saja.
+  async function doClearChat() {
+    if (
+      !confirm(
+        "Bersihkan semua pesan di obrolan ini? Hanya hilang di perangkat kamu — lawan chat tetap punya salinannya."
+      )
+    ) {
+      return;
+    }
+    const r = await fetch("/api/conversations/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ peer_type: "dm", peer_id: userId }),
+    });
+    const d = await r.json();
+    if (d.success) {
+      setMessages([]);
+      await load();
+    }
+  }
+
   function doCopy(m: BubbleMsg) {
     const text = m.content || m.attachment_name || "";
+    if (!text) return;
+    navigator.clipboard?.writeText(text).catch(() => {});
+  }
+
+  // Salin banyak pesan sekaligus (poin 12) — gabung per baris, urut waktu kirim.
+  function doCopyMany(msgs: BubbleMsg[]) {
+    const text = msgs
+      .filter((m) => !m.is_deleted)
+      .slice()
+      .sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      )
+      .map((m) => (m.content || m.attachment_name || "").trim())
+      .filter(Boolean)
+      .join("\n");
     if (!text) return;
     navigator.clipboard?.writeText(text).catch(() => {});
   }
@@ -289,6 +324,12 @@ export default function DmRoom({ userId }: { userId: string }) {
         },
       },
       {
+        key: "clear",
+        label: "Bersihkan Obrolan",
+        danger: true,
+        onClick: doClearChat,
+      },
+      {
         key: "close",
         label: "Tutup Chat",
         onClick: () => router.push("/"),
@@ -306,7 +347,7 @@ export default function DmRoom({ userId }: { userId: string }) {
         ? { key: "unpin", label: "Lepas Pin" }
         : { key: "pin", label: "Pin" },
     ];
-    if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id) {
+    if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id && canStillEdit(msg.created_at)) {
       items.push({ key: "edit", label: "Edit" });
     }
     items.push({ key: "select", label: "Pilih" });
@@ -329,6 +370,24 @@ export default function DmRoom({ userId }: { userId: string }) {
     el.scrollIntoView({ behavior: "smooth", block: "center" });
     el.classList.add("ring-2", "ring-[color:var(--brand-600)]");
     setTimeout(() => el.classList.remove("ring-2", "ring-[color:var(--brand-600)]"), 1200);
+  }
+
+  // Loncat ke pesan pertama pada/sesudah tanggal yang dipilih (poin 16).
+  function jumpToDate(ymd: string) {
+    if (!ymd) return;
+    const toKey = (iso: string) => {
+      const d = new Date(iso);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+        d.getDate()
+      ).padStart(2, "0")}`;
+    };
+    const target =
+      messages.find((m) => toKey(m.created_at) >= ymd) ??
+      messages[messages.length - 1];
+    if (target) {
+      setSearchOpen(false);
+      jumpTo(target.id);
+    }
   }
 
   const selectedIds = Object.keys(selected).filter((k) => selected[k]);
@@ -367,8 +426,8 @@ export default function DmRoom({ userId }: { userId: string }) {
       setReplyTo(selectedMsgs[0]);
       setSelectMode(false);
       setSelected({});
-    } else if (action === "copy" && selectedMsgs.length === 1) {
-      doCopy(selectedMsgs[0]);
+    } else if (action === "copy") {
+      doCopyMany(selectedMsgs);
       setSelectMode(false);
       setSelected({});
     } else if (action === "forward") {
@@ -400,16 +459,16 @@ export default function DmRoom({ userId }: { userId: string }) {
         <MobileSelectBar
           count={selectedMsgs.length}
           canReply={selectedMsgs.length === 1}
-          canCopy={
-            selectedMsgs.length === 1 &&
-            !!(selectedMsgs[0].content || selectedMsgs[0].attachment_name)
-          }
+          canCopy={selectedMsgs.some(
+            (m) => !m.is_deleted && !!(m.content || m.attachment_name)
+          )}
           canEdit={
             !!singleSel &&
             singleSel.sender_id === me &&
             !singleSel.is_deleted &&
             !singleSel.attachment_url &&
-            !singleSel.poll_id
+            !singleSel.poll_id &&
+            canStillEdit(singleSel.created_at)
           }
           canDelete={allMine}
           pinLabel={singleSel ? selectSinglePin(singleSel) : null}
@@ -430,20 +489,28 @@ export default function DmRoom({ userId }: { userId: string }) {
               <polyline points="15 18 9 12 15 6" />
             </svg>
           </Link>
-          {other ? (
-            <Avatar
-              id={other.id}
-              name={other.name}
-              photoUrl={other.profile_photo_url ?? null}
-              size={40}
-            />
-          ) : (
-            <div className="w-10 h-10 rounded-full bg-slate-100" />
-          )}
-          <div className="flex-1 min-w-0">
-            <div className="text-[15px] font-semibold text-slate-900 truncate">{other?.name ?? "..."}</div>
-            <div className="text-[12px] text-slate-500 truncate">{other?.role ?? ""}</div>
-          </div>
+          <button
+            type="button"
+            onClick={() => other && setShowProfile(true)}
+            className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-90"
+          >
+            {other ? (
+              <Avatar
+                id={other.id}
+                name={other.name}
+                photoUrl={other.profile_photo_url ?? null}
+                size={40}
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-slate-100" />
+            )}
+            <div className="flex-1 min-w-0">
+              <div className="text-[15px] font-semibold text-slate-900 truncate">{other?.name ?? "..."}</div>
+              <div className="text-[12px] text-slate-500 truncate">
+                {other?.role ? `${other.role} · ketuk untuk info` : "ketuk untuk info"}
+              </div>
+            </div>
+          </button>
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
@@ -465,6 +532,7 @@ export default function DmRoom({ userId }: { userId: string }) {
           value={searchQ}
           total={searchHits.length}
           index={searchHits.length === 0 ? 0 : Math.min(searchIdx, searchHits.length - 1)}
+          onPickDate={jumpToDate}
           onChange={(v) => {
             setSearchQ(v);
             setSearchIdx(0);
@@ -509,6 +577,16 @@ export default function DmRoom({ userId }: { userId: string }) {
           <div className="text-xs text-slate-600 flex-1">
             {selectedIds.length} dipilih
           </div>
+          <button
+            type="button"
+            disabled={selectedIds.length === 0}
+            onClick={() =>
+              doCopyMany(selectedIds.map((id) => messageMap.get(id)).filter(Boolean) as BubbleMsg[])
+            }
+            className="text-sm text-[color:var(--brand-700)] disabled:opacity-40 font-medium"
+          >
+            Salin
+          </button>
           <button
             type="button"
             disabled={selectedIds.length === 0}
@@ -586,6 +664,7 @@ export default function DmRoom({ userId }: { userId: string }) {
                     setEditing(null);
                   }}
                   onJumpReply={jumpTo}
+                  onForward={() => openForward([m])}
                   onPollUpdate={(p) => onPollUpdate(p, m.id)}
                 />
               );
@@ -639,6 +718,16 @@ export default function DmRoom({ userId }: { userId: string }) {
             setSelectMode(false);
             setSelected({});
           }}
+        />
+      )}
+
+      {showProfile && other && (
+        <UserProfilePanel
+          userId={userId}
+          name={other.name}
+          role={other.role}
+          photoUrl={other.profile_photo_url ?? null}
+          onClose={() => setShowProfile(false)}
         />
       )}
     </div>

@@ -9,6 +9,7 @@ type Props = {
   onPrev: () => void;
   onNext: () => void;
   onClose: () => void;
+  onPickDate?: (ymd: string) => void; // loncat ke pesan tanggal tertentu (poin 16)
 };
 
 export default function InRoomSearch({
@@ -19,6 +20,7 @@ export default function InRoomSearch({
   onPrev,
   onNext,
   onClose,
+  onPickDate,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -50,6 +52,27 @@ export default function InRoomSearch({
       <div className="text-xs text-amber-800 tabular-nums min-w-[52px] text-right">
         {total === 0 ? (value ? "0 hasil" : "") : `${index + 1}/${total}`}
       </div>
+      {onPickDate && (
+        <label
+          className="relative w-7 h-7 rounded hover:bg-amber-100 flex items-center justify-center text-amber-800 cursor-pointer"
+          title="Cari per tanggal"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          <input
+            type="date"
+            onChange={(e) => {
+              if (e.target.value) onPickDate(e.target.value);
+            }}
+            className="absolute inset-0 opacity-0 cursor-pointer"
+            aria-label="Pilih tanggal"
+          />
+        </label>
+      )}
       <button
         type="button"
         onClick={onPrev}

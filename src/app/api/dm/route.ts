@@ -23,13 +23,25 @@ export const GET = withAuth(async (req, _ctx, user) => {
   if (!withId || !UUID.test(withId)) {
     return NextResponse.json({ success: false, message: "Parameter 'with' tidak valid" }, { status: 400 });
   }
-  const { data, error } = await supabaseAdmin
+  // Bersihkan Obrolan (poin 11): sembunyikan pesan sebelum cleared_at untuk user ini.
+  const { data: clr } = await supabaseAdmin
+    .from("chat_cleared")
+    .select("cleared_at")
+    .eq("user_id", user.id)
+    .eq("peer_type", "dm")
+    .eq("peer_id", withId)
+    .maybeSingle();
+  const clearedAt = (clr as any)?.cleared_at ?? null;
+
+  let msgQuery = supabaseAdmin
     .from("messages")
     .select(SELECT)
     .or(
       `and(sender_id.eq.${user.id},receiver_id.eq.${withId}),` +
         `and(sender_id.eq.${withId},receiver_id.eq.${user.id})`
-    )
+    );
+  if (clearedAt) msgQuery = msgQuery.gt("created_at", clearedAt);
+  const { data, error } = await msgQuery
     .order("created_at", { ascending: true })
     .limit(limit);
   if (error) {

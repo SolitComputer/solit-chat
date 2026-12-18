@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isAdmin } from "@/lib/isAdmin";
-
+import { EDIT_WINDOW_MS } from "@/lib/editWindow";
 export const runtime = "nodejs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -10,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function loadMessage(id: string) {
   const { data } = await supabaseAdmin
     .from("messages")
-    .select("id, sender_id, receiver_id, content, pinned_at, is_deleted, attachment_url")
+    .select("id, sender_id, receiver_id, content, pinned_at, is_deleted, attachment_url, created_at")
     .eq("id", id)
     .maybeSingle();
   return data;
@@ -58,6 +58,12 @@ export const PATCH = withAuth(async (req, ctx, user) => {
     if (msg.attachment_url) {
       return NextResponse.json(
         { success: false, message: "Pesan dengan lampiran tidak bisa diedit" },
+        { status: 400 }
+      );
+    }
+    if (Date.now() - new Date(msg.created_at).getTime() > EDIT_WINDOW_MS) {
+      return NextResponse.json(
+        { success: false, message: "Pesan hanya bisa diedit dalam 2 jam setelah dikirim" },
         { status: 400 }
       );
     }

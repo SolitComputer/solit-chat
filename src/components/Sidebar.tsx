@@ -17,6 +17,7 @@ type Conv = {
   type: "dm" | "group";
   id: string;
   name: string;
+  avatar_url?: string | null;
   profile_photo_url?: string | null;
   last_message: string;
   last_time: string | null;
@@ -656,7 +657,7 @@ export default function Sidebar() {
                   <Avatar
                     id={c.type === "dm" ? c.id : `group:${c.id}`}
                     name={c.name}
-                    photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : null}
+                    photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
                     size={52}
                     shape={c.type === "group" ? "square" : "circle"}
                   />
@@ -990,7 +991,7 @@ export default function Sidebar() {
             </div>
           </div>
 
-          {/* Bottom nav juga tampil di halaman profil */}
+          {/* Bottom nav di halaman profil — biar bisa pindah tab langsung */}
           {bottomNavBar}
         </div>
       )}

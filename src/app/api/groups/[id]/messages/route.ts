@@ -64,10 +64,22 @@ export const GET = withAuth(async (req, ctx, user) => {
   const { searchParams } = new URL(req.url);
   const limit = Math.min(parseInt(searchParams.get("limit") ?? "200"), 500);
 
-  const { data: msgs, error } = await supabaseAdmin
+  // Bersihkan Obrolan (poin 11): sembunyikan pesan sebelum cleared_at untuk user ini.
+  const { data: clr } = await supabaseAdmin
+    .from("chat_cleared")
+    .select("cleared_at")
+    .eq("user_id", user.id)
+    .eq("peer_type", "group")
+    .eq("peer_id", id)
+    .maybeSingle();
+  const clearedAt = (clr as any)?.cleared_at ?? null;
+
+  let msgQuery = supabaseAdmin
     .from("group_messages")
     .select(SELECT)
-    .eq("group_id", id)
+    .eq("group_id", id);
+  if (clearedAt) msgQuery = msgQuery.gt("created_at", clearedAt);
+  const { data: msgs, error } = await msgQuery
     .order("created_at", { ascending: true })
     .limit(limit);
   if (error) {

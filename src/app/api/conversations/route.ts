@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { CHAT_BUCKET } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
@@ -56,6 +57,21 @@ export const GET = withAuth(async (req, _ctx, user) => {
     });
   });
 
+  // Penanda "bersihkan obrolan" per-user (poin 11) — sembunyikan pesan lama dari
+  // preview & hitungan unread.
+  const { data: cleared } = await supabaseAdmin
+    .from("chat_cleared")
+    .select("peer_type, peer_id, cleared_at")
+    .eq("user_id", user.id);
+  const clearedMap = new Map<string, string>();
+  (cleared ?? []).forEach((c: any) =>
+    clearedMap.set(`${c.peer_type}:${c.peer_id}`, c.cleared_at)
+  );
+  const isCleared = (key: string, createdAt: string): boolean => {
+    const t = clearedMap.get(key);
+    return !!t && new Date(createdAt) <= new Date(t);
+  };
+
   // DM
   const { data: dmRows, error: dmErr } = await supabaseAdmin
     .from("messages")
@@ -73,6 +89,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
   for (const m of dmRows ?? []) {
     const other = m.sender_id === user.id ? m.receiver_id : m.sender_id;
     if (!other) continue;
+    if (isCleared(`dm:${other}`, m.created_at)) continue; // disembunyikan oleh "bersihkan obrolan"
     const slot = dmByOther.get(other);
     if (!slot) {
       dmByOther.set(other, {
@@ -135,6 +152,28 @@ export const GET = withAuth(async (req, _ctx, user) => {
   if (myGroups.length > 0) {
     const gids = myGroups.map((g: any) => g.id);
 
+    // Path foto grup → signed URL 1 jam (poin 2, biar tampil di daftar chat).
+    const avatarPaths = myGroups
+      .map((g: any) => g.avatar_url)
+      .filter(
+        (u: any): u is string =>
+          typeof u === "string" && u.length > 0 && !/^https?:\/\//i.test(u)
+      );
+    const avatarMap = new Map<string, string>();
+    if (avatarPaths.length > 0) {
+      const { data: signed } = await supabaseAdmin.storage
+        .from(CHAT_BUCKET)
+        .createSignedUrls(Array.from(new Set(avatarPaths)), 3600);
+      (signed ?? []).forEach((s: any) => {
+        if (s?.path && s?.signedUrl) avatarMap.set(s.path, s.signedUrl);
+      });
+    }
+    const resolveAvatar = (u: string | null): string | null => {
+      if (!u) return null;
+      if (/^https?:\/\//i.test(u)) return u;
+      return avatarMap.get(u) ?? null;
+    };
+
     const { data: lastReads } = await supabaseAdmin
       .from("chat_group_last_read")
       .select("group_id, last_read_at")
@@ -154,12 +193,14 @@ export const GET = withAuth(async (req, _ctx, user) => {
 
     const lastPerGroup = new Map<string, any>();
     for (const m of allMsgs ?? []) {
+      if (isCleared(`group:${m.group_id}`, m.created_at)) continue;
       if (!lastPerGroup.has(m.group_id)) lastPerGroup.set(m.group_id, m);
     }
 
     const unreadPerGroup = new Map<string, number>();
     for (const m of allMsgs ?? []) {
       if (m.sender_id === user.id) continue;
+      if (isCleared(`group:${m.group_id}`, m.created_at)) continue;
       const lr = lastReadMap.get(m.group_id);
       if (!lr || new Date(m.created_at) > new Date(lr)) {
         unreadPerGroup.set(m.group_id, (unreadPerGroup.get(m.group_id) ?? 0) + 1);
@@ -173,7 +214,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
         type: "group",
         id: g.id,
         name: g.name,
-        avatar_url: g.avatar_url ?? null,
+        avatar_url: resolveAvatar(g.avatar_url ?? null),
         last_message: last ? previewFrom(last) : "",
         last_time: last ? last.created_at : g.created_at,
         unread_count: unreadPerGroup.get(g.id) ?? 0,
