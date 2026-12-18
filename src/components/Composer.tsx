@@ -83,9 +83,17 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const textRef = useRef<HTMLTextAreaElement>(null);
 
   const isTouch = useIsTouch();
-  // Di HP keyboard JANGAN naik otomatis — user harus tap input dulu.
+  // Di HP keyboard JANGAN naik otomatis pas buka chat — user harus tap input dulu.
+  // Cek sentuh LANGSUNG saat dipanggil (bukan state isTouch yang bisa telat ke-set
+  // di render pertama → keyboard sempat naik sebelum touch kedeteksi).
   const focusDesktop = () => {
-    if (!isTouch) textRef.current?.focus();
+    if (typeof window === "undefined") return;
+    const isTouchDevice =
+      "ontouchstart" in window ||
+      (navigator.maxTouchPoints ?? 0) > 0 ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches);
+    if (!isTouchDevice) textRef.current?.focus();
   };
 
   // Enter edit mode → pre-fill text (edit tetap fokus biar langsung bisa ngetik,
