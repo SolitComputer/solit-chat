@@ -16,6 +16,27 @@ type Props = {
   onSendReply?: (text: string) => void | Promise<void>; // balas foto dari dalam lightbox (ala WA)
 };
 
+// Deteksi media berdasarkan type field (string pendek "image"/"gif"/"video",
+// atau MIME lengkap "image/jpeg") DAN ekstensi file. Ini bikin foto/video lama
+// yang tersimpan dengan attachment_type nyeleneh (null/MIME) tetep kedeteksi
+// sebagai gambar/video, bukan jatuh ke fallback link download.
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|bmp|avif|svg|tiff?)$/i;
+const GIF_EXT_RE = /\.gif$/i;
+const VIDEO_EXT_RE = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|3g2)$/i;
+
+function isImageLike(type?: string | null, name?: string | null): boolean {
+  if (type === "image" || type === "gif") return true;
+  if (typeof type === "string" && type.toLowerCase().startsWith("image/")) return true;
+  if (name && (IMAGE_EXT_RE.test(name) || GIF_EXT_RE.test(name))) return true;
+  return false;
+}
+function isVideoLike(type?: string | null, name?: string | null): boolean {
+  if (type === "video") return true;
+  if (typeof type === "string" && type.toLowerCase().startsWith("video/")) return true;
+  if (name && VIDEO_EXT_RE.test(name)) return true;
+  return false;
+}
+
 function fmtSeconds(n: number): string {
   const s = Math.max(0, Math.floor(n));
   const m = Math.floor(s / 60);
@@ -235,7 +256,7 @@ export default function AttachmentView({
     return <VoicePlayer url={url} duration={duration} tone={tone} />;
   }
 
-  if (type === "image" || type === "gif") {
+  if (isImageLike(type, name)) {
     return (
       <>
         <button
@@ -375,7 +396,7 @@ export default function AttachmentView({
     );
   }
 
-  if (type === "video") {
+  if (isVideoLike(type, name)) {
     return (
       <div className="-mx-1 -mt-1 mb-1 rounded-lg overflow-hidden ring-1 ring-black/10 bg-black">
         <video src={url} controls preload="metadata" className="max-h-72 w-auto max-w-full block" />
