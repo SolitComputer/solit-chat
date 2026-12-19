@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
+import { useIsTouch } from "@/lib/useIsTouch";
 
 type MediaItem = {
   id: string;
@@ -22,6 +23,7 @@ type Props = {
 
 export default function UserProfilePanel({ userId, name, role, photoUrl, onClose }: Props) {
   const router = useRouter();
+  const isTouch = useIsTouch();
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [groups, setGroups] = useState<CommonGroup[]>([]);
   const [bigItem, setBigItem] = useState<MediaItem | null>(null);
@@ -43,18 +45,41 @@ export default function UserProfilePanel({ userId, name, role, photoUrl, onClose
 
   return (
     <div
-      className="fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4"
-      onClick={onClose}
+      className={
+        isTouch
+          ? "fixed inset-0 z-40 bg-white flex flex-col"
+          : "fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4"
+      }
+      onClick={isTouch ? undefined : onClose}
     >
       <div
-        className="bg-white rounded-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+        className={
+          isTouch
+            ? "bg-white w-full h-full flex flex-col overflow-hidden"
+            : "bg-white rounded-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+        }
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-[#0e7490] text-white px-4 py-3 flex items-center justify-between">
-          <div className="font-medium">Info Kontak</div>
-          <button type="button" onClick={onClose} className="text-white/90 hover:text-white">
-            ✕
-          </button>
+        <div className="bg-[#0e7490] text-white px-4 py-3 flex items-center gap-3">
+          {isTouch && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="-ml-1 text-white/90 hover:text-white"
+              aria-label="Kembali"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+            </button>
+          )}
+          <div className="font-medium flex-1">Info Kontak</div>
+          {!isTouch && (
+            <button type="button" onClick={onClose} className="text-white/90 hover:text-white">
+              ✕
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto">

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { formatTime, formatDateSeparator } from "@/lib/format";
+import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
 
 type MiraMsg = {
   id: string;
@@ -94,8 +95,12 @@ export default function MiraRoom() {
   const [loading, setLoading] = useState(true);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -115,36 +120,68 @@ export default function MiraRoom() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
-  async function send() {
-    const body = input.trim();
-    if (!body || sending) return;
+  function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0] ?? null;
+    e.target.value = "";
+    if (!f || !f.type.startsWith("image/")) return;
+    setFile(f);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(URL.createObjectURL(f));
+  }
+
+  function clearFile() {
+    setFile(null);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+  }
+
+  async function send(textOverride?: string) {
+    const body = (textOverride ?? input).trim();
+    if ((!body && !file) || sending || uploading) return;
+
+    // Upload gambar dulu (kalau ada) — endpoint sama dengan DM.
+    let imagePayload: { path: string; name: string; content_type: string } | null = null;
+    if (file) {
+      setUploading(true);
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const up = await fetch("/api/upload", { method: "POST", body: fd });
+        const ud = await up.json();
+        if (!ud.success) {
+          setUploading(false);
+          return;
+        }
+        imagePayload = { path: ud.path, name: ud.name, content_type: ud.content_type };
+      } catch {
+        setUploading(false);
+        return;
+      }
+      setUploading(false);
+    }
+
     setSending(true);
-    setInput("");
-    // Optimistic — append user msg
+    if (textOverride === undefined) setInput("");
+    clearFile();
+
     const now = new Date().toISOString();
     setMessages((prev) => [
       ...prev,
       {
         id: `optimistic-${Date.now()}`,
         role: "user",
-        content: body,
+        content: body || "📷 Gambar",
         metadata: null,
         created_at: now,
       },
     ]);
     try {
-      const r = await fetch("/api/mira/messages", {
+      await fetch("/api/mira/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({ body, image: imagePayload }),
       });
-      const d = await r.json();
-      if (d.success && Array.isArray(d.messages)) {
-        // Refetch utk konsisten (pending metadata dll)
-        await load();
-      } else {
-        await load();
-      }
+      await load();
     } catch {
       await load();
     } finally {
@@ -171,6 +208,11 @@ export default function MiraRoom() {
       last.items.push(m);
     }
   }
+
+  // Tombol hanya tampil di pesan terakhir, dan hanya kalau itu dari Mira.
+  // Tombol di pesan lama otomatis hilang supaya tidak diklik ulang.
+  const lastMsg = messages[messages.length - 1];
+  const activeOptionsId = lastMsg && lastMsg.role === "assistant" ? lastMsg.id : null;
 
   return (
     <div className="flex flex-col h-full bg-[color:var(--surface-app)]">
@@ -234,6 +276,11 @@ export default function MiraRoom() {
                   const mine = m.role === "user";
                   const prev = g.items[i - 1];
                   const consecutive = prev && prev.role === m.role;
+                  const parsed = mine
+                    ? { text: m.content, options: [] as MiraOption[] }
+                    : parseMiraOptions(m.content);
+                  const showOptions =
+                    m.id === activeOptionsId && parsed.options.length > 0 && !sending;
                   return (
                     <div
                       key={m.id}
@@ -251,13 +298,37 @@ export default function MiraRoom() {
                               ? "18px 6px 18px 18px"
                               : "18px 18px 6px 18px"
                             : consecutive
-                            ? "6px 18px 18px 18px"
-                            : "18px 18px 18px 6px",
+                              ? "6px 18px 18px 18px"
+                              : "18px 18px 18px 6px",
                         }}
                       >
-                        <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
-                          {renderContent(m.content)}
-                        </div>
+                        {m.metadata?.image_url && (
+                          <img
+                            src={m.metadata.image_url}
+                            alt=""
+                            className="mb-1.5 max-w-full max-h-64 rounded-lg object-cover"
+                          />
+                        )}
+                        {parsed.text && (
+                          <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
+                            {renderContent(parsed.text)}
+                          </div>
+                        )}
+                        {showOptions && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {parsed.options.map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => send(opt.value)}
+                                disabled={sending}
+                                className="rounded-full border border-[color:var(--brand-600)] bg-white px-3 py-1 text-[13px] font-medium text-[color:var(--brand-700)] hover:bg-[color:var(--brand-50)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <div className={`text-[10.5px] mt-1 text-right ${mine ? "text-white/80" : "text-slate-500"}`}>
                           {formatTime(m.created_at)}
                         </div>
@@ -286,7 +357,38 @@ export default function MiraRoom() {
 
       {/* Composer */}
       <div className="bg-white border-t border-[color:var(--border-default)] px-3 md:px-4 py-2.5 shrink-0">
+        {file && (
+          <div className="mb-2 flex items-center gap-2 bg-[color:var(--surface-sunken)] rounded-xl p-2">
+            {previewUrl && (
+              <img src={previewUrl} alt="" className="w-14 h-14 rounded-md object-cover" />
+            )}
+            <span className="flex-1 min-w-0 truncate text-[13px] text-slate-600">
+              {file.name}
+            </span>
+            <button
+              type="button"
+              onClick={clearFile}
+              className="px-2 text-slate-400 hover:text-red-500"
+              title="Batal"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFileChosen} />
         <div className="flex items-end gap-2">
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={sending || uploading}
+            className="w-11 h-11 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition"
+            title="Lampirkan gambar"
+            aria-label="Lampirkan gambar"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66L9.42 17.4a2 2 0 01-2.83-2.83l8.49-8.49" />
+            </svg>
+          </button>
           <div className="flex-1 bg-[color:var(--surface-sunken)] rounded-[22px] focus-within:bg-white focus-within:ring-2 focus-within:ring-[color:var(--ring-brand)] transition-colors">
             <textarea
               ref={textRef}
@@ -302,8 +404,8 @@ export default function MiraRoom() {
           </div>
           <button
             type="button"
-            onClick={send}
-            disabled={!input.trim() || sending}
+            onClick={() => send()}
+            disabled={(!input.trim() && !file) || sending || uploading}
             className="w-11 h-11 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 text-white shadow-sm flex items-center justify-center transition"
             title="Kirim"
             aria-label="Kirim"

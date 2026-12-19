@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { withAuth, type AuthUser } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { CHAT_BUCKET } from "@/lib/storage";
 import { sendPushToUsers } from "@/lib/push";
 import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
@@ -39,6 +40,19 @@ const SELECT_MSG =
 function rupiah(n: number | null | undefined): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "Rp —";
   return "Rp " + Math.round(n).toLocaleString("id-ID");
+}
+
+function toWIB(iso: string): string {
+  return (
+    new Intl.DateTimeFormat("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso)) + " WIB"
+  );
 }
 
 function parseNominal(s: string): number | null {
@@ -83,7 +97,7 @@ function looksLikePengajuan(text: string): boolean {
 function looksLikeConfirmYes(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (t.length === 0 || t.length > 40) return false;
-  return /^(ya|iya|benar|betul|betu|yoi|ok(e|ey|elah)?|yup|yes|lanjut|setuju|siap|yoih|y|sip)\b[\s.!,]*$/.test(t);
+  return /^(ya|iya|benar|betul|betu|yoi|ok(e|ey|elah)?|yup|yes|lanjut|setuju|siap|yoih|y|sip)\b(,?\s+ajukan)?[\s.!,]*$/.test(t);
 }
 
 // Detect permintaan Laporan Keuangan Mingguan — frase longgar di Bahasa Indonesia.
@@ -112,7 +126,7 @@ function looksLikeConfirmNo(text: string): boolean {
 
 // ADMIN approval regex (deterministik, BUKAN AI)
 const RE_SETUJU = /^SETUJU\s+([A-Za-z0-9-]{6,})\s*$/i;
-const RE_TOLAK  = /^TOLAK\s+([A-Za-z0-9-]{6,})(?:\s+(.+))?\s*$/i;
+const RE_TOLAK = /^TOLAK\s+([A-Za-z0-9-]{6,})(?:\s+(.+))?\s*$/i;
 
 async function insertMsg(
   userId: string,
@@ -201,7 +215,28 @@ export const GET = withAuth(async (req, _ctx, user) => {
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
-  return NextResponse.json({ success: true, messages: data ?? [] });
+  const msgs = (data ?? []) as any[];
+  const imgPaths = Array.from(
+    new Set(
+      msgs
+        .map((m) => m?.metadata?.image_path)
+        .filter((p): p is string => typeof p === "string" && p.length > 0)
+    )
+  );
+  if (imgPaths.length > 0) {
+    const { data: signed } = await supabaseAdmin.storage
+      .from(CHAT_BUCKET)
+      .createSignedUrls(imgPaths, 3600);
+    const map = new Map<string, string>();
+    (signed ?? []).forEach((s) => {
+      if (s?.path && s?.signedUrl) map.set(s.path, s.signedUrl);
+    });
+    for (const m of msgs) {
+      const p = m?.metadata?.image_path;
+      if (p && map.has(p)) m.metadata = { ...m.metadata, image_url: map.get(p) };
+    }
+  }
+  return NextResponse.json({ success: true, messages: msgs });
 });
 
 // ---------- POST ----------
@@ -216,7 +251,22 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: false, message: "Body tidak valid" }, { status: 400 });
   }
   const raw = typeof body?.body === "string" ? body.body.trim() : "";
-  if (!raw) {
+  // Gambar opsional. path WAJIB diawali "<user.id>/" — cegah user baca file
+  // upload milik orang lain lewat path tebakan (upload route simpan di folder user.id).
+  const image =
+    body?.image &&
+      typeof body.image.path === "string" &&
+      body.image.path.startsWith(`${user.id}/`)
+      ? {
+        path: body.image.path as string,
+        name: typeof body.image.name === "string" ? body.image.name : null,
+        content_type:
+          typeof body.image.content_type === "string"
+            ? body.image.content_type
+            : "image/jpeg",
+      }
+      : null;
+  if (!raw && !image) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
   }
   if (raw.length > 4000) {
@@ -224,12 +274,19 @@ export const POST = withAuth(async (req, _ctx, user) => {
   }
 
   // Simpan pesan user dulu (audit trail)
-  const userMsg = await insertMsg(user.id, "user", raw);
+  const userMsg = await insertMsg(
+    user.id,
+    "user",
+    raw,
+    image
+      ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
+      : null
+  );
 
   // ---------- (C) APPROVAL — ADMIN ONLY, DETERMINISTIC REGEX ----------
   const mSetuju = raw.match(RE_SETUJU);
-  const mTolak  = raw.match(RE_TOLAK);
-  if ((mSetuju || mTolak) && canApprove(user.roles)) {
+  const mTolak = raw.match(RE_TOLAK);
+  if (!image && (mSetuju || mTolak) && canApprove(user.roles)) {
     const decId = (mSetuju ? mSetuju[1] : mTolak![1]).trim();
     const alasanManual = mTolak ? (mTolak[2] ?? "").trim() : "";
     const action: "approve" | "reject" = mSetuju ? "approve" : "reject";
@@ -330,7 +387,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
       title: "Mira",
       body: pemohonMsg.slice(0, 180),
       data: { type: "mira_decision", decision_id: decId },
-    }).catch(() => {});
+    }).catch(() => { });
 
     // Kalau approved juga notify PURCHASING
     if (action === "approve") {
@@ -345,7 +402,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
           title: "Mira",
           body: purchMsg.slice(0, 180),
           data: { type: "mira_ready_disburse", decision_id: decId },
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }
 
@@ -397,7 +454,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
   const pending = await getPendingPengajuan(user.id);
-  if (pending && looksLikeConfirmYes(raw)) {
+  if (!image && pending && looksLikeConfirmYes(raw)) {
     await clearPendingPengajuan(pending.msgId);
 
     // Tahap 1: INSERT baris fund_requests di POS (status default "Menunggu").
@@ -455,7 +512,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
           rejected_by_id: "MIRA_AI",
           rejected_by_name: "Mira (AI CFO)",
           rejected_at: new Date().toISOString(),
-          rejection_reason: (res.alasan || []).join("; ").slice(0, 500),
+          rejection_reason: res.pesanPemohon.slice(0, 500),
         })
         .eq("id", fr.id)
         .eq("is_executed", false)
@@ -467,41 +524,13 @@ export const POST = withAuth(async (req, _ctx, user) => {
       ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
       : "";
 
-    // Pengaman server-side: pemohon non-canSeeKas jangan lihat angka kas/saldo.
-    // Buang baris alasan yang menyebut "kas" atau "saldo" (case-insensitive) —
-    // walau LLM bocor, angka tetap nggak lolos ke user.
-    const safeAlasan = canSeeKas(user)
-      ? res.alasan
-      : (res.alasan || []).filter((a) => !/\b(kas|saldo)\b/i.test(a));
-    const alasanBullets = (safeAlasan.length > 0
-      ? safeAlasan
-      : ["Keputusan diambil berdasarkan aturan internal."]
-    ).join("\n- ");
-
-    let replyText = "";
-    if (res.zona === "hijau") {
-      replyText =
-        `✅ DISETUJUI (otomatis).\n` +
-        `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}".\n\n` +
-        `Alasan:\n- ${alasanBullets}\n\n` +
-        `Catatan: ini OTORISASI, bukan pencairan. Purchasing akan mencairkan secara manual.\n` +
-        `ID keputusan: ${res.decisionId}` +
-        frFailedNote;
-    } else if (res.zona === "merah") {
-      replyText =
-        `❌ DITOLAK.\n` +
-        `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}".\n\n` +
-        `Alasan:\n- ${alasanBullets}\n\n` +
-        `ID keputusan: ${res.decisionId}` +
-        frFailedNote;
-    } else {
-      replyText =
-        `🟡 DITERUSKAN KE ADMIN.\n` +
-        `Pengajuan ${rupiah(pending.data.nominal)} untuk "${pending.data.kategori}" — "${pending.data.keperluan}" perlu review manusia.\n\n` +
-        `Catatan Mira:\n- ${alasanBullets}\n\n` +
-        `ID keputusan: ${res.decisionId}` +
-        frFailedNote;
-    }
+    // Pemohon hanya melihat pesan natural (pesanPemohon), yang sudah difilter
+    // dari aturan internal & angka kas di decide.ts. Alasan detail berisi angka
+    // batas tetap tersimpan di ai_cfo_decisions + audit log, dan dikirim ke Admin.
+    const replyText =
+      res.pesanPemohon +
+      frFailedNote +
+      "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
     const reply = await insertMsg(user.id, "assistant", replyText, {
       decision_id: res.decisionId,
       fund_request_id: fr?.id ?? null,
@@ -510,7 +539,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
     // Notifikasi lanjutan
     if (res.status === "acc_by_ai") {
       const purchIds = await getUserIdsByRole("PURCHASING");
-      const purchMsg = `Pengajuan ${rupiah(pending.data.nominal)} (${pending.data.kategori}) dari ${user.name} untuk "${pending.data.keperluan}" DISETUJUI Mira — siap dicairkan manual.\n\nID: ${res.decisionId}`;
+      const purchMsg = `Pengajuan ${rupiah(pending.data.nominal)} (${pending.data.kategori}) dari ${user.name} untuk "${pending.data.keperluan}" sudah disetujui Mira dan siap dicairkan.`;
       for (const uid of purchIds) {
         if (uid === user.id) continue;
         await sendMiraMessageTo(uid, purchMsg, { decision_id: res.decisionId });
@@ -520,7 +549,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
           title: "Mira",
           body: purchMsg.slice(0, 180),
           data: { type: "mira_ready_disburse", decision_id: res.decisionId },
-        }).catch(() => {});
+        }).catch(() => { });
       }
     } else if (res.status === "pending_human") {
       const adminIds = await getUserIdsByRole("ADMIN");
@@ -530,10 +559,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         `Pengajuan: ${rupiah(pending.data.nominal)} — ${pending.data.kategori}\n` +
         `Keperluan: ${pending.data.keperluan}\n\n` +
         `Analisa Mira:\n- ${res.alasan.join("\n- ")}\n\n` +
-        `Rekomendasi: review manual.\n\n` +
-        `Balas di chat Mira:\n` +
-        `• \`SETUJU ${res.decisionId}\` untuk menyetujui\n` +
-        `• \`TOLAK ${res.decisionId} <alasan>\` untuk menolak`;
+        `Tekan tombol di bawah, atau ketik \`TOLAK ${res.decisionId} <alasan>\` kalau mau menolak dengan alasan.\n` +
+        `<pilihan>\nSetujui | SETUJU ${res.decisionId}\nTolak | TOLAK ${res.decisionId}\n</pilihan>`;
       for (const uid of adminIds) {
         if (uid === user.id) continue;
         await sendMiraMessageTo(uid, adminMsg, { decision_id: res.decisionId });
@@ -543,14 +570,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
           title: "Mira",
           body: `Pengajuan ${rupiah(pending.data.nominal)} dari ${user.name} butuh review.`,
           data: { type: "mira_escalate", decision_id: res.decisionId },
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }
 
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
-  if (pending && looksLikeConfirmNo(raw)) {
+  if (!image && pending && looksLikeConfirmNo(raw)) {
     await clearPendingPengajuan(pending.msgId);
     const reply = await insertMsg(
       user.id,
@@ -562,7 +589,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.1) PENGAJUAN BARU ----------
   const nominalGuess = parseNominal(raw);
-  if (looksLikePengajuan(raw) || nominalGuess !== null) {
+  if (!image && (looksLikePengajuan(raw) || nominalGuess !== null)) {
     // Ekstrak {nominal, kategori, keperluan} via Claude (JSON)
     const extracted = await extractPengajuanFields(raw, user);
     if (!extracted.nominal || !extracted.kategori || !extracted.keperluan) {
@@ -572,7 +599,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
       if (!extracted.kategori) missing.push("kategori (contoh: ATK / Bensin / Service)");
       if (!extracted.keperluan) missing.push("keperluan (dipakai buat apa)");
       const askText =
-        `Boleh dilengkapi dulu ya:\n- ${missing.join("\n- ")}\n\nKetik dalam satu pesan, misal: "Ajukan Rp 300.000 kategori ATK untuk beli kertas & tinta printer."`;
+        missing.length === 3
+          ? `Boleh. Mau ajukan berapa, dan dananya untuk keperluan apa?`
+          : `Siap, tinggal dilengkapi ${missing.join(" dan ")} ya.`;
       const reply = await insertMsg(user.id, "assistant", askText);
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
@@ -581,7 +610,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
       kategori: extracted.kategori,
       keperluan: extracted.keperluan,
     };
-    const confirmText = `Konfirmasi dulu ya — ajukan **${rupiah(pengajuan.nominal)}** untuk **${pengajuan.kategori}**, keperluan: "${pengajuan.keperluan}" — benar?\n\n(Balas "ya" untuk lanjut, "batal" untuk batal.)`;
+    const confirmText = `Saya catat ya: **${rupiah(pengajuan.nominal)}** untuk ${pengajuan.keperluan} (${pengajuan.kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
     const reply = await insertMsg(user.id, "assistant", confirmText, {
       pending_pengajuan: pengajuan,
     });
@@ -623,9 +652,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
     const financeGuard = seeKas
       ? ""
       : "\n\n# GUARD VISIBILITAS KAS\n" +
-        "User ini TIDAK berhak lihat angka saldo kas / total pengeluaran / laporan keuangan. " +
-        "Kalau dia menanyakannya, tolak dengan sopan dan arahkan ke role yang berwenang. " +
-        "User tetap boleh mengajukan dana.";
+      "User ini TIDAK berhak lihat angka saldo kas / total pengeluaran / laporan keuangan. " +
+      "Kalau dia menanyakannya, tolak dengan sopan dan arahkan ke role yang berwenang. " +
+      "User tetap boleh mengajukan dana.";
 
     const sysWithCtx =
       sys +
@@ -633,19 +662,57 @@ export const POST = withAuth(async (req, _ctx, user) => {
       "\n\n# KONTEKS SISTEM (TEPERCAYA)\n" +
       JSON.stringify({
         pemohon: { id: user.id, nama: user.name, role: user.role, roles: user.roles },
-        kas, // null untuk non-keuangan — angka tidak pernah dikirim ke LLM
+        // null untuk non-keuangan — angka tidak pernah dikirim ke LLM
+        kas: kas ? { kas: kas.kas, per: toWIB(kas.asOf) } : null,
         histori_pengajuan: histori.slice(0, 5),
-        config: vars,
-        waktu_sekarang: new Date().toISOString(),
+        // config (angka batas) SENGAJA tidak dikirim: mode chat tidak perlu tahu,
+        // jadi tidak mungkin membocorkannya. Keputusan tetap di decide.ts.
+        waktu_sekarang: toWIB(new Date().toISOString()),
       });
 
     const messages = history
       .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({ role: m.role as "user" | "assistant", content: String(m.content ?? "") }));
+      .map((m) => {
+        const text = String(m.content ?? "").trim();
+        // API Claude menolak pesan ber-content kosong. Pesan lama yang isinya
+        // hanya gambar tersimpan dengan teks "" → beri placeholder agar valid.
+        return {
+          role: m.role as "user" | "assistant",
+          content: text.length > 0 ? text : "(mengirim gambar)",
+        };
+      });
+
+    // Turn ini ada gambar → unduh byte-nya dari storage, ubah base64, dan tempel
+    // sebagai blok image di pesan user TERAKHIR. Hanya gambar turn ini yang dikirim;
+    // gambar lama di history tidak ikut (hemat token).
+    if (image) {
+      try {
+        const { data: blob } = await supabaseAdmin.storage
+          .from(CHAT_BUCKET)
+          .download(image.path);
+        if (blob) {
+          const b64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
+          const mt = /^image\/(jpeg|png|gif|webp)$/.test(image.content_type)
+            ? image.content_type
+            : "image/jpeg";
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].role === "user") {
+              (messages[i] as any).content = [
+                { type: "image", source: { type: "base64", media_type: mt, data: b64 } },
+                { type: "text", text: raw || "Tolong lihat dan analisa gambar ini." },
+              ];
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        console.error("[mira] gagal baca gambar:", e);
+      }
+    }
 
     const resp = await anthropic.messages.create({
       model,
-      max_tokens: 800,
+      max_tokens: 2000,
       system: sysWithCtx,
       messages,
     });

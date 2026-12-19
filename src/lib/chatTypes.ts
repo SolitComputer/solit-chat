@@ -33,3 +33,27 @@ export type BubbleMsg = {
 };
 
 export type ConvKind = "dm" | "group";
+
+// Pesan media (voice/foto/video/gif) — tidak bisa disalin sebagai teks (poin 5).
+export function isMediaMsg(
+  m: Pick<BubbleMsg, "attachment_url" | "attachment_type">
+): boolean {
+  if (!m.attachment_url) return false;
+  const t = (m.attachment_type ?? "").toLowerCase();
+  return (
+    t === "voice" ||
+    t === "image" ||
+    t === "video" ||
+    t === "gif" ||
+    t.startsWith("image/") ||
+    t.startsWith("video/") ||
+    t.startsWith("audio/")
+  );
+}
+
+// Boleh "Salin": bukan media, belum dihapus, dan ada teks/nama lampiran.
+export function canCopyMsg(m: BubbleMsg): boolean {
+  if (m.is_deleted) return false;
+  if (isMediaMsg(m)) return false;
+  return !!(m.content || m.attachment_name);
+}

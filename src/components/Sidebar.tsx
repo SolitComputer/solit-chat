@@ -10,11 +10,12 @@ import { acquireTopic } from "@/lib/realtimeManager";
 import { formatConvTime } from "@/lib/format";
 import NewChatModal from "@/components/NewChatModal";
 import NewGroupModal from "@/components/NewGroupModal";
+import NotifSoundModal from "@/components/NotifSoundModal";
 import EmptyState from "@/components/EmptyState";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
-
+// a
 type Conv = {
   type: "dm" | "group";
   id: string;
@@ -46,6 +47,7 @@ export default function Sidebar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showNotifSound, setShowNotifSound] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -593,6 +595,16 @@ export default function Sidebar() {
                     className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
                   >
                     Grup Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShowNotifSound(true);
+                    }}
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
+                  >
+                    Nada Notifikasi
                   </button>
                   <button
                     type="button"
@@ -1160,6 +1172,10 @@ export default function Sidebar() {
             router.push(`/group/${gid}`);
           }}
         />
+      )}
+
+      {showNotifSound && (
+        <NotifSoundModal onClose={() => setShowNotifSound(false)} />
       )}
 
       {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) */}

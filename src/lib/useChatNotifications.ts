@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { getNotifSound, playNotifSound } from "./notifSound";
 
 type NotifConv = {
   type: "dm" | "group";
@@ -91,18 +92,7 @@ function playPing(ref: MutableRefObject<AudioContext | null>) {
     if (!ref.current) ref.current = new AC();
     const ctx = ref.current;
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.connect(g);
-    g.connect(ctx.destination);
-    o.type = "sine";
-    o.frequency.setValueAtTime(880, ctx.currentTime);
-    o.frequency.setValueAtTime(1175, ctx.currentTime + 0.12);
-    g.gain.setValueAtTime(0.0001, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
-    o.start();
-    o.stop(ctx.currentTime + 0.35);
+    playNotifSound(ctx, getNotifSound()); // nada sesuai pilihan user (poin 6)
   } catch { /* noop */ }
 }
 
@@ -116,7 +106,8 @@ function showNotif(
     if (Notification.permission !== "granted") return;
     const n = new Notification(c.name, {
       body: c.last_message || "Pesan baru",
-      tag: `${c.type}:${c.id}`,
+      // Tag unik per notif → tiap pesan muncul sendiri, tidak saling menimpa (poin 7).
+      tag: `${c.type}:${c.id}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
       silent: true, // bunyi kita handle sendiri lewat playPing
     });
     n.onclick = () => {
