@@ -211,7 +211,7 @@ export async function decidePengajuan(
   }
 
   // --- Hard rule 4: pemohon role approver / conflict ---
-  if (isConflictRole(user.roles)) {
+  if (isConflictRole([user.role, ...(user.roles ?? [])])) {
     if (zona === "hijau") {
       alasan.push("Pemohon punya role approver — potensi konflik kepentingan.");
       zona = "kuning";

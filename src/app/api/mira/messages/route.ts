@@ -302,7 +302,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (C) APPROVAL — ADMIN ONLY, DETERMINISTIC REGEX ----------
   const mSetuju = raw.match(RE_SETUJU);
   const mTolak = raw.match(RE_TOLAK);
-  if (!image && (mSetuju || mTolak) && canApprove(user.roles)) {
+   if (!image && (mSetuju || mTolak) && canApprove([user.role, ...(user.roles ?? [])])) {
     const decId = (mSetuju ? mSetuju[1] : mTolak![1]).trim();
     const alasanManual = mTolak ? (mTolak[2] ?? "").trim() : "";
     const action: "approve" | "reject" = mSetuju ? "approve" : "reject";
