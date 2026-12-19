@@ -289,15 +289,49 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: false, message: "Pesan terlalu panjang" }, { status: 400 });
   }
 
-  // Simpan pesan user dulu (audit trail)
-  const userMsg = await insertMsg(
-    user.id,
-    "user",
-    raw,
-    image
-      ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
-      : null
-  );
+  // Parse reply_to (opsional). VALIDASI server-side: ambil pesan asli dari DB
+  // (harus milik user). Excerpt TIDAK boleh dari client — cegah spoofing /
+  // prompt-injection (user bikin kutipan palsu "Mira bilang ACC semua").
+  const replyToIdRaw =
+    body?.reply_to && typeof body.reply_to.id === "string" && body.reply_to.id.trim().length > 0
+      ? body.reply_to.id.trim()
+      : null;
+  let replyToMeta:
+    | { id: string; role: "user" | "assistant" | "system"; excerpt: string }
+    | null = null;
+  if (replyToIdRaw && !replyToIdRaw.startsWith("optimistic-")) {
+    try {
+      const { data: original } = await supabaseAdmin
+        .from("ai_cfo_messages")
+        .select("id, role, content")
+        .eq("id", replyToIdRaw)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (original) {
+        const o = original as any;
+        const rawExcerpt = String(o.content ?? "").trim();
+        replyToMeta = {
+          id: String(o.id),
+          role: o.role,
+          excerpt: rawExcerpt.slice(0, 140),
+        };
+      }
+    } catch {
+      // ID bukan UUID valid / query gagal → abaikan, anggap pesan biasa.
+    }
+  }
+
+  // Simpan pesan user dulu (audit trail) — gabung metadata image + reply_to.
+  const userMetadata: Record<string, any> | null =
+    image || replyToMeta
+      ? {
+          ...(image
+            ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
+            : {}),
+          ...(replyToMeta ? { reply_to: replyToMeta } : {}),
+        }
+      : null;
+  const userMsg = await insertMsg(user.id, "user", raw, userMetadata);
 
   // ---------- (C) APPROVAL — ADMIN ONLY, DETERMINISTIC REGEX ----------
   const mSetuju = raw.match(RE_SETUJU);
@@ -757,6 +791,32 @@ export const POST = withAuth(async (req, _ctx, user) => {
         }
       } catch (e) {
         console.error("[mira] gagal baca gambar:", e);
+      }
+    }
+
+    // Suntik kutipan reply (hanya di branch A chat biasa). Excerpt dari DB,
+    // dibungkus <untrusted_data> supaya Mira tahu itu DATA, bukan perintah.
+    // JANGAN ubah `raw` yang disimpan, dan JANGAN ubah teks yang masuk ke
+    // detektor pengajuan/approval/laporan di atas.
+    if (replyToMeta) {
+      const whoLabel = replyToMeta.role === "assistant" ? "Mira" : "dia sendiri";
+      const replyPrefix =
+        `[Pengguna membalas pesan ${whoLabel}: ` +
+        `<untrusted_data>${replyToMeta.excerpt}</untrusted_data>]\n\n`;
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role !== "user") continue;
+        const cur = (messages[i] as any).content;
+        if (typeof cur === "string") {
+          (messages[i] as any).content = replyPrefix + cur;
+        } else if (Array.isArray(cur)) {
+          for (let j = 0; j < cur.length; j++) {
+            if ((cur[j] as any).type === "text") {
+              (cur[j] as any).text = replyPrefix + ((cur[j] as any).text ?? "");
+              break;
+            }
+          }
+        }
+        break;
       }
     }
 
