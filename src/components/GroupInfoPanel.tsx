@@ -209,7 +209,7 @@ export default function GroupInfoPanel({
     }
   }
   return (
-    <div
+     <div
       className={
         isTouch
           ? "fixed inset-0 z-40 bg-white flex flex-col"
@@ -225,29 +225,18 @@ export default function GroupInfoPanel({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="bg-[#0e7490] text-white px-4 py-3 flex items-center gap-3">
-          {isTouch && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="-ml-1 text-white/90 hover:text-white"
-              aria-label="Kembali"
-            >
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="19" y1="12" x2="5" y2="12" />
-                <polyline points="12 19 5 12 12 5" />
-              </svg>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="-ml-1 text-white/90 hover:text-white"
+            aria-label="Kembali"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12" />
+              <polyline points="12 19 5 12 12 5" />
+            </svg>
+          </button>
           <div className="font-medium flex-1">Info Grup</div>
-          {!isTouch && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="text-white/90 hover:text-white"
-            >
-              ✕
-            </button>
-          )}
         </div>
 
         {/* Header */}

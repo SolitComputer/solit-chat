@@ -17,6 +17,8 @@ import { buildSystemPromptDecide, defaultVars } from "@/lib/mira/prompt";
 import {
   canSeeKas,
   countSplitPengajuan,
+  getBusinessOverview,
+  getCashflowHistory,
   getKasPosition,
   getRiwayatKategori,
   getSisaBudget,
@@ -96,6 +98,10 @@ export async function decidePengajuan(
   const sisaBudget = await getSisaBudget(input.kategori); // selalu null (tidak ada sistem)
   const riwayat = await getRiwayatKategori(input.kategori, 10);
   const splitCount = await countSplitPengajuan(user.id, 7);
+  // Konteks bisnis + tren cashflow 3 bln buat penilaian (data penuh — pesan
+  // ke pemohon tetap difilter). Bikin Mira nilai lebih tepat.
+  const bisnis = await getBusinessOverview(true);
+  const cashflowBulanan = await getCashflowHistory(3);
 
   const kasSebelum = kas ? kas.kas : null;
   const kasSesudah =
@@ -125,6 +131,8 @@ export async function decidePengajuan(
         },
         kas: kas ? { kas: kas.kas, asOf: kas.asOf } : null,
         kas_sesudah_pengajuan: kasSesudah,
+        ringkasan_bisnis: bisnis,
+        cashflow_bulanan: cashflowBulanan,
         anggaran_per_kategori:
           "TIDAK ADA — jangan jadikan ketiadaan budget sebagai alasan eskalasi",
         riwayat_kategori: riwayat.slice(0, 5),
@@ -256,7 +264,11 @@ export async function decidePengajuan(
       ? aiJson.pesan_pemohon.trim()
       : "";
   const pesanBocor =
-    LEAK_PATTERN.test(aiPesan) || (!canSeeKas(user) && /\b(kas|saldo)\b/i.test(aiPesan));
+    LEAK_PATTERN.test(aiPesan) ||
+    (!canSeeKas(user) &&
+      /\b(kas|saldo|cashflow|arus kas|revenue|omzet|modal|margin|laba|profit|gaji|payroll|kasbon|cicilan)\b/i.test(
+        aiPesan
+      ));
   const pesanPemohon =
     aiPesan && aiKeputusan === keputusan && !pesanBocor
       ? aiPesan.slice(0, 500)
@@ -268,6 +280,7 @@ export async function decidePengajuan(
     config: { BATAS_AUTO_ACC: BATAS, KAS_MINIMUM: MIN },
     kas: kas ? { kas: kas.kas, asOf: kas.asOf } : null,
     kas_sesudah: kasSesudah,
+    cashflow_bulanan: cashflowBulanan,
     anggaran_per_kategori_status: "tidak_ada_sistem",
     riwayat_kategori_count: riwayat.length,
     riwayat_kategori_median: median,

@@ -17,7 +17,10 @@ import {
   canApprove,
   canSeeFinance,
   canSeeKas,
+  canSeeSensitive,
   canUseMira,
+  getBusinessOverview,
+  getCashflowHistory,
   getKasPosition,
   getRiwayatPengajuan,
 } from "@/lib/mira/data";
@@ -637,9 +640,17 @@ export const POST = withAuth(async (req, _ctx, user) => {
     // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
     // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
     // canSeeFinance tetap aktif di getRiwayatPengajuan() buat scoping pengajuan.
-    const seeKas = canSeeKas(user);
-    const kas = seeKas ? await getKasPosition() : null;
+    // Gate data krusial/privasi (kas/saldo, gaji, harga modal, laba, kasbon,
+    // mutasi, dll) — hanya ADMIN/CEO. Data sensitif TIDAK pernah dimuat ke
+    // konteks LLM untuk role lain (enforce di backend, bukan cuma prompt).
+    const seeSensitive = canSeeSensitive(user);
+    const kas = seeSensitive ? await getKasPosition() : null;
     const histori = await getRiwayatPengajuan(user, 10);
+    // Ringkasan bisnis lintas-tabel — bagian sensitif (nilai modal, margin,
+    // payroll, kasbon) hanya dimuat kalau seeSensitive = ADMIN/CEO.
+    const bisnis = await getBusinessOverview(seeSensitive);
+    // History cashflow per bulan (3 bln terakhir) — sensitif, ADMIN/CEO only.
+    const cashflowBulanan = seeSensitive ? await getCashflowHistory(3) : null;
 
     const { data: histMsgs } = await supabaseAdmin
       .from("ai_cfo_messages")
@@ -649,12 +660,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
       .limit(20);
     const history = ((histMsgs ?? []) as any[]).reverse();
 
-    const financeGuard = seeKas
+    const financeGuard = seeSensitive
       ? ""
-      : "\n\n# GUARD VISIBILITAS KAS\n" +
-      "User ini TIDAK berhak lihat angka saldo kas / total pengeluaran / laporan keuangan. " +
-      "Kalau dia menanyakannya, tolak dengan sopan dan arahkan ke role yang berwenang. " +
-      "User tetap boleh mengajukan dana.";
+      : "\n\n# GUARD DATA KRUSIAL / PRIVASI (role non-Admin)\n" +
+      "User ini TIDAK berhak atas data krusial/privasi perusahaan: saldo/posisi kas, " +
+      "total pemasukan & pengeluaran, laporan keuangan, GAJI/payroll siapa pun, harga modal (cost price), " +
+      "laba/profit & margin, kasbon & cicilan, mutasi rekening, serta nominal/pengajuan dana milik orang lain. " +
+      "Kalau dia menanyakan salah satunya, TOLAK dengan sopan dan arahkan ke Admin/CEO — JANGAN mengarang angka. " +
+      "Dia tetap boleh diskusi keuangan umum (non-angka-sensitif) dan mengajukan dana.";
 
     const sysWithCtx =
       sys +
@@ -664,6 +677,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         pemohon: { id: user.id, nama: user.name, role: user.role, roles: user.roles },
         // null untuk non-keuangan — angka tidak pernah dikirim ke LLM
         kas: kas ? { kas: kas.kas, per: toWIB(kas.asOf) } : null,
+        ringkasan_bisnis: bisnis, // umum untuk semua; bagian sensitif cuma ADMIN/CEO
+        cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
         histori_pengajuan: histori.slice(0, 5),
         // config (angka batas) SENGAJA tidak dikirim: mode chat tidak perlu tahu,
         // jadi tidak mungkin membocorkannya. Keputusan tetap di decide.ts.

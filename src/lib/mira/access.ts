@@ -42,16 +42,24 @@ export function canUseMira(user: { role?: string; roles?: string[] }): boolean {
   return all.some((r) => ALLOWED.has(r) || r.startsWith("KEPALA"));
 }
 
-// Gate LIHAT ANGKA KAS — lebih ketat daripada canSeeFinance (yang dipakai
-// buat scoping pengajuan). Hanya ADMIN yang boleh lihat angka saldo kas;
-// role lain tetap bisa pakai Mira & ajukan dana, tapi angka kas disembunyiin.
-// Tambahin ACCOUNTING/PURCHASING ke ALLOWED kalau nanti dibutuhkan.
-export function canSeeKas(user: { role?: string; roles?: string[] }): boolean {
-  const ALLOWED = new Set(["ADMIN"]);
+// Role yang boleh akses SEMUA data krusial/privasi perusahaan: kas/saldo, gaji,
+// harga modal, laba/margin, kasbon, mutasi, dan nominal/pengajuan orang lain.
+// Hanya ADMIN & CEO. Role lain tetap bisa pakai Mira & bahas keuangan umum,
+// tapi data krusial TIDAK dimuat ke konteks mereka (enforce di backend).
+const SENSITIVE_ROLES = new Set(["ADMIN", "CEO"]);
+
+export function canSeeSensitive(user: { role?: string; roles?: string[] }): boolean {
   const all = [user.role, ...(user.roles ?? [])]
     .filter(Boolean)
     .map((r) => String(r).toUpperCase());
-  return all.some((r) => ALLOWED.has(r));
+  return all.some((r) => SENSITIVE_ROLES.has(r));
+}
+
+// Gate LIHAT ANGKA KAS — sekarang disamakan dengan data krusial lain
+// (ADMIN & CEO). Role lain tetap bisa pakai Mira & ajukan dana, angka kas
+// disembunyiin.
+export function canSeeKas(user: { role?: string; roles?: string[] }): boolean {
+  return canSeeSensitive(user);
 }
 
 // Backwards compat (dipakai di tempat lain)
