@@ -226,12 +226,15 @@ export const GET = withAuth(async (req, _ctx, user) => {
     .from("ai_cfo_messages")
     .select(SELECT_MSG)
     .eq("user_id", user.id)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false }) // ambil yang TERBARU dulu
     .limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
-  const msgs = (data ?? []) as any[];
+  // Balik ke urutan kronologis (lama → baru) buat ditampilkan. Sebelumnya
+  // ascending+limit malah ngambil 100 pesan TERLAMA, jadi pesan baru (ke-101+)
+  // kepotong & "hilang" dari chat.
+  const msgs = ((data ?? []) as any[]).reverse();
   const imgPaths = Array.from(
     new Set(
       msgs
@@ -765,6 +768,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
           content: text.length > 0 ? text : "(mengirim gambar)",
         };
       });
+
+    // Anthropic butuh pesan PERTAMA = role user. Kalau history diawali pesan
+    // assistant (sapaan/FYI), buang prefix assistant sampai ketemu user pertama.
+    while (messages.length > 0 && messages[0].role !== "user") {
+      messages.shift();
+    }
 
     // Turn ini ada gambar → unduh byte-nya dari storage, ubah base64, dan tempel
     // sebagai blok image di pesan user TERAKHIR. Hanya gambar turn ini yang dikirim;
