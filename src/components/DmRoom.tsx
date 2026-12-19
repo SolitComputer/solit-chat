@@ -125,9 +125,13 @@ export default function DmRoom({ userId }: { userId: string }) {
     return () => release();
   }, [me, userId, load]);
 
-  // Auto-scroll
+  // Auto-scroll: pertama buka chat LANGSUNG ke bawah (tanpa animasi),
+  // pesan baru berikutnya baru smooth.
+  const firstScrollRef = useRef(true);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length === 0) return;
+    bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
+    firstScrollRef.current = false;
   }, [messages.length]);
 
   function roomBroadcast(event: string) {
@@ -741,6 +745,7 @@ export default function DmRoom({ userId }: { userId: string }) {
         onCancelEdit={() => setEditing(null)}
         onSaveEdit={saveEdit}
         onSend={send}
+        draftKey={`draft:dm:${userId}`}
       />
 
       {ctxMenu && (

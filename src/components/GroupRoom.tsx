@@ -175,8 +175,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     return () => release();
   }, [me, groupId, loadDetail, loadMessages, markRead]);
 
+  const firstScrollRef = useRef(true);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length === 0) return;
+    bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
+    firstScrollRef.current = false;
   }, [messages.length]);
 
   // Broadcast "read" sekarang dilakukan dari dalam markRead() tiap kali dipanggil
@@ -912,6 +915,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         onSend={send}
         mentionMembers={members}
         meId={me}
+        draftKey={`draft:group:${groupId}`}
       />
 
       {ctxMenu && (

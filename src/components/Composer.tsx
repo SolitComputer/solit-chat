@@ -13,6 +13,7 @@ import { useIsTouch } from "@/lib/useIsTouch";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import { avatarColor } from "@/lib/avatar";
 import { injectMention } from "@/lib/mentions";
+import { getDraft, setDraft } from "@/lib/drafts";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
@@ -42,6 +43,8 @@ type Props = {
   // Opsional — kalau ada (mode grup), aktifin autocomplete @mention.
   mentionMembers?: GroupMember[];
   meId?: string | null;
+  // Key draft per-chat (mis. "draft:dm:<id>"). Kalau ada → simpan/muat draft (ala WA).
+  draftKey?: string;
 };
 
 const Composer = forwardRef<ComposerHandle, Props>(function Composer(
@@ -55,6 +58,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     onSend,
     mentionMembers,
     meId,
+    draftKey,
   },
   ref
 ) {
@@ -81,6 +85,23 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const fileRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const draftKeyRef = useRef<string | undefined>(undefined);
+
+  // Draft ala WA: pas buka/ganti chat, muat draft chat ini ke kolom ketik.
+  // Simpan draft dilakukan di onTextChange/insertEmoji/onPickMention (bukan di effect
+  // yang watch `text`) biar nggak ada race yang malah ngehapus draft pas ganti chat.
+  useEffect(() => {
+    if (draftKeyRef.current === draftKey) return;
+    draftKeyRef.current = draftKey;
+    if (editing) return; // mode edit: biarin text = isi pesan yang diedit
+    setText(draftKey ? getDraft(draftKey) : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  // Simpan teks terbaru ke draft chat ini (dipanggil tiap teks berubah via aksi user).
+  function persistDraft(val: string) {
+    if (draftKey && !editing) setDraft(draftKey, val);
+  }
 
   const isTouch = useIsTouch();
   // Di HP keyboard JANGAN naik otomatis pas buka chat — user harus tap input dulu.
@@ -245,6 +266,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   function onTextChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const val = e.target.value;
     setText(val);
+    persistDraft(val);
     const caret = e.target.selectionEnd ?? val.length;
     updateMentionState(val, caret);
   }
@@ -262,6 +284,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       pickedName
     );
     setText(newText);
+    persistDraft(newText);
     setMentionAnchor(null);
     setMentionQuery("");
     requestAnimationFrame(() => {
@@ -280,7 +303,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const base = el ? el.value : text;
     const start = el?.selectionStart ?? base.length;
     const end = el?.selectionEnd ?? base.length;
-    setText(base.slice(0, start) + emoji + base.slice(end));
+    const newVal = base.slice(0, start) + emoji + base.slice(end);
+    setText(newVal);
+    persistDraft(newVal);
     requestAnimationFrame(() => {
       if (!el) return;
       const pos = start + emoji.length;
@@ -351,6 +376,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     try {
       await onSend(content, attachment, null);
       setText("");
+      if (draftKey) setDraft(draftKey, ""); // pesan terkirim → draft dihapus
       clearFile();
     } catch (e: any) {
       setErr(e?.message || "Gagal kirim");
