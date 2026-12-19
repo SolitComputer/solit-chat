@@ -152,6 +152,31 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setPreviewUrl(f.type.startsWith("image/") ? URL.createObjectURL(f) : null);
   }
 
+  // Paste (Ctrl+V) gambar/file langsung ke chat (ala WA Web) → masuk ke preview, lalu kirim.
+  function onPasteFile(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (editing) return; // mode edit cuma teks
+    const dt = e.clipboardData;
+    if (!dt) return;
+    let f: File | null = null;
+    if (dt.files && dt.files.length > 0) {
+      f = dt.files[0];
+    } else if (dt.items) {
+      for (let i = 0; i < dt.items.length; i++) {
+        const it = dt.items[i];
+        if (it.kind === "file") {
+          f = it.getAsFile();
+          if (f) break;
+        }
+      }
+    }
+    if (f) {
+      e.preventDefault(); // ada file → jangan paste teks, langsung lampirin
+      acceptFile(f);
+      focusInput();
+    }
+    // nggak ada file (paste teks biasa) → biarin default (teks masuk ke textarea)
+  }
+
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null;
     if (!f) return;
@@ -578,6 +603,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           ref={textRef}
           value={text}
           onChange={onTextChange}
+          onPaste={onPasteFile}
           onKeyUp={(e) => {
             // Caret bisa berubah tanpa onChange (panah kiri/kanan) → re-detect mention.
             const el = e.currentTarget;
