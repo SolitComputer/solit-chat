@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { formatBytes } from "@/lib/format";
 
 type Props = {
@@ -272,125 +273,21 @@ export default function AttachmentView({
           />
         </button>
         {big && (
-          <div
-            className="fixed inset-0 z-50 bg-black flex flex-col"
-            onClick={() => setBig(false)}
-            onTouchStart={(e) => e.stopPropagation()}
-          >
-            {/* Top bar — gaya WhatsApp: back + nama/waktu (kiri), aksi (kanan) */}
-            <div
-              className="flex items-center gap-1 px-2 py-2 text-white bg-black/30"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => setBig(false)}
-                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
-                title="Kembali"
-                aria-label="Kembali"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="19" y1="12" x2="5" y2="12" />
-                  <polyline points="12 19 5 12 12 5" />
-                </svg>
-              </button>
-              <div className="flex-1 min-w-0 leading-tight">
-                <div className="text-sm font-semibold truncate">
-                  {senderName || name || "Foto"}
-                </div>
-                {fmtWhen(sentAt) && (
-                  <div className="text-[11px] text-white/70 truncate">{fmtWhen(sentAt)}</div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => downloadImage(url, name ?? "foto")}
-                className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
-                title="Download"
-                aria-label="Download"
-              >
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-              </button>
-              {onForward && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBig(false);
-                    onForward();
-                  }}
-                  className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
-                  title="Teruskan"
-                  aria-label="Teruskan"
-                >
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="15 17 20 12 15 7" />
-                    <path d="M4 18v-2a4 4 0 014-4h12" />
-                  </svg>
-                </button>
-              )}
-            </div>
-
-            {/* Gambar */}
-            <div className="flex-1 flex items-center justify-center overflow-hidden px-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={url}
-                alt={name ?? ""}
-                className="max-h-full max-w-full object-contain"
-                onClick={(e) => e.stopPropagation()}
-              />
-            </div>
-
-            {/* Caption (lihat keterangan foto) */}
-            {caption && caption.trim() && (
-              <div
-                className="px-4 py-3 text-white text-sm bg-black/40 whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {caption}
-              </div>
-            )}
-
-            {/* Bar balas (ala WA) — kirim balasan ke foto tanpa keluar viewer */}
-            {onSendReply && (
-              <div
-                className="px-3 py-2 bg-black/40"
-                style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSendReply();
-                  }}
-                  className="flex items-center gap-2"
-                >
-                  <input
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    placeholder="Balas"
-                    className="flex-1 min-w-0 bg-white/15 text-white placeholder-white/50 rounded-full px-4 py-2.5 text-sm outline-none focus:bg-white/20"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!replyText.trim() || sendingReply}
-                    className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] text-white flex items-center justify-center disabled:opacity-40"
-                    aria-label="Kirim balasan"
-                    title="Kirim"
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <line x1="22" y1="2" x2="11" y2="13" />
-                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                    </svg>
-                  </button>
-                </form>
-              </div>
-            )}
-          </div>
+          <Lightbox
+            url={url}
+            name={name}
+            caption={caption}
+            senderName={senderName}
+            sentAt={sentAt}
+            replyText={replyText}
+            setReplyText={setReplyText}
+            sendingReply={sendingReply}
+            onSendReply={onSendReply}
+            handleSendReply={handleSendReply}
+            onForward={onForward}
+            onClose={() => setBig(false)}
+            onDownload={() => downloadImage(url!, name ?? "foto")}
+          />
         )}
       </>
     );
@@ -425,4 +322,172 @@ export default function AttachmentView({
       </div>
     </a>
   );
+}
+
+// Lightbox foto fullscreen (ala WA). Dirender via PORTAL ke <body> supaya
+// `fixed inset-0` beneran se-layar — kalau dirender di dalam bubble yang
+// punya CSS transform (swipe-reply), fixed malah kekurung jadi kotak kecil.
+function Lightbox({
+  url,
+  name,
+  caption,
+  senderName,
+  sentAt,
+  replyText,
+  setReplyText,
+  sendingReply,
+  onSendReply,
+  handleSendReply,
+  onForward,
+  onClose,
+  onDownload,
+}: {
+  url: string;
+  name?: string | null;
+  caption?: string | null;
+  senderName?: string | null;
+  sentAt?: string | null;
+  replyText: string;
+  setReplyText: (v: string) => void;
+  sendingReply: boolean;
+  onSendReply?: (text: string) => void | Promise<void>;
+  handleSendReply: () => void;
+  onForward?: () => void;
+  onClose: () => void;
+  onDownload: () => void;
+}) {
+  // Tutup pakai tombol back Android / Esc.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  if (typeof document === "undefined") return null;
+
+  const node = (
+    <div
+      className="fixed inset-0 z-[9999] bg-black flex flex-col"
+      onClick={onClose}
+      onTouchStart={(e) => e.stopPropagation()}
+    >
+      {/* Top bar — gaya WhatsApp: back + nama/waktu (kiri), aksi (kanan) */}
+      <div
+        className="flex items-center gap-1 px-2 py-2 text-white bg-black/30"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+          title="Kembali"
+          aria-label="Kembali"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </svg>
+        </button>
+        <div className="flex-1 min-w-0 leading-tight">
+          <div className="text-sm font-semibold truncate">
+            {senderName || name || "Foto"}
+          </div>
+          {fmtWhen(sentAt) && (
+            <div className="text-[11px] text-white/70 truncate">{fmtWhen(sentAt)}</div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onDownload}
+          className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+          title="Download"
+          aria-label="Download"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+        </button>
+        {onForward && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onForward();
+            }}
+            className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+            title="Teruskan"
+            aria-label="Teruskan"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="15 17 20 12 15 7" />
+              <path d="M4 18v-2a4 4 0 014-4h12" />
+            </svg>
+          </button>
+        )}
+      </div>
+
+      {/* Gambar */}
+      <div className="flex-1 flex items-center justify-center overflow-hidden px-4">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={url}
+          alt={name ?? ""}
+          className="max-h-full max-w-full object-contain"
+          onClick={(e) => e.stopPropagation()}
+        />
+      </div>
+
+      {/* Caption (lihat keterangan foto) */}
+      {caption && caption.trim() && (
+        <div
+          className="px-4 py-3 text-white text-sm bg-black/40 whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {caption}
+        </div>
+      )}
+
+      {/* Bar balas (ala WA) — kirim balasan ke foto tanpa keluar viewer */}
+      {onSendReply && (
+        <div
+          className="px-3 py-2 bg-black/40"
+          style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendReply();
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              placeholder="Balas"
+              className="flex-1 min-w-0 bg-white/15 text-white placeholder-white/50 rounded-full px-4 py-2.5 text-sm outline-none focus:bg-white/20"
+            />
+            <button
+              type="submit"
+              disabled={!replyText.trim() || sendingReply}
+              className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] text-white flex items-center justify-center disabled:opacity-40"
+              aria-label="Kirim balasan"
+              title="Kirim"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+
+  return createPortal(node, document.body);
 }
