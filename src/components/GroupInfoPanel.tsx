@@ -56,6 +56,7 @@ export default function GroupInfoPanel({
   const [pick, setPick] = useState<Record<string, boolean>>({});
   const [q, setQ] = useState("");
   const [memberSheet, setMemberSheet] = useState<GroupMember | null>(null);
+  const [showAllMembers, setShowAllMembers] = useState(false);
   const groupPhotoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -82,6 +83,22 @@ export default function GroupInfoPanel({
   );
 
   const pickedIds = Object.keys(pick).filter((k) => pick[k]);
+
+  // Owner (termasuk pembuat grup) tampil paling atas, lalu anggota biasa (A→Z).
+  const sortedMembers = useMemo(() => {
+    const isOwnerM = (m: GroupMember) =>
+      m.role === "owner" || m.user_id === group.created_by;
+    return [...members].sort((a, b) => {
+      const ao = isOwnerM(a) ? 0 : 1;
+      const bo = isOwnerM(b) ? 0 : 1;
+      if (ao !== bo) return ao - bo;
+      // pembuat grup paling atas di antara sesama owner
+      const ac = a.user_id === group.created_by ? 0 : 1;
+      const bc = b.user_id === group.created_by ? 0 : 1;
+      if (ac !== bc) return ac - bc;
+      return a.name.localeCompare(b.name);
+    });
+  }, [members, group.created_by]);
 
   async function patch(action: string, extra: Record<string, any>) {
     setBusy(true);
@@ -191,21 +208,19 @@ export default function GroupInfoPanel({
       setBusy(false);
     }
   }
-
   return (
     <div
       className={
         isTouch
           ? "fixed inset-0 z-40 bg-white flex flex-col"
-          : "fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4"
+          : "fixed inset-y-0 right-0 z-40 flex items-stretch"
       }
-      onClick={isTouch ? undefined : onClose}
     >
       <div
         className={
           isTouch
             ? "bg-white w-full h-full flex flex-col overflow-hidden"
-            : "bg-white rounded-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+            : "bg-white w-[420px] h-full flex flex-col overflow-hidden shadow-2xl slide-from-right border-l border-[color:var(--border-default)]"
         }
         onClick={(e) => e.stopPropagation()}
       >
@@ -362,7 +377,7 @@ export default function GroupInfoPanel({
               )}
             </div>
             <div className="divide-y">
-              {members.map((m) => {
+              {(showAllMembers ? sortedMembers : sortedMembers.slice(0, 10)).map((m) => {
                 const isCreator = m.user_id === group.created_by;
                 const isMe = m.user_id === me;
                 const memberIsOwner = m.role === "owner" || isCreator;
@@ -397,6 +412,17 @@ export default function GroupInfoPanel({
                 );
               })}
             </div>
+            {sortedMembers.length > 10 && (
+              <button
+                type="button"
+                onClick={() => setShowAllMembers((v) => !v)}
+                className="w-full text-center py-3 text-sm font-medium text-[#0e7490] hover:bg-slate-50 border-b"
+              >
+                {showAllMembers
+                  ? "Sembunyikan"
+                  : `Lihat semua (${sortedMembers.length - 10} lainnya)`}
+              </button>
+            )}
             {err && (
               <div className="mx-4 my-2 text-sm text-red-600 bg-red-50 rounded px-3 py-2">
                 {err}
