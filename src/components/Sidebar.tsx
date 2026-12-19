@@ -88,7 +88,7 @@ export default function Sidebar() {
     setSelected(new Set());
     setConvs([]);
     setLoading(true);
-  }, [viewArchived]);
+  }, [viewArchived]); 
 
   useEffect(() => {
     if (!me?.id) return;
