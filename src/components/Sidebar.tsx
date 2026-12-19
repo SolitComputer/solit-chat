@@ -58,7 +58,6 @@ export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const swipeStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const didSwipe = useRef(false);
   const aiTapStart = useRef<{ x: number; y: number } | null>(null);
 
@@ -67,6 +66,10 @@ export default function Sidebar() {
   const dragRef = useRef<{ x: number; y: number; decided: null | "h" | "v"; width: number; lastDx: number } | null>(null);
   const [dragX, setDragX] = useState(0);      // geseran jari (px) saat ditarik
   const [dragging, setDragging] = useState(false); // true = lagi ditarik (matikan transition)
+  // Overlay Profil ikut jari (ala WA) — nempel sama Arsip pas transisi
+  const profileStart = useRef<{ x: number; y: number; decided: null | "h" | "v"; lastDx: number } | null>(null);
+  const [profileDragX, setProfileDragX] = useState(0);        // geseran overlay Profil (px); 0 = posisi diam
+  const [profileDragging, setProfileDragging] = useState(false);
 
   // Load dua-duanya sekaligus: non-arsip + arsip (biar pager mulus & nggak nge-flash)
   const load = useCallback(async () => {
@@ -316,10 +319,19 @@ export default function Sidebar() {
       if (s.decided === "h") setDragging(true);
     }
     if (s.decided !== "h") return; // biarin scroll vertikal jalan (touch-action: pan-y)
+    s.lastDx = dx; // geseran jari mentah → dipakai buat keputusan pindah tab
+    // Arsip (index 2) geser kiri → transisi ke Profil:
+    // Arsip ikut geser keluar ke kiri + overlay Profil masuk dari kanan BARENGAN (seam-nya ketemu → mulus kayak pager biasa)
+    if (bottomNavIndex === 2 && dx < 0) {
+      const d = Math.max(dx, -s.width); // jangan lewat 1 layar
+      setProfileDragging(true);
+      setProfileDragX(d); // geserin overlay Profil masuk
+      setDragX(d);        // geserin track Arsip keluar (nempel sama Profil)
+      return;
+    }
     let d = dx;
-    // Efek "karet" di ujung (nggak ada tab sebelumnya/berikutnya)
-    if ((bottomNavIndex === 0 && d > 0) || (bottomNavIndex >= 2 && d < 0)) d = d / 3;
-    s.lastDx = d;
+    // Efek "karet" di ujung kiri: index 0 geser-kanan (nggak ada tab sebelum) — cuma visual
+    if (bottomNavIndex === 0 && d > 0) d = d / 3;
     setDragX(d);
   }
   function onPagerTouchEnd() {
@@ -327,16 +339,19 @@ export default function Sidebar() {
     dragRef.current = null;
     setDragging(false);
     setDragX(0);
+    setProfileDragging(false);
+    setProfileDragX(0);
     if (!s || s.decided !== "h") return;
     const threshold = Math.max(48, s.width * 0.22); // lewat ~22% lebar layar → pindah tab
-    if (s.lastDx <= -threshold && bottomNavIndex < 2) {
+    if (s.lastDx <= -threshold) {
+      // geser kiri: Chat → Grup → Arsip → Profil (index 2 + 1 = 3 → goToTab buka Profil)
       didSwipe.current = true;
       goToTab(bottomNavIndex + 1);
     } else if (s.lastDx >= threshold && bottomNavIndex > 0) {
       didSwipe.current = true;
       goToTab(bottomNavIndex - 1);
     }
-    // kalau nggak lewat threshold → dragX balik 0 (transition snap-back jalan)
+    // kalau nggak lewat threshold → dragX & profileDragX balik 0 (transition snap-back jalan)
   }
   function onPagerClickCapture(e: React.MouseEvent) {
     // Buang klik sisa setelah geser (biar nggak kebuka chat yang kegeser)
@@ -363,22 +378,37 @@ export default function Sidebar() {
     if (dx < 10 && dy < 10 && !didSwipe.current) router.push(href); // tap murni (bukan scroll/geser)
   }
 
-  // Geser di halaman profil (buat swipe-back)
-  function onListTouchStart(e: React.TouchEvent) {
+  // ===== Geser overlay Profil ikut jari (geser kanan buat tutup) =====
+  function onProfileTouchStart(e: React.TouchEvent) {
     const t = e.touches[0];
-    swipeStart.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+    profileStart.current = { x: t.clientX, y: t.clientY, decided: null, lastDx: 0 };
   }
-  // Geser ke kanan di halaman profil → balik (tutup profil)
-  function onProfileTouchEnd(e: React.TouchEvent) {
-    const s = swipeStart.current;
-    swipeStart.current = null;
+  function onProfileTouchMove(e: React.TouchEvent) {
+    const s = profileStart.current;
     if (!s) return;
-    const t = e.changedTouches[0];
+    const t = e.touches[0];
     const dx = t.clientX - s.x;
     const dy = t.clientY - s.y;
-    const dt = Date.now() - s.t;
-    if (dx > 70 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 600) {
-      setShowProfile(false);
+    if (s.decided === null) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      s.decided = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      if (s.decided === "h") setProfileDragging(true);
+    }
+    if (s.decided !== "h") return; // vertikal → biarin scroll (touch-action: pan-y)
+    s.lastDx = dx;
+    let d = dx;
+    if (d < 0) d = d / 3; // geser kiri mentok (Profil udah penuh) → karet
+    setProfileDragX(d);   // geser kanan → overlay ikut jari keluar ke kanan
+  }
+  function onProfileTouchEnd() {
+    const s = profileStart.current;
+    profileStart.current = null;
+    setProfileDragging(false);
+    setProfileDragX(0);
+    if (!s || s.decided !== "h") return;
+    const w = typeof window !== "undefined" ? window.innerWidth : 360;
+    if (s.lastDx >= Math.max(48, w * 0.22)) {
+      setShowProfile(false); // geser kanan cukup jauh → tutup Profil (balik ke Arsip)
     }
   }
 
@@ -779,6 +809,15 @@ export default function Sidebar() {
     transition: dragging ? "none" : "transform 280ms cubic-bezier(0.22, 0.61, 0.36, 1)",
   };
 
+  // Overlay Profil: 0% = penuh di layar, 100% = keluar ke kanan. profileDragX = geseran jari.
+  const profileStyle: React.CSSProperties = {
+    touchAction: "pan-y",
+    transform: `translateX(calc(${showProfile ? 0 : 100}% + ${profileDragX}px))`,
+    transition: profileDragging ? "none" : "transform 280ms cubic-bezier(0.22, 0.61, 0.36, 1)",
+    pointerEvents: showProfile ? "auto" : "none", // pas ketutup, nggak nahan sentuhan
+    willChange: "transform",
+  };
+
   return (
     <div className="flex h-full w-full">
       {/* ===== RAIL IKON KIRI — DESKTOP ONLY ===== */}
@@ -1029,20 +1068,6 @@ export default function Sidebar() {
           </div>
         )}
 
-        {/* Banner arsip (dipakai mobile; desktop ditandai lewat rail) */}
-        {viewArchived && (
-          <button
-            type="button"
-            onClick={() => setViewArchived(false)}
-            className="w-full text-left bg-amber-50 border-b border-amber-200 px-3 py-2 text-xs text-amber-800 flex items-center gap-2 md:hidden"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-            Terarsip ({archivedCount}) · tap buat kembali
-          </button>
-        )}
-
         {/* ===== LIST — MOBILE: pager geser ala WA (3 panel) ===== */}
         <div className="md:hidden flex-1 min-h-0 overflow-hidden relative">
           <div
@@ -1267,12 +1292,15 @@ export default function Sidebar() {
         <NotifSoundModal onClose={() => setShowNotifSound(false)} />
       )}
 
-      {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) */}
-      {showProfile && (
-        <div
-          className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col slide-from-right"
-          onTouchStart={onListTouchStart}
+      {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) — ikut jari */}
+      {/* Selalu ke-render: posisi diatur transform (profileStyle). Ketutup = keluar ke kanan (100%). */}
+      <div
+          className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col"
+          style={profileStyle}
+          onTouchStart={onProfileTouchStart}
+          onTouchMove={onProfileTouchMove}
           onTouchEnd={onProfileTouchEnd}
+          onTouchCancel={onProfileTouchEnd}
       >
            {/* Hero — gradient + avatar */}
           <div className="relative shrink-0 bg-gradient-to-br from-[#0e7490] via-[#0891b2] to-[#06b6d4] px-2 pt-3 pb-10">
@@ -1360,8 +1388,7 @@ export default function Sidebar() {
 
           {/* Bottom nav di halaman profil — biar bisa pindah tab langsung */}
           {bottomNavBar}
-        </div>
-      )}
+      </div>
     </div>
   );
-} 
+}
