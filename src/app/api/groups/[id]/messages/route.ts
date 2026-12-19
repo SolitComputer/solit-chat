@@ -254,14 +254,14 @@ export const POST = withAuth(async (req, ctx, user) => {
         await sendPushToUsers(tagged, {
           title: `${groupName} · Kamu disebut`,
           body: `${user.name}: ${preview}`,
-          data: { type: "group_mention", groupId: id },
+          data: { type: "group_mention", groupId: id, url: `/group/${id}` },
         });
       }
       if (normal.length > 0) {
         await sendPushToUsers(normal, {
           title: groupName,
           body: `${user.name}: ${preview}`,
-          data: { type: "group", groupId: id },
+          data: { type: "group", groupId: id, url: `/group/${id}` },
         });
       }
     })().catch(() => {});

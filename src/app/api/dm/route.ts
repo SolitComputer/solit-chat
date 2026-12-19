@@ -160,7 +160,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   sendPushToUsers([receiver_id], {
     title: user.name,
     body: pushBody,
-    data: { type: "dm", from: user.id },
+    data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
   }).catch(() => {});
 
   return NextResponse.json({ success: true, message: withPoll });
