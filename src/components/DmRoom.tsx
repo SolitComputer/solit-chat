@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+
 import Avatar from "@/components/Avatar";
 import Composer, { ComposerHandle, OutgoingAttachment } from "@/components/Composer";
 import MessageBubble from "@/components/MessageBubble";
@@ -19,6 +19,7 @@ import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
 import { useIsTouch } from "@/lib/useIsTouch";
+import { canCopyMsg } from "@/lib/chatTypes";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
 
@@ -30,7 +31,6 @@ function dayKey(iso: string): string {
 }
 
 export default function DmRoom({ userId }: { userId: string }) {
-  const router = useRouter();
   const isTouch = useIsTouch();
   const [me, setMe] = useState<string | null>(null);
   const [other, setOther] = useState<Other | null>(null);
@@ -51,6 +51,24 @@ export default function DmRoom({ userId }: { userId: string }) {
 
   const [atBottom, setAtBottom] = useState(true);
   const [showProfile, setShowProfile] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+
+  // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
+  function onDropFiles(e: React.DragEvent) {
+    e.preventDefault();
+    setDragOver(false);
+    const f = e.dataTransfer?.files?.[0];
+    if (f) composerRef.current?.addFile(f);
+  }
+  function onDragOverFiles(e: React.DragEvent) {
+    if (e.dataTransfer?.types?.includes("Files")) {
+      e.preventDefault();
+      setDragOver(true);
+    }
+  }
+  function onDragLeaveFiles(e: React.DragEvent) {
+    if (e.currentTarget === e.target) setDragOver(false);
+  }
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -348,24 +366,20 @@ export default function DmRoom({ userId }: { userId: string }) {
         danger: true,
         onClick: doClearChat,
       },
-      {
-        key: "close",
-        label: "Tutup Chat",
-        onClick: () => router.push("/"),
-      },
     ];
   }
 
   function menuItemsFor(msg: BubbleMsg): MenuItem[] {
     const mine = msg.sender_id === me;
-    const items: MenuItem[] = [
-      { key: "reply", label: "Balas" },
-      { key: "copy", label: "Salin" },
-      { key: "forward", label: "Teruskan" },
+    const items: MenuItem[] = [{ key: "reply", label: "Balas" }];
+    // Salin cuma untuk pesan ada teks — voice note & foto tidak bisa disalin (poin 5).
+    if (canCopyMsg(msg)) items.push({ key: "copy", label: "Salin" });
+    items.push({ key: "forward", label: "Teruskan" });
+    items.push(
       msg.pinned_at
         ? { key: "unpin", label: "Lepas Pin" }
-        : { key: "pin", label: "Pin" },
-    ];
+        : { key: "pin", label: "Pin" }
+    );
     if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id && canStillEdit(msg.created_at)) {
       items.push({ key: "edit", label: "Edit" });
     }
@@ -472,15 +486,25 @@ export default function DmRoom({ userId }: { userId: string }) {
   const mobileSelectMode = isTouch && selectMode && selectedMsgs.length > 0;
 
   return (
-    <div className="relative flex flex-col h-full bg-[color:var(--surface-app)]">
+    <div
+      className="relative flex flex-col h-full bg-[color:var(--surface-app)]"
+      onDrop={onDropFiles}
+      onDragOver={onDragOverFiles}
+      onDragLeave={onDragLeaveFiles}
+    >
+      {dragOver && (
+        <div className="absolute inset-0 z-30 bg-[color:var(--brand-600)]/10 border-2 border-dashed border-[color:var(--brand-600)] flex items-center justify-center pointer-events-none">
+          <div className="bg-white px-4 py-2 rounded-full shadow text-sm font-medium text-[color:var(--brand-700)]">
+            Lepaskan file untuk dikirim
+          </div>
+        </div>
+      )}
       {/* Header — di HP pas select mode: ganti jadi action bar */}
       {mobileSelectMode ? (
         <MobileSelectBar
           count={selectedMsgs.length}
           canReply={selectedMsgs.length === 1}
-          canCopy={selectedMsgs.some(
-            (m) => !m.is_deleted && !!(m.content || m.attachment_name)
-          )}
+          canCopy={selectedMsgs.length > 0 && selectedMsgs.every(canCopyMsg)}
           canEdit={
             !!singleSel &&
             singleSel.sender_id === me &&
@@ -598,7 +622,7 @@ export default function DmRoom({ userId }: { userId: string }) {
           </div>
           <button
             type="button"
-            disabled={selectedIds.length === 0}
+            disabled={selectedMsgs.length === 0 || !selectedMsgs.every(canCopyMsg)}
             onClick={() =>
               doCopyMany(selectedIds.map((id) => messageMap.get(id)).filter(Boolean) as BubbleMsg[])
             }

@@ -35,11 +35,16 @@ export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
       .filter(Boolean);
     if (tokens.length === 0) return;
 
+    // Tag unik per pesan → Android tidak menimpa/menggabung jadi 1 notif (poin 7).
+    const uniqueTag = `solit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const resp = await messaging.sendEachForMulticast({
       tokens,
       notification: { title: payload.title, body: payload.body.slice(0, 200) },
       data: sanitizeData(payload.data),
-      android: { priority: "high", notification: { sound: "default" } },
+      android: {
+        priority: "high",
+        notification: { sound: "default", tag: uniqueTag },
+      },
     });
 
     const stale: string[] = [];

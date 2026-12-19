@@ -25,6 +25,7 @@ export type OutgoingAttachment = {
 
 export type ComposerHandle = {
   focus: () => void;
+  addFile: (file: File) => void;
 };
 
 type Props = {
@@ -117,14 +118,21 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing?.id]);
 
-  // Auto-focus on mount & reply context change — DESKTOP ONLY
+  // Auto-focus: BUKA chat → desktop only (HP jangan munculin keyboard sendiri).
+  // Set REPLY → fokus di SEMUA device (termasuk HP) biar keyboard langsung naik. (poin 1)
   useEffect(() => {
-    if (!disabled) focusDesktop();
+    if (disabled) return;
+    if (replyTo) focusInput();
+    else focusDesktop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [disabled, replyTo?.id, isTouch]);
 
   useImperativeHandle(ref, () => ({
     focus: () => textRef.current?.focus(),
+    addFile: (f: File) => {
+      acceptFile(f); // file dari drag & drop (poin 8)
+      focusInput();
+    },
   }));
 
   function pickFileAccept(accept: string, capture?: "environment" | "user") {
@@ -138,17 +146,17 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     input.click();
   }
 
-  function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0] ?? null;
-    if (!f) return;
+  function acceptFile(f: File) {
     setFile(f);
     setErr(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    if (f.type.startsWith("image/")) {
-      setPreviewUrl(URL.createObjectURL(f));
-    } else {
-      setPreviewUrl(null);
-    }
+    setPreviewUrl(f.type.startsWith("image/") ? URL.createObjectURL(f) : null);
+  }
+
+  function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0] ?? null;
+    if (!f) return;
+    acceptFile(f);
   }
 
   function clearFile() {
