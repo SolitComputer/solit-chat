@@ -49,6 +49,7 @@ import {
   canSeeFinance,
   canUseMira,
   canSeeKas,
+  canSeeSensitive,
   isAdminRole,
 } from "@/lib/mira/access";
 export {
@@ -57,6 +58,7 @@ export {
   canSeeFinance,
   canUseMira,
   canSeeKas,
+  canSeeSensitive,
   isAdminRole,
 };
 
@@ -108,6 +110,43 @@ export async function getKasPosition(): Promise<KasPosition> {
     const { data, error } = await supabaseAdmin.rpc("mira_kas_position");
     if (error || data == null) return null;
     return { kas: Number(data), asOf: new Date().toISOString() };
+  } catch {
+    return null;
+  }
+}
+
+// ---- RINGKASAN BISNIS (lintas-tabel, read-only via RPC) ----
+// Bikin Mira "paham bisnis" lebih luas: stok/penjualan/absensi (umum) + nilai
+// modal, margin, payroll, kasbon (sensitif). `sensitif=true` HANYA untuk
+// ADMIN/CEO (gate dari canSeeSensitive di caller) — RPC hanya menghitung bagian
+// sensitif saat true, jadi angka krusial tidak pernah dihitung/dikirim untuk
+// role lain. RPC error / belum dibuat → null (Mira tetap jalan tanpa data ini).
+export type BusinessOverview = Record<string, any> | null;
+
+export async function getBusinessOverview(sensitif: boolean): Promise<BusinessOverview> {
+  try {
+    const { data, error } = await supabaseAdmin.rpc("mira_business_overview", {
+      p_sensitif: sensitif,
+    });
+    if (error || data == null) return null;
+    return data as Record<string, any>;
+  } catch {
+    return null;
+  }
+}
+
+// ---- HISTORY CASHFLOW per bulan (read-only via RPC) ----
+// Biar Mira paham TREN, bukan cuma saldo sekarang. Sensitif (ADMIN/CEO only) —
+// caller gate pakai canSeeSensitive. RPC belum dibuat / error → null.
+export async function getCashflowHistory(
+  months = 3
+): Promise<Record<string, any>[] | null> {
+  try {
+    const { data, error } = await supabaseAdmin.rpc("mira_cashflow_history", {
+      p_months: months,
+    });
+    if (error || data == null) return null;
+    return data as Record<string, any>[];
   } catch {
     return null;
   }
