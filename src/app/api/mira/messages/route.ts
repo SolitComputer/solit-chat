@@ -140,6 +140,16 @@ function looksLikeConfirmNo(text: string): boolean {
   return /^(batal|cancel|ga|gak|engga|enggak|tidak|nggak|jangan|skip|no|nope|n|cancel)\b[\s.!,]*$/.test(t);
 }
 
+// Niat MEMBATALKAN pengajuan — lebih longgar dari looksLikeConfirmNo (boleh
+// kalimat panjang: "saya ngga jadi ngajuin yang 30jt itu", "batalin dong").
+function looksLikeCancel(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (/\bbatal(in|kan|ken)?\b|\bcancel\b|\burung(kan)?\b|\b(di|mem)batalkan\b/.test(t)) return true;
+  // "<negasi> jadi" → ga jadi, ngga jadi, nga jadi, enggak jadi, tidak jadi, dst.
+  if (/\b(ga|gak|gk|ngga|nggak|nga|ngak|enggak|engga|tidak|tdk|ndak|kaga|kagak)\s*jadi\b/.test(t)) return true;
+  return false;
+}
+
 // ADMIN approval regex (deterministik, BUKAN AI)
 const RE_SETUJU = /^SETUJU\s+([A-Za-z0-9-]{6,})\s*$/i;
 const RE_TOLAK = /^TOLAK\s+([A-Za-z0-9-]{6,})(?:\s+(.+))?\s*$/i;
@@ -652,12 +662,27 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
-  if (!image && pending && looksLikeConfirmNo(raw)) {
+  // Batal saat masih TAHAP KONFIRMASI (belum tersubmit) → batalkan draft-nya.
+  if (!image && pending && (looksLikeConfirmNo(raw) || looksLikeCancel(raw))) {
     await clearPendingPengajuan(pending.msgId);
     const reply = await insertMsg(
       user.id,
       "assistant",
       "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+    );
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+  }
+
+  // Niat membatalkan TAPI tidak ada draft pending → pengajuan sudah tersubmit.
+  // Mira tidak bisa membatalkan yang sudah masuk → arahkan ke Purchasing.
+  if (!image && !pending && looksLikeCancel(raw) && !looksLikePengajuanQuery(raw)) {
+    const reply = await insertMsg(
+      user.id,
+      "assistant",
+      "Mohon maaf, pengajuan yang sudah diajukan tidak bisa saya batalkan dari sini ya. " +
+        "Pengajuan yang sudah masuk hanya bisa dibatalkan lewat tim Purchasing. " +
+        "Kalau memang perlu dibatalkan, silakan hubungi Purchasing untuk diproses langsung.\n" +
+        "<pilihan>\nCek status pengajuan saya\nAjukan dana\n</pilihan>"
     );
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
