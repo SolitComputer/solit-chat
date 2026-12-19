@@ -41,6 +41,7 @@ export type DecideResult = {
   kas_sebelum: number | null;
   kas_sesudah: number | null;
   catatan: string;
+  pesanPemohon: string;
   context: Record<string, any>;
 };
 
@@ -65,6 +66,22 @@ function medianNominal(nums: number[]): number | null {
   const mid = Math.floor(arr.length / 2);
   return arr.length % 2 ? arr[mid] : Math.round((arr[mid - 1] + arr[mid]) / 2);
 }
+
+// Pesan natural untuk pemohon. Dipakai kalau pesan_pemohon dari AI kosong,
+// bertentangan dengan keputusan final (karena ditimpa hard rule), atau bocor.
+function fallbackPesanPemohon(zona: Zona, input: DecideInput): string {
+  const nominal = `Rp ${input.nominal.toLocaleString("id-ID")}`;
+  if (zona === "hijau") {
+    return `Pengajuan ${nominal} untuk ${input.keperluan} sudah saya setujui. Pencairannya nanti diproses tim Purchasing ya.`;
+  }
+  if (zona === "merah") {
+    return `Maaf, pengajuan ${nominal} untuk ${input.keperluan} belum bisa saya setujui karena kondisinya belum memungkinkan saat ini. Kalau perlu, silakan diskusikan dengan Admin.`;
+  }
+  return `Pengajuan ${nominal} untuk ${input.keperluan} sudah saya teruskan ke Admin untuk ditinjau. Nanti saya kabari begitu ada keputusan.`;
+}
+
+// Kata yang menandakan AI menyebut aturan internal → pakai fallback.
+const LEAK_PATTERN = /(auto-?acc|batas|minimum|zona|median)/i;
 
 export async function decidePengajuan(
   user: AuthUser,
@@ -230,6 +247,21 @@ export async function decidePengajuan(
   const catatan =
     aiJson && typeof aiJson.catatan === "string" ? aiJson.catatan : "";
 
+  // Pesan AI hanya dipakai kalau keputusannya sama dengan keputusan final
+  // dan tidak menyebut aturan internal / angka kas ke yang tidak berhak.
+  const aiKeputusan =
+    aiJson && typeof aiJson === "object" ? String(aiJson.keputusan ?? "").toUpperCase() : "";
+  const aiPesan =
+    aiJson && typeof aiJson === "object" && typeof aiJson.pesan_pemohon === "string"
+      ? aiJson.pesan_pemohon.trim()
+      : "";
+  const pesanBocor =
+    LEAK_PATTERN.test(aiPesan) || (!canSeeKas(user) && /\b(kas|saldo)\b/i.test(aiPesan));
+  const pesanPemohon =
+    aiPesan && aiKeputusan === keputusan && !pesanBocor
+      ? aiPesan.slice(0, 500)
+      : fallbackPesanPemohon(zona, input);
+
   const contextSnapshot = {
     pemohon: { id: user.id, nama: user.name, role: user.role, roles: user.roles },
     pengajuan: input,
@@ -242,6 +274,7 @@ export async function decidePengajuan(
     pengajuan_7hari: splitCount,
     ai_raw: aiRaw,
     ai_parsed: aiJson,
+    pesan_pemohon: pesanPemohon,
   };
 
   // Insert decision record
@@ -274,6 +307,7 @@ export async function decidePengajuan(
       kas_sebelum: kasSebelum,
       kas_sesudah: kasSesudah,
       catatan,
+      pesanPemohon,
       context: contextSnapshot,
     };
   }
@@ -296,6 +330,7 @@ export async function decidePengajuan(
     kas_sebelum: kasSebelum,
     kas_sesudah: kasSesudah,
     catatan,
+    pesanPemohon,
     context: contextSnapshot,
   };
 }

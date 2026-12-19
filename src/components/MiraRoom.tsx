@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { formatTime, formatDateSeparator } from "@/lib/format";
+import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
 
 type MiraMsg = {
   id: string;
@@ -115,11 +116,11 @@ export default function MiraRoom() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
-  async function send() {
-    const body = input.trim();
+  async function send(textOverride?: string) {
+    const body = (textOverride ?? input).trim();
     if (!body || sending) return;
     setSending(true);
-    setInput("");
+    if (textOverride === undefined) setInput("");
     // Optimistic — append user msg
     const now = new Date().toISOString();
     setMessages((prev) => [
@@ -171,6 +172,11 @@ export default function MiraRoom() {
       last.items.push(m);
     }
   }
+
+  // Tombol hanya tampil di pesan terakhir, dan hanya kalau itu dari Mira.
+  // Tombol di pesan lama otomatis hilang supaya tidak diklik ulang.
+  const lastMsg = messages[messages.length - 1];
+  const activeOptionsId = lastMsg && lastMsg.role === "assistant" ? lastMsg.id : null;
 
   return (
     <div className="flex flex-col h-full bg-[color:var(--surface-app)]">
@@ -233,7 +239,12 @@ export default function MiraRoom() {
                 {g.items.map((m, i) => {
                   const mine = m.role === "user";
                   const prev = g.items[i - 1];
-                  const consecutive = prev && prev.role === m.role;
+                                 const consecutive = prev && prev.role === m.role;
+                  const parsed = mine
+                    ? { text: m.content, options: [] as MiraOption[] }
+                    : parseMiraOptions(m.content);
+                  const showOptions =
+                    m.id === activeOptionsId && parsed.options.length > 0 && !sending;
                   return (
                     <div
                       key={m.id}
@@ -255,9 +266,24 @@ export default function MiraRoom() {
                             : "18px 18px 18px 6px",
                         }}
                       >
-                        <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
-                          {renderContent(m.content)}
+                                              <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
+                          {renderContent(parsed.text)}
                         </div>
+                        {showOptions && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {parsed.options.map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => send(opt.value)}
+                                disabled={sending}
+                                className="rounded-full border border-[color:var(--brand-600)] bg-white px-3 py-1 text-[13px] font-medium text-[color:var(--brand-700)] hover:bg-[color:var(--brand-50)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <div className={`text-[10.5px] mt-1 text-right ${mine ? "text-white/80" : "text-slate-500"}`}>
                           {formatTime(m.created_at)}
                         </div>
@@ -302,7 +328,7 @@ export default function MiraRoom() {
           </div>
           <button
             type="button"
-            onClick={send}
+                onClick={() => send()}
             disabled={!input.trim() || sending}
             className="w-11 h-11 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 text-white shadow-sm flex items-center justify-center transition"
             title="Kirim"
