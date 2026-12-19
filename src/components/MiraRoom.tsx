@@ -215,11 +215,12 @@ export default function MiraRoom() {
     const replySnapshot = replyingTo;
     setReplyingTo(null);
 
+    const optimisticId = `optimistic-${Date.now()}`;
     const now = new Date().toISOString();
     setMessages((prev) => [
       ...prev,
       {
-        id: `optimistic-${Date.now()}`,
+        id: optimisticId,
         role: "user",
         content: body || "📷 Gambar",
         metadata: replySnapshot ? { reply_to: replySnapshot } : null,
@@ -227,7 +228,7 @@ export default function MiraRoom() {
       },
     ]);
     try {
-      await fetch("/api/mira/messages", {
+      const r = await fetch("/api/mira/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -236,9 +237,23 @@ export default function MiraRoom() {
           reply_to: replySnapshot ? { id: replySnapshot.id } : null,
         }),
       });
+      // fetch TIDAK throw pada HTTP 500 — cek manual, kalau nggak pesan ilang diam-diam.
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d?.success) {
+        throw new Error(d?.error || `Gagal kirim (HTTP ${r.status})`);
+      }
+      // Sukses → sinkron ke server (optimistic diganti pesan asli + balasan Mira).
       await load();
-    } catch {
-      await load();
+    } catch (err) {
+      // JANGAN load() di sini — itu yang bikin pesan ilang. Pertahankan bubble & tandai gagal.
+      console.error("[Mira] gagal kirim:", err);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === optimisticId
+            ? { ...m, metadata: { ...(m.metadata ?? {}), failed: true } }
+            : m
+        )
+      );
     } finally {
       setSending(false);
       textRef.current?.focus();
@@ -425,7 +440,11 @@ export default function MiraRoom() {
                             </div>
                           )}
                           <div className={`text-[10.5px] mt-1 text-right ${mine ? "text-white/80" : "text-slate-500"}`}>
-                            {formatTime(m.created_at)}
+                            {m.metadata?.failed ? (
+                              <span className="text-amber-200 font-semibold">⚠ Gagal terkirim</span>
+                            ) : (
+                              formatTime(m.created_at)
+                            )}
                           </div>
                         </div>
                       </div>
