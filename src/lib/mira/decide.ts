@@ -217,15 +217,9 @@ export async function decidePengajuan(
   // (transparansi — jejak pemisahan wewenang tetap ada, tanpa menahan keputusan).
   const requesterIsApprover = isConflictRole([user.role, ...(user.roles ?? [])]);
 
-  // --- Hard rule 5: ≥3 pengajuan 7 hari dari pemohon sama → indikasi split ---
-  if (splitCount >= 3) {
-    if (zona === "hijau") {
-      alasan.push(
-        `Pemohon sudah ${splitCount}x ajukan dana dalam 7 hari — indikasi pemecahan nominal.`
-      );
-      zona = "kuning";
-    }
-  }
+  // --- Hard rule 5: DINONAKTIFKAN (kebijakan: pengajuan boleh berkali-kali) ---
+  // Frekuensi pengajuan TIDAK lagi membatasi auto-ACC. Nominal besar tetap kena
+  // hard rule 1 (> BATAS → eskalasi). splitCount tetap dihitung untuk konteks AI.
 
   // --- Hard rule 6: nominal jauh di atas kewajaran riwayat (median) → MERAH ---
   if (median !== null && input.nominal > median * 3) {

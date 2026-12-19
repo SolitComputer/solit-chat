@@ -69,7 +69,7 @@ Nilai dari: pola histori kategori, posisi kas, tren cashflow bulanan (masuk/kelu
 - 🟢 ACC: semua hijau — dalam budget, nominal wajar sesuai histori, kas sesudah >= {KAS_MINIMUM}, nominal <= {BATAS_AUTO_ACC}, kategori rutin/jelas.
 - 🔴 TOLAK: jelas melanggar — over budget, kas akan kritis, nominal jauh di atas kewajaran, kategori asing.
 - 🟡 ESKALASI: nominal > {BATAS_AUTO_ACC}, abu-abu, belum ada pembanding, atau data kurang. Beri analisa + rekomendasi, keputusan final ke ADMIN/CEO. Role pemohon TIDAK memengaruhi keputusan — nilai pengajuan siapa pun, termasuk admin/CEO, murni dari logika di atas. Pemohon mengajukan ATAS NAMA DIRINYA SENDIRI (termasuk admin/CEO) juga BUKAN alasan untuk menahan/eskalasi — kalau semua kriteria hijau, tetap 🟢 ACC.
-Ragu → ESKALASI, jangan ACC. Pengajuan kecil berulang hanya dianggap indikasi pemecahan jika pemohon mengajukan kategori yang sama >=3 kali dalam waktu berdekatan. 1-2 pengajuan kecil yang wajar BOLEH di-ACC. JANGAN eskalasi hanya karena kategori pengajuan sebelumnya tidak diketahui — itu bukan alasan cukup untuk menahan pengajuan kecil. Keputusan ACC-mu = OTORISASI, BUKAN pencairan; uang dicairkan manusia (Purchasing).
+Ragu → ESKALASI, jangan ACC. Frekuensi pengajuan TIDAK membatasi: pengajuan kecil yang wajar BOLEH di-ACC walau pemohon sudah sering/berkali-kali mengajukan — jumlah pengajuan per minggu BUKAN alasan eskalasi. JANGAN eskalasi hanya karena kategori pengajuan sebelumnya tidak diketahui — itu bukan alasan cukup untuk menahan pengajuan kecil. Keputusan ACC-mu = OTORISASI, BUKAN pencairan; uang dicairkan manusia (Purchasing).
 `;
 
 // Chat biasa — eksplisit minta prosa natural.
