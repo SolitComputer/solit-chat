@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { withAuth, type AuthUser } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { CHAT_BUCKET } from "@/lib/storage";
 import { sendPushToUsers } from "@/lib/push";
 import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
@@ -214,7 +215,28 @@ export const GET = withAuth(async (req, _ctx, user) => {
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
-  return NextResponse.json({ success: true, messages: data ?? [] });
+  const msgs = (data ?? []) as any[];
+  const imgPaths = Array.from(
+    new Set(
+      msgs
+        .map((m) => m?.metadata?.image_path)
+        .filter((p): p is string => typeof p === "string" && p.length > 0)
+    )
+  );
+  if (imgPaths.length > 0) {
+    const { data: signed } = await supabaseAdmin.storage
+      .from(CHAT_BUCKET)
+      .createSignedUrls(imgPaths, 3600);
+    const map = new Map<string, string>();
+    (signed ?? []).forEach((s) => {
+      if (s?.path && s?.signedUrl) map.set(s.path, s.signedUrl);
+    });
+    for (const m of msgs) {
+      const p = m?.metadata?.image_path;
+      if (p && map.has(p)) m.metadata = { ...m.metadata, image_url: map.get(p) };
+    }
+  }
+  return NextResponse.json({ success: true, messages: msgs });
 });
 
 // ---------- POST ----------
@@ -229,7 +251,22 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: false, message: "Body tidak valid" }, { status: 400 });
   }
   const raw = typeof body?.body === "string" ? body.body.trim() : "";
-  if (!raw) {
+  // Gambar opsional. path WAJIB diawali "<user.id>/" — cegah user baca file
+  // upload milik orang lain lewat path tebakan (upload route simpan di folder user.id).
+  const image =
+    body?.image &&
+    typeof body.image.path === "string" &&
+    body.image.path.startsWith(`${user.id}/`)
+      ? {
+          path: body.image.path as string,
+          name: typeof body.image.name === "string" ? body.image.name : null,
+          content_type:
+            typeof body.image.content_type === "string"
+              ? body.image.content_type
+              : "image/jpeg",
+        }
+      : null;
+  if (!raw && !image) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
   }
   if (raw.length > 4000) {
@@ -237,12 +274,19 @@ export const POST = withAuth(async (req, _ctx, user) => {
   }
 
   // Simpan pesan user dulu (audit trail)
-  const userMsg = await insertMsg(user.id, "user", raw);
+  const userMsg = await insertMsg(
+    user.id,
+    "user",
+    raw,
+    image
+      ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
+      : null
+  );
 
   // ---------- (C) APPROVAL — ADMIN ONLY, DETERMINISTIC REGEX ----------
   const mSetuju = raw.match(RE_SETUJU);
   const mTolak  = raw.match(RE_TOLAK);
-  if ((mSetuju || mTolak) && canApprove(user.roles)) {
+if (!image && (mSetuju || mTolak) && canApprove(user.roles)) {
     const decId = (mSetuju ? mSetuju[1] : mTolak![1]).trim();
     const alasanManual = mTolak ? (mTolak[2] ?? "").trim() : "";
     const action: "approve" | "reject" = mSetuju ? "approve" : "reject";
@@ -410,7 +454,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
   const pending = await getPendingPengajuan(user.id);
-  if (pending && looksLikeConfirmYes(raw)) {
+  if (!image && pending && looksLikeConfirmYes(raw)) {
     await clearPendingPengajuan(pending.msgId);
 
     // Tahap 1: INSERT baris fund_requests di POS (status default "Menunggu").
@@ -533,7 +577,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
-  if (pending && looksLikeConfirmNo(raw)) {
+  if (!image && pending && looksLikeConfirmNo(raw)) {
     await clearPendingPengajuan(pending.msgId);
     const reply = await insertMsg(
       user.id,
@@ -545,7 +589,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.1) PENGAJUAN BARU ----------
   const nominalGuess = parseNominal(raw);
-  if (looksLikePengajuan(raw) || nominalGuess !== null) {
+  if (!image && (looksLikePengajuan(raw) || nominalGuess !== null)) {
     // Ekstrak {nominal, kategori, keperluan} via Claude (JSON)
     const extracted = await extractPengajuanFields(raw, user);
     if (!extracted.nominal || !extracted.kategori || !extracted.keperluan) {
@@ -626,13 +670,41 @@ export const POST = withAuth(async (req, _ctx, user) => {
         waktu_sekarang: toWIB(new Date().toISOString()),
       });
 
-    const messages = history
+        const messages = history
       .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) => ({ role: m.role as "user" | "assistant", content: String(m.content ?? "") }));
 
+    // Turn ini ada gambar → unduh byte-nya dari storage, ubah base64, dan tempel
+    // sebagai blok image di pesan user TERAKHIR. Hanya gambar turn ini yang dikirim;
+    // gambar lama di history tidak ikut (hemat token).
+    if (image) {
+      try {
+        const { data: blob } = await supabaseAdmin.storage
+          .from(CHAT_BUCKET)
+          .download(image.path);
+        if (blob) {
+          const b64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
+          const mt = /^image\/(jpeg|png|gif|webp)$/.test(image.content_type)
+            ? image.content_type
+            : "image/jpeg";
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].role === "user") {
+              (messages[i] as any).content = [
+                { type: "image", source: { type: "base64", media_type: mt, data: b64 } },
+                { type: "text", text: raw || "Tolong lihat dan analisa gambar ini." },
+              ];
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        console.error("[mira] gagal baca gambar:", e);
+      }
+    }
+
     const resp = await anthropic.messages.create({
       model,
-      max_tokens: 800,
+      max_tokens: 2000,
       system: sysWithCtx,
       messages,
     });
