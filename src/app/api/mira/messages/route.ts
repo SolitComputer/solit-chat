@@ -590,6 +590,28 @@ export const POST = withAuth(async (req, _ctx, user) => {
       }
     }
 
+    // Transparansi (opsi B): pemohon yang punya wewenang approve + keputusan
+    // OTOMATIS Mira (ACC/tolak) → kabari admin LAIN sebagai "FYI". Bukan minta
+    // approval; cuma jejak pemisahan wewenang.
+    if (res.requesterIsApprover && (res.status === "acc_by_ai" || res.status === "rejected_by_ai")) {
+      const otherAdmins = (await getUserIdsByRole("ADMIN")).filter((uid) => uid !== user.id);
+      if (otherAdmins.length > 0) {
+        const hasil = res.status === "acc_by_ai" ? "DISETUJUI" : "DITOLAK";
+        const fyiMsg =
+          `ℹ️ FYI — pengajuan dari sesama pemegang wewenang\n` +
+          `${user.name} (${user.role}) mengajukan ${rupiah(pending.data.nominal)} (${pending.data.kategori}) untuk "${pending.data.keperluan}".\n` +
+          `Keputusan Mira: ${hasil} otomatis. Ini pemberitahuan, bukan permintaan persetujuan.`;
+        for (const uid of otherAdmins) {
+          await sendMiraMessageTo(uid, fyiMsg, { decision_id: res.decisionId, fyi: true });
+        }
+        sendPushToUsers(otherAdmins, {
+          title: "Mira",
+          body: `FYI: ${user.name} (${user.role}) — pengajuan ${rupiah(pending.data.nominal)} ${hasil.toLowerCase()} otomatis.`,
+          data: { type: "mira_fyi", decision_id: res.decisionId },
+        }).catch(() => { });
+      }
+    }
+
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 

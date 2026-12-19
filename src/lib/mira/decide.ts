@@ -44,6 +44,7 @@ export type DecideResult = {
   kas_sesudah: number | null;
   catatan: string;
   pesanPemohon: string;
+  requesterIsApprover: boolean;
   context: Record<string, any>;
 };
 
@@ -210,13 +211,11 @@ export async function decidePengajuan(
     zona = "merah";
   }
 
-  // --- Hard rule 4: pemohon role approver / conflict ---
-  if (isConflictRole([user.role, ...(user.roles ?? [])])) {
-    if (zona === "hijau") {
-      alasan.push("Pemohon punya role approver — potensi konflik kepentingan.");
-      zona = "kuning";
-    }
-  }
+  // --- Hard rule 4: pemohon ber-role approver ---
+  // TIDAK lagi dieskalasi otomatis. Mira menilai pengajuan siapa pun murni dari
+  // logika; cukup DITANDAI agar route bisa kirim notif "FYI" ke admin lain
+  // (transparansi — jejak pemisahan wewenang tetap ada, tanpa menahan keputusan).
+  const requesterIsApprover = isConflictRole([user.role, ...(user.roles ?? [])]);
 
   // --- Hard rule 5: ≥3 pengajuan 7 hari dari pemohon sama → indikasi split ---
   if (splitCount >= 3) {
@@ -321,6 +320,7 @@ export async function decidePengajuan(
       kas_sesudah: kasSesudah,
       catatan,
       pesanPemohon,
+      requesterIsApprover,
       context: contextSnapshot,
     };
   }
@@ -344,6 +344,7 @@ export async function decidePengajuan(
     kas_sesudah: kasSesudah,
     catatan,
     pesanPemohon,
+    requesterIsApprover,
     context: contextSnapshot,
   };
 }
