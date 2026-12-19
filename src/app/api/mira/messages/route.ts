@@ -97,6 +97,19 @@ function looksLikePengajuan(text: string): boolean {
   );
 }
 
+// Deteksi PERTANYAAN tentang pengajuan (siapa/berapa/status/riwayat/dll),
+// BUKAN niat mengajukan dana. Kalau true → jangan masuk alur "pengajuan baru",
+// biar dijawab di chat biasa pakai konteks histori_pengajuan. Fix bug: pesan
+// "siapa yang terakhir mengajukan dana?" dulu salah dikira mau ajukan.
+function looksLikePengajuanQuery(text: string): boolean {
+  const t = text.toLowerCase();
+  return (
+    /\b(siapa|apa|apakah|kapan|mana|kenapa|mengapa|bagaimana|gimana|berapakah|berapa banyak)\b/.test(t) ||
+    /\b(cek|lihat|tampilkan|tunjukkan|daftar|list|riwayat|history|status|rekap|sebutkan|sebutin|nanya|tanya)\b/.test(t) ||
+    /\byang\s+(terakhir|barusan|baru\s*saja|pertama|tadi)\b/.test(t)
+  );
+}
+
 function looksLikeConfirmYes(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (t.length === 0 || t.length > 40) return false;
@@ -592,7 +605,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.1) PENGAJUAN BARU ----------
   const nominalGuess = parseNominal(raw);
-  if (!image && (looksLikePengajuan(raw) || nominalGuess !== null)) {
+  if (!image && !looksLikePengajuanQuery(raw) && (looksLikePengajuan(raw) || nominalGuess !== null)) {
     // Ekstrak {nominal, kategori, keperluan} via Claude (JSON)
     const extracted = await extractPengajuanFields(raw, user);
     if (!extracted.nominal || !extracted.kategori || !extracted.keperluan) {
