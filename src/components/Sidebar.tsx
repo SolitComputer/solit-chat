@@ -37,7 +37,8 @@ type Filter = "all" | "unread" | "group";
 
 export default function Sidebar() {
   const [me, setMe] = useState<Me | null>(null);
-  const [convs, setConvs] = useState<Conv[]>([]);
+  const [convs, setConvs] = useState<Conv[]>([]);            // daftar NON-arsip (Chat/Grup)
+  const [archivedConvs, setArchivedConvs] = useState<Conv[]>([]); // daftar ARSIP — selalu di-load (buat pager)
   const [archivedCount, setArchivedCount] = useState(0);
   const [viewArchived, setViewArchived] = useState(false);
   const [q, setQ] = useState("");
@@ -50,27 +51,44 @@ export default function Sidebar() {
   const [showNotifSound, setShowNotifSound] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingArch, setLoadingArch] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selectMode = selected.size > 0;
   const longPressedRef = useRef(false);
   const pathname = usePathname();
   const router = useRouter();
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const swipeStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const didSwipe = useRef(false);
   const aiTapStart = useRef<{ x: number; y: number } | null>(null);
-  const [slideDir, setSlideDir] = useState<"left" | "right">("right");
-  const prevIndexRef = useRef(0);
 
+  // ===== Pager geser ala WA (mobile) =====
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ x: number; y: number; decided: null | "h" | "v"; width: number; lastDx: number } | null>(null);
+  const [dragX, setDragX] = useState(0);      // geseran jari (px) saat ditarik
+  const [dragging, setDragging] = useState(false); // true = lagi ditarik (matikan transition)
+  // Overlay Profil ikut jari (ala WA) — nempel sama Arsip pas transisi
+  const profileStart = useRef<{ x: number; y: number; decided: null | "h" | "v"; lastDx: number } | null>(null);
+  const [profileDragX, setProfileDragX] = useState(0);        // geseran overlay Profil (px); 0 = posisi diam
+  const [profileDragging, setProfileDragging] = useState(false);
+
+  // Load dua-duanya sekaligus: non-arsip + arsip (biar pager mulus & nggak nge-flash)
   const load = useCallback(async () => {
-    const r = await fetch(`/api/conversations${viewArchived ? "?archived=1" : ""}`);
-    const d = await r.json();
-    if (d.success) {
-      setConvs(d.conversations);
-      setArchivedCount(d.archived_count ?? 0);
+    const [r1, r2] = await Promise.all([
+      fetch("/api/conversations"),
+      fetch("/api/conversations?archived=1"),
+    ]);
+    const d1 = await r1.json();
+    const d2 = await r2.json();
+    if (d1.success) {
+      setConvs(d1.conversations);
+      setArchivedCount(d1.archived_count ?? 0);
+    }
+    if (d2.success) {
+      setArchivedConvs(d2.conversations);
     }
     setLoading(false);
-  }, [viewArchived]);
+    setLoadingArch(false);
+  }, []);
 
   useEffect(() => {
     fetch("/api/me")
@@ -83,14 +101,6 @@ export default function Sidebar() {
   useEffect(() => {
     load();
   }, [load, pathname]);
-
-  // Pindah daftar ↔ arsip: keluar mode-pilih + kosongin list dulu biar daftar
-  // lama nggak nge-flash sebentar sebelum data view baru masuk.
-  useEffect(() => {
-    setSelected(new Set());
-    setConvs([]);
-    setLoading(true);
-  }, [viewArchived]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -105,17 +115,28 @@ export default function Sidebar() {
     [convs]
   );
 
-  const filtered = useMemo(() => {
-    const term = q.toLowerCase().trim();
-    return convs.filter((c) => {
-      if (term && !c.name.toLowerCase().includes(term)) return false;
-      if (!viewArchived) {
-        if (filter === "unread" && c.unread_count <= 0) return false;
-        if (filter === "group" && c.type !== "group") return false;
-      }
-      return true;
-    });
-  }, [convs, q, filter, viewArchived]);
+  // Cocokin kata pencarian
+  const matchesQ = useCallback(
+    (c: Conv) => {
+      const term = q.toLowerCase().trim();
+      return !term || c.name.toLowerCase().includes(term);
+    },
+    [q]
+  );
+
+  // Isi tiap panel pager
+  const panelChat = useMemo(
+    () => convs.filter((c) => matchesQ(c) && (filter === "unread" ? c.unread_count > 0 : true)),
+    [convs, matchesQ, filter]
+  );
+  const panelGroup = useMemo(
+    () => convs.filter((c) => matchesQ(c) && c.type === "group"),
+    [convs, matchesQ]
+  );
+  const panelArchived = useMemo(
+    () => archivedConvs.filter((c) => matchesQ(c)),
+    [archivedConvs, matchesQ]
+  );
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -151,9 +172,11 @@ export default function Sidebar() {
     setSelected(new Set());
   }
 
+  // Gabungan non-arsip + arsip buat cari chat terpilih (pilih bisa di panel mana aja)
+  const allConvs = useMemo(() => [...convs, ...archivedConvs], [convs, archivedConvs]);
   const selectedConvs = useMemo(
-    () => convs.filter((c) => selected.has(convKey(c))),
-    [convs, selected]
+    () => allConvs.filter((c) => selected.has(convKey(c))),
+    [allConvs, selected]
   );
   const allPinned = selectedConvs.length > 0 && selectedConvs.every((c) => c.pinned_at);
 
@@ -189,8 +212,9 @@ export default function Sidebar() {
         })
       )
     );
-    // Optimistic: langsung hilangkan dari daftar (sengaja TIDAK load() biar nggak balik)
+    // Optimistic: langsung hilangkan dari kedua daftar (sengaja TIDAK load() biar nggak balik)
     setConvs((prev) => prev.filter((c) => !keys.has(convKey(c))));
+    setArchivedConvs((prev) => prev.filter((c) => !keys.has(convKey(c))));
     clearSelection();
   }
 
@@ -256,13 +280,6 @@ export default function Sidebar() {
   // Posisi tab aktif buat indikator meluncur di bottom nav (0=Chat, 1=Grup, 2=Arsip)
   const bottomNavIndex = viewArchived ? 2 : filter === "group" ? 1 : 0;
 
-  // Arah slide konten list pas pindah tab (maju → dari kanan, mundur → dari kiri)
-  useEffect(() => {
-    if (bottomNavIndex > prevIndexRef.current) setSlideDir("right");
-    else if (bottomNavIndex < prevIndexRef.current) setSlideDir("left");
-    prevIndexRef.current = bottomNavIndex;
-  }, [bottomNavIndex]);
-
   // Pindah tab via index (dipakai bottom nav + geser). 3 = Profil (Anda)
   function goToTab(i: number) {
     if (i < 0 || i > 3) return;
@@ -279,27 +296,65 @@ export default function Sidebar() {
     }
   }
 
-  // Geser kiri/kanan di daftar chat buat pindah tab (mobile)
-  function onListTouchStart(e: React.TouchEvent) {
-    const t = e.touches[0];
-    swipeStart.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+  // ===== Geser interaktif ala WA: konten ikut jari + snap (mobile) =====
+  function onPagerTouchStart(e: React.TouchEvent) {
     didSwipe.current = false;
+    if (selectMode) { dragRef.current = null; return; } // jangan geser pas lagi milih
+    const t = e.touches[0];
+    const w = trackRef.current
+      ? trackRef.current.offsetWidth / 3
+      : (typeof window !== "undefined" ? window.innerWidth : 360);
+    dragRef.current = { x: t.clientX, y: t.clientY, decided: null, width: w, lastDx: 0 };
   }
-  function onListTouchEnd(e: React.TouchEvent) {
-    const s = swipeStart.current;
-    swipeStart.current = null;
+  function onPagerTouchMove(e: React.TouchEvent) {
+    const s = dragRef.current;
     if (!s) return;
-    const t = e.changedTouches[0];
+    const t = e.touches[0];
     const dx = t.clientX - s.x;
     const dy = t.clientY - s.y;
-    const dt = Date.now() - s.t;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 600) {
-      didSwipe.current = true;
-      goToTab(dx < 0 ? bottomNavIndex + 1 : bottomNavIndex - 1);
-      setTimeout(() => { didSwipe.current = false; }, 400);
+    // Tentukan arah gestur sekali: horizontal (geser tab) vs vertikal (scroll list)
+    if (s.decided === null) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      s.decided = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      if (s.decided === "h") setDragging(true);
     }
+    if (s.decided !== "h") return; // biarin scroll vertikal jalan (touch-action: pan-y)
+    s.lastDx = dx; // geseran jari mentah → dipakai buat keputusan pindah tab
+    // Arsip (index 2) geser kiri → transisi ke Profil:
+    // Arsip ikut geser keluar ke kiri + overlay Profil masuk dari kanan BARENGAN (seam-nya ketemu → mulus kayak pager biasa)
+    if (bottomNavIndex === 2 && dx < 0) {
+      const d = Math.max(dx, -s.width); // jangan lewat 1 layar
+      setProfileDragging(true);
+      setProfileDragX(d); // geserin overlay Profil masuk
+      setDragX(d);        // geserin track Arsip keluar (nempel sama Profil)
+      return;
+    }
+    let d = dx;
+    // Efek "karet" di ujung kiri: index 0 geser-kanan (nggak ada tab sebelum) — cuma visual
+    if (bottomNavIndex === 0 && d > 0) d = d / 3;
+    setDragX(d);
   }
-  function onListClickCapture(e: React.MouseEvent) {
+  function onPagerTouchEnd() {
+    const s = dragRef.current;
+    dragRef.current = null;
+    setDragging(false);
+    setDragX(0);
+    setProfileDragging(false);
+    setProfileDragX(0);
+    if (!s || s.decided !== "h") return;
+    const threshold = Math.max(48, s.width * 0.22); // lewat ~22% lebar layar → pindah tab
+    if (s.lastDx <= -threshold) {
+      // geser kiri: Chat → Grup → Arsip → Profil (index 2 + 1 = 3 → goToTab buka Profil)
+      didSwipe.current = true;
+      goToTab(bottomNavIndex + 1);
+    } else if (s.lastDx >= threshold && bottomNavIndex > 0) {
+      didSwipe.current = true;
+      goToTab(bottomNavIndex - 1);
+    }
+    // kalau nggak lewat threshold → dragX & profileDragX balik 0 (transition snap-back jalan)
+  }
+  function onPagerClickCapture(e: React.MouseEvent) {
+    // Buang klik sisa setelah geser (biar nggak kebuka chat yang kegeser)
     if (didSwipe.current) {
       e.preventDefault();
       e.stopPropagation();
@@ -320,22 +375,351 @@ export default function Sidebar() {
     const t = e.changedTouches[0];
     const dx = Math.abs(t.clientX - s.x);
     const dy = Math.abs(t.clientY - s.y);
-    if (dx < 10 && dy < 10) router.push(href); // tap murni (bukan scroll/geser)
+    if (dx < 10 && dy < 10 && !didSwipe.current) router.push(href); // tap murni (bukan scroll/geser)
   }
 
-  // Geser ke kanan di halaman profil → balik (tutup profil)
-  function onProfileTouchEnd(e: React.TouchEvent) {
-    const s = swipeStart.current;
-    swipeStart.current = null;
+  // ===== Geser overlay Profil ikut jari (geser kanan buat tutup) =====
+  function onProfileTouchStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    profileStart.current = { x: t.clientX, y: t.clientY, decided: null, lastDx: 0 };
+  }
+  function onProfileTouchMove(e: React.TouchEvent) {
+    const s = profileStart.current;
     if (!s) return;
-    const t = e.changedTouches[0];
+    const t = e.touches[0];
     const dx = t.clientX - s.x;
     const dy = t.clientY - s.y;
-    const dt = Date.now() - s.t;
-    if (dx > 70 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 600) {
-      setShowProfile(false);
+    if (s.decided === null) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      s.decided = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      if (s.decided === "h") setProfileDragging(true);
+    }
+    if (s.decided !== "h") return; // vertikal → biarin scroll (touch-action: pan-y)
+    s.lastDx = dx;
+    let d = dx;
+    if (d < 0) d = d / 3; // geser kiri mentok (Profil udah penuh) → karet
+    setProfileDragX(d);   // geser kanan → overlay ikut jari keluar ke kanan
+  }
+  function onProfileTouchEnd() {
+    const s = profileStart.current;
+    profileStart.current = null;
+    setProfileDragging(false);
+    setProfileDragX(0);
+    if (!s || s.decided !== "h") return;
+    const w = typeof window !== "undefined" ? window.innerWidth : 360;
+    if (s.lastDx >= Math.max(48, w * 0.22)) {
+      setShowProfile(false); // geser kanan cukup jauh → tutup Profil (balik ke Arsip)
     }
   }
+
+  // ===== Satu baris chat (dipakai semua panel) =====
+  const renderRow = (c: Conv) => {
+    const href = c.type === "dm" ? `/dm/${c.id}` : `/group/${c.id}`;
+    const active = pathname === href;
+    return (
+      <Link
+        key={`${c.type}:${c.id}`}
+        href={href}
+        onContextMenu={(e) => onRowContextMenu(e, c)}
+        onTouchStart={(e) => onRowTouchStart(e, c)}
+        onTouchEnd={clearLong}
+        onTouchMove={clearLong}
+        onTouchCancel={clearLong}
+        onClick={(e) => {
+          // Buang klik sisa dari long-press / geser (biar nggak ke-toggle balik / navigasi)
+          if (didSwipe.current) {
+            e.preventDefault();
+            return;
+          }
+          if (longPressedRef.current) {
+            e.preventDefault();
+            longPressedRef.current = false;
+            return;
+          }
+          // Mode pilih: tap = pilih/batal, bukan buka chat
+          if (selectMode) {
+            e.preventDefault();
+            toggleSelect(c);
+          }
+        }}
+        className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition select-none ${
+          selected.has(`${c.type}:${c.id}`)
+            ? "bg-[color:var(--brand-50)]"
+            : active
+            ? "bg-cyan-50"
+            : "hover:bg-slate-50 active:bg-slate-100"
+        }`}
+        style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
+      >
+        <div className="relative">
+          <Avatar
+            id={c.type === "dm" ? c.id : `group:${c.id}`}
+            name={c.name}
+            photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
+            size={52}
+            shape={c.type === "group" ? "square" : "circle"}
+          />
+          {selected.has(`${c.type}:${c.id}`) && (
+            <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center ring-2 ring-white z-10">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </span>
+          )}
+          {c.type === "group" && (
+            <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-[color:var(--brand-600)]">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 00-3-3.87" />
+                <path d="M16 3.13a4 4 0 010 7.75" />
+              </svg>
+            </span>
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-semibold text-slate-900" : "font-medium text-slate-800"}`}>
+              {c.pinned_at && (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-600)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <line x1="12" y1="17" x2="12" y2="22" />
+                  <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
+                </svg>
+              )}
+              <span className="truncate">{c.name}</span>
+            </div>
+            <div className="shrink-0 flex items-center">
+              <span
+                className={`text-[11px] tabular-nums ${
+                  c.unread_count > 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"
+                } md:group-hover:hidden`}
+              >
+                {formatConvTime(c.last_time)}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => openRowMenu(e, c)}
+                className="hidden md:group-hover:flex w-6 h-6 -mr-1 rounded-full hover:bg-slate-200 items-center justify-center text-slate-500"
+                title="Opsi"
+                aria-label="Opsi"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M7 10l5 5 5-5z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2 mt-0.5">
+            <div className={`flex items-center gap-1 min-w-0 text-[13px] ${c.unread_count > 0 ? "text-slate-700 font-medium" : "text-slate-500"}`}>
+              {c.last_outgoing && (
+                <span className="inline-flex shrink-0">
+                  <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
+                </span>
+              )}
+              <span className="truncate">{c.last_message || "—"}</span>
+            </div>
+            {c.unread_count > 0 && (
+              <span className="bg-[color:var(--brand-600)] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[var(--sh-xs)] tabular-nums">
+                {c.unread_count > 99 ? "99+" : c.unread_count}
+              </span>
+            )}
+          </div>
+        </div>
+      </Link>
+    );
+  };
+
+  // ===== Header pinned (Diarsipkan + Mira + Melody) — hanya panel NON-arsip =====
+  const renderPinned = (archivedContext: boolean, withArchivedRow: boolean) => {
+    if (archivedContext) return null;
+    return (
+      <>
+        {/* Baris "Diarsipkan" di atas (mobile only, ala WA Android) */}
+        {withArchivedRow && archivedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setViewArchived(true)}
+            className="md:hidden w-full flex items-center gap-3 px-4 py-3 border-b border-slate-100/70 hover:bg-slate-50 active:bg-slate-100 text-left transition-colors"
+          >
+            <span className="w-11 h-11 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center shrink-0">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="21 8 21 21 3 21 3 8" />
+                <rect x="1" y="3" width="22" height="5" />
+                <line x1="10" y1="12" x2="14" y2="12" />
+              </svg>
+            </span>
+            <span className="flex-1 text-[15px] font-medium text-slate-700">Diarsipkan</span>
+            <span className="text-[12px] font-semibold text-[color:var(--brand-600)] bg-[color:var(--brand-50)] px-2 py-0.5 rounded-full">{archivedCount}</span>
+          </button>
+        )}
+
+        {/* ===== Mira · CFO AI — PINNED paling atas (role-gated) ===== */}
+        {!loading && me && canUseMira({ role: me.role, roles: me.roles }) && (
+          <Link
+            href="/mira"
+            onTouchStart={aiTapTouchStart}
+            onTouchEnd={(e) => aiTapTouchEnd(e, "/mira")}
+            onClick={(e) => {
+              // Desktop: klik mouse. HP: udah ditangani touchend di atas.
+              e.preventDefault();
+              if (didSwipe.current) return;
+              router.push("/mira");
+            }}
+            className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
+              pathname === "/mira" ? "bg-[color:var(--brand-soft)]" : ""
+            }`}
+          >
+            <div className="relative">
+              <span
+                className="inline-flex items-center justify-center shrink-0 rounded-full bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
+                style={{ width: 52, height: 52 }}
+                aria-label="Mira"
+              >
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="7" width="18" height="12" rx="3" />
+                  <path d="M12 3v4" />
+                  <circle cx="8.5" cy="13" r="1.2" fill="currentColor" />
+                  <circle cx="15.5" cy="13" r="1.2" fill="currentColor" />
+                  <path d="M9 17h6" />
+                </svg>
+              </span>
+              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-[color:var(--brand-600)]">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
+                </svg>
+              </span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="text-[15px] font-semibold text-slate-900 truncate flex items-center gap-1">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-600)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <line x1="12" y1="17" x2="12" y2="22" />
+                    <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
+                  </svg>
+                  <span className="truncate">Mira</span>
+                  <span className="ml-1 px-1.5 py-0.5 rounded bg-[color:var(--brand-50)] text-[10px] font-semibold text-[color:var(--brand-700)] uppercase tracking-wide">
+                    AI
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 mt-0.5">
+                <div className="text-[13px] text-slate-500 truncate">
+                  CFO AI · nilai pengajuan dana
+                </div>
+              </div>
+            </div>
+          </Link>
+        )}
+
+        {/* ===== Melody · AI CEO — PINNED, visible untuk SEMUA karyawan login ===== */}
+        {!loading && me && canUseMelody({ role: me.role, roles: me.roles }) && (
+          <Link
+            href="/melody"
+            onTouchStart={aiTapTouchStart}
+            onTouchEnd={(e) => aiTapTouchEnd(e, "/melody")}
+            onClick={(e) => {
+              e.preventDefault();
+              if (didSwipe.current) return;
+              router.push("/melody");
+            }}
+            className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
+              pathname === "/melody" ? "bg-[color:var(--brand-soft)]" : ""
+            }`}
+          >
+            <div className="relative">
+              <span
+                className="inline-flex items-center justify-center shrink-0 rounded-full text-white shadow-[var(--sh-sm)]"
+                style={{
+                  width: 52,
+                  height: 52,
+                  background: "linear-gradient(135deg, #a855f7 0%, #ec4899 100%)",
+                }}
+                aria-label="Melody"
+              >
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 18V5l12-2v13" />
+                  <circle cx="6" cy="18" r="3" />
+                  <circle cx="18" cy="16" r="3" />
+                </svg>
+              </span>
+              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-fuchsia-600">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
+                </svg>
+              </span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="text-[15px] font-semibold text-slate-900 truncate flex items-center gap-1">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ec4899" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M9 18V5l12-2v13" />
+                    <circle cx="6" cy="18" r="3" />
+                    <circle cx="18" cy="16" r="3" />
+                  </svg>
+                  <span className="truncate">Melody</span>
+                  <span className="ml-1 px-1.5 py-0.5 rounded bg-fuchsia-50 text-[10px] font-semibold text-fuchsia-700 uppercase tracking-wide">
+                    AI
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 mt-0.5">
+                <div className="text-[13px] text-slate-500 truncate">
+                  AI CEO · analisa stok, sales & absen
+                </div>
+              </div>
+            </div>
+          </Link>
+        )}
+      </>
+    );
+  };
+
+  // ===== Isi list per panel (skeleton / empty / baris) =====
+  const renderRows = (list: Conv[], kind: "chat" | "group" | "archived") => {
+    const isArch = kind === "archived";
+    const showSkel = isArch
+      ? loadingArch && archivedConvs.length === 0
+      : loading && convs.length === 0;
+    if (showSkel) return <ChatListSkeleton rows={7} />;
+    if (list.length === 0) {
+      const icon = isArch ? (
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="21 8 21 21 3 21 3 8" />
+          <rect x="1" y="3" width="22" height="5" />
+          <line x1="10" y1="12" x2="14" y2="12" />
+        </svg>
+      ) : kind === "group" ? (
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+        </svg>
+      ) : (
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+        </svg>
+      );
+      const title = isArch
+        ? "Arsip kosong"
+        : kind === "group"
+        ? "Belum ada grup"
+        : filter === "unread"
+        ? "Semua chat sudah dibaca"
+        : q
+        ? "Tidak ada hasil"
+        : "Belum ada percakapan";
+      const subtitle = q
+        ? `Tidak menemukan chat dengan kata "${q}".`
+        : isArch
+        ? "Chat yang kamu arsipkan akan muncul di sini."
+        : kind === "group"
+        ? "Buat grup baru untuk mulai berkomunikasi dengan tim."
+        : filter === "unread"
+        ? "Nggak ada pesan belum dibaca. Mantul."
+        : "Mulai chat baru dengan rekan kerjamu.";
+      return <EmptyState icon={icon} title={title} subtitle={subtitle} size="sm" />;
+    }
+    return list.map(renderRow);
+  };
 
   // Bottom nav (mobile) — dipakai di daftar chat & halaman profil
    const bottomNavBar = (
@@ -416,6 +800,23 @@ export default function Sidebar() {
       </div>
     </div>
   );
+
+  // Transform track pager: geser ke index aktif + geseran jari (dragX)
+  const trackStyle: React.CSSProperties = {
+    width: "300%",
+    touchAction: "pan-y", // horizontal = kita handle (geser tab), vertical = scroll list
+    transform: `translateX(calc(${(-bottomNavIndex * 100) / 3}% + ${dragX}px))`,
+    transition: dragging ? "none" : "transform 280ms cubic-bezier(0.22, 0.61, 0.36, 1)",
+  };
+
+  // Overlay Profil: 0% = penuh di layar, 100% = keluar ke kanan. profileDragX = geseran jari.
+  const profileStyle: React.CSSProperties = {
+    touchAction: "pan-y",
+    transform: `translateX(calc(${showProfile ? 0 : 100}% + ${profileDragX}px))`,
+    transition: profileDragging ? "none" : "transform 280ms cubic-bezier(0.22, 0.61, 0.36, 1)",
+    pointerEvents: showProfile ? "auto" : "none", // pas ketutup, nggak nahan sentuhan
+    willChange: "transform",
+  };
 
   return (
     <div className="flex h-full w-full">
@@ -667,326 +1068,39 @@ export default function Sidebar() {
           </div>
         )}
 
-        {/* Banner arsip (dipakai mobile; desktop ditandai lewat rail) */}
-        {viewArchived && (
-          <button
-            type="button"
-            onClick={() => setViewArchived(false)}
-            className="w-full text-left bg-amber-50 border-b border-amber-200 px-3 py-2 text-xs text-amber-800 flex items-center gap-2 md:hidden"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-            Terarsip ({archivedCount}) · tap buat kembali
-          </button>
-        )}
-
-        {/* List */}
-        <nav
-          className="flex-1 overflow-y-auto overflow-x-hidden bg-white"
-          onTouchStart={onListTouchStart}
-          onTouchEnd={onListTouchEnd}
-          onClickCapture={onListClickCapture}
-        >
+        {/* ===== LIST — MOBILE: pager geser ala WA (3 panel) ===== */}
+        <div className="md:hidden flex-1 min-h-0 overflow-hidden relative">
           <div
-            key={bottomNavIndex}
-            className={slideDir === "right" ? "slide-from-right" : "slide-from-left"}
+            ref={trackRef}
+            className="flex h-full"
+            style={trackStyle}
+            onTouchStart={onPagerTouchStart}
+            onTouchMove={onPagerTouchMove}
+            onTouchEnd={onPagerTouchEnd}
+            onTouchCancel={onPagerTouchEnd}
+            onClickCapture={onPagerClickCapture}
           >
-          {/* Baris "Diarsipkan" di atas (mobile only, ala WA Android) */}
-          {!viewArchived && archivedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setViewArchived(true)}
-              className="md:hidden w-full flex items-center gap-3 px-4 py-3 border-b border-slate-100/70 hover:bg-slate-50 active:bg-slate-100 text-left transition-colors"            >
-              <span className="w-11 h-11 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center shrink-0">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="21 8 21 21 3 21 3 8" />
-                  <rect x="1" y="3" width="22" height="5" />
-                  <line x1="10" y1="12" x2="14" y2="12" />
-                </svg>
-              </span>
-              <span className="flex-1 text-[15px] font-medium text-slate-700">Diarsipkan</span>
-              <span className="text-[12px] font-semibold text-[color:var(--brand-600)] bg-[color:var(--brand-50)] px-2 py-0.5 rounded-full">{archivedCount}</span>
-            </button>
-          )}
-
-          {loading && convs.length === 0 && <ChatListSkeleton rows={7} />}
-
-          {/* ===== Mira · CFO AI — PINNED paling atas (role-gated) ===== */}
-          {!viewArchived && !loading && me && canUseMira({ role: me.role, roles: me.roles }) && (
-            <Link
-              href="/mira"
-              onTouchStart={aiTapTouchStart}
-              onTouchEnd={(e) => aiTapTouchEnd(e, "/mira")}
-              onClick={(e) => {
-                // Desktop: klik mouse. HP: udah ditangani touchend di atas.
-                e.preventDefault();
-                if (didSwipe.current) return;
-                router.push("/mira");
-              }}
-              className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
-                pathname === "/mira" ? "bg-[color:var(--brand-soft)]" : ""
-              }`}
-            >
-              <div className="relative">
-                <span
-                  className="inline-flex items-center justify-center shrink-0 rounded-full bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
-                  style={{ width: 52, height: 52 }}
-                  aria-label="Mira"
-                >
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="7" width="18" height="12" rx="3" />
-                    <path d="M12 3v4" />
-                    <circle cx="8.5" cy="13" r="1.2" fill="currentColor" />
-                    <circle cx="15.5" cy="13" r="1.2" fill="currentColor" />
-                    <path d="M9 17h6" />
-                  </svg>
-                </span>
-                <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-[color:var(--brand-600)]">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
-                  </svg>
-                </span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="text-[15px] font-semibold text-slate-900 truncate flex items-center gap-1">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-600)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <line x1="12" y1="17" x2="12" y2="22" />
-                      <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
-                    </svg>
-                    <span className="truncate">Mira</span>
-                    <span className="ml-1 px-1.5 py-0.5 rounded bg-[color:var(--brand-50)] text-[10px] font-semibold text-[color:var(--brand-700)] uppercase tracking-wide">
-                      AI
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2 mt-0.5">
-                  <div className="text-[13px] text-slate-500 truncate">
-                    CFO AI · nilai pengajuan dana
-                  </div>
-                </div>
-              </div>
-            </Link>
-          )}
-
-          {/* ===== Melody · AI CEO — PINNED, visible untuk SEMUA karyawan login ===== */}
-          {!viewArchived && !loading && me && canUseMelody({ role: me.role, roles: me.roles }) && (
-            <Link
-              href="/melody"
-              onTouchStart={aiTapTouchStart}
-              onTouchEnd={(e) => aiTapTouchEnd(e, "/melody")}
-              onClick={(e) => {
-                e.preventDefault();
-                if (didSwipe.current) return;
-                router.push("/melody");
-              }}
-              className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
-                pathname === "/melody" ? "bg-[color:var(--brand-soft)]" : ""
-              }`}
-            >
-              <div className="relative">
-                <span
-                  className="inline-flex items-center justify-center shrink-0 rounded-full text-white shadow-[var(--sh-sm)]"
-                  style={{
-                    width: 52,
-                    height: 52,
-                    background: "linear-gradient(135deg, #a855f7 0%, #ec4899 100%)",
-                  }}
-                  aria-label="Melody"
-                >
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M9 18V5l12-2v13" />
-                    <circle cx="6" cy="18" r="3" />
-                    <circle cx="18" cy="16" r="3" />
-                  </svg>
-                </span>
-                <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-fuchsia-600">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
-                  </svg>
-                </span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="text-[15px] font-semibold text-slate-900 truncate flex items-center gap-1">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ec4899" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <path d="M9 18V5l12-2v13" />
-                      <circle cx="6" cy="18" r="3" />
-                      <circle cx="18" cy="16" r="3" />
-                    </svg>
-                    <span className="truncate">Melody</span>
-                    <span className="ml-1 px-1.5 py-0.5 rounded bg-fuchsia-50 text-[10px] font-semibold text-fuchsia-700 uppercase tracking-wide">
-                      AI
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2 mt-0.5">
-                  <div className="text-[13px] text-slate-500 truncate">
-                    AI CEO · analisa stok, sales & absen
-                  </div>
-                </div>
-              </div>
-            </Link>
-          )}
-
-          {!loading && filtered.length === 0 && (
-            <EmptyState
-              icon={
-                viewArchived ? (
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="21 8 21 21 3 21 3 8" />
-                    <rect x="1" y="3" width="22" height="5" />
-                    <line x1="10" y1="12" x2="14" y2="12" />
-                  </svg>
-                ) : filter === "group" ? (
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-                    <circle cx="9" cy="7" r="4" />
-                  </svg>
-                ) : (
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-                  </svg>
-                )
-              }
-              title={
-                viewArchived
-                  ? "Arsip kosong"
-                  : filter === "unread"
-                  ? "Semua chat sudah dibaca"
-                  : filter === "group"
-                  ? "Belum ada grup"
-                  : q
-                  ? "Tidak ada hasil"
-                  : "Belum ada percakapan"
-              }
-              subtitle={
-                q
-                  ? `Tidak menemukan chat dengan kata "${q}".`
-                  : viewArchived
-                  ? "Chat yang kamu arsipkan akan muncul di sini."
-                  : filter === "group"
-                  ? "Buat grup baru untuk mulai berkomunikasi dengan tim."
-                  : filter === "unread"
-                  ? "Nggak ada pesan belum dibaca. Mantul."
-                  : "Mulai chat baru dengan rekan kerjamu."
-              }
-              size="sm"
-            />
-          )}
-          {filtered.map((c) => {
-            const href = c.type === "dm" ? `/dm/${c.id}` : `/group/${c.id}`;
-            const active = pathname === href;
-            return (
-              <Link
-                key={`${c.type}:${c.id}`}
-                href={href}
-                onContextMenu={(e) => onRowContextMenu(e, c)}
-                onTouchStart={(e) => onRowTouchStart(e, c)}
-                onTouchEnd={clearLong}
-                onTouchMove={clearLong}
-                onTouchCancel={clearLong}
-                onClick={(e) => {
-                  // Buang klik sisa dari long-press (biar nggak ke-toggle balik / navigasi)
-                  if (longPressedRef.current) {
-                    e.preventDefault();
-                    longPressedRef.current = false;
-                    return;
-                  }
-                  // Mode pilih: tap = pilih/batal, bukan buka chat
-                  if (selectMode) {
-                    e.preventDefault();
-                    toggleSelect(c);
-                  }
-                }}
-                className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition select-none ${
-                  selected.has(`${c.type}:${c.id}`)
-                    ? "bg-[color:var(--brand-50)]"
-                    : active
-                    ? "bg-cyan-50"
-                    : "hover:bg-slate-50 active:bg-slate-100"
-                }`}
-                style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
-              >
-                <div className="relative">
-                  <Avatar
-                    id={c.type === "dm" ? c.id : `group:${c.id}`}
-                    name={c.name}
-                    photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
-                    size={52}
-                    shape={c.type === "group" ? "square" : "circle"}
-                  />
-                  {selected.has(`${c.type}:${c.id}`) && (
-                    <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center ring-2 ring-white z-10">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    </span>
-                  )}
-                  {c.type === "group" && (
-                    <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-[color:var(--brand-600)]">
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-                        <circle cx="9" cy="7" r="4" />
-                        <path d="M23 21v-2a4 4 0 00-3-3.87" />
-                        <path d="M16 3.13a4 4 0 010 7.75" />
-                      </svg>
-                    </span>
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-semibold text-slate-900" : "font-medium text-slate-800"}`}>
-                      {c.pinned_at && (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-600)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                          <line x1="12" y1="17" x2="12" y2="22" />
-                          <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
-                        </svg>
-                      )}
-                      <span className="truncate">{c.name}</span>
-                    </div>
-                    <div className="shrink-0 flex items-center">
-                      <span
-                        className={`text-[11px] tabular-nums ${
-                          c.unread_count > 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"
-                        } md:group-hover:hidden`}
-                      >
-                        {formatConvTime(c.last_time)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => openRowMenu(e, c)}
-                        className="hidden md:group-hover:flex w-6 h-6 -mr-1 rounded-full hover:bg-slate-200 items-center justify-center text-slate-500"
-                        title="Opsi"
-                        aria-label="Opsi"
-                      >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M7 10l5 5 5-5z" />
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 mt-0.5">
-                    <div className={`flex items-center gap-1 min-w-0 text-[13px] ${c.unread_count > 0 ? "text-slate-700 font-medium" : "text-slate-500"}`}>
-                      {c.last_outgoing && (
-                        <span className="inline-flex shrink-0">
-                          <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
-                        </span>
-                      )}
-                      <span className="truncate">{c.last_message || "—"}</span>
-                    </div>
-                    {c.unread_count > 0 && (
-                      <span className="bg-[color:var(--brand-600)] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[var(--sh-xs)] tabular-nums">
-                        {c.unread_count > 99 ? "99+" : c.unread_count}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </Link>
-            );
-          })}
+            {/* Panel 0 — Chat */}
+            <section className="w-1/3 h-full overflow-y-auto overflow-x-hidden bg-white">
+              {renderPinned(false, true)}
+              {renderRows(panelChat, "chat")}
+            </section>
+            {/* Panel 1 — Grup */}
+            <section className="w-1/3 h-full overflow-y-auto overflow-x-hidden bg-white">
+              {renderPinned(false, false)}
+              {renderRows(panelGroup, "group")}
+            </section>
+            {/* Panel 2 — Arsip */}
+            <section className="w-1/3 h-full overflow-y-auto overflow-x-hidden bg-white">
+              {renderRows(panelArchived, "archived")}
+            </section>
           </div>
+        </div>
+
+        {/* ===== LIST — DESKTOP: satu daftar (dikontrol rail + chip) ===== */}
+        <nav className="hidden md:block flex-1 overflow-y-auto overflow-x-hidden bg-white">
+          {renderPinned(viewArchived, false)}
+          {renderRows(viewArchived ? panelArchived : panelChat, viewArchived ? "archived" : "chat")}
         </nav>
 
         {/* FAB + menu (Chat Baru / Grup Baru) — mobile only */}
@@ -1178,12 +1292,15 @@ export default function Sidebar() {
         <NotifSoundModal onClose={() => setShowNotifSound(false)} />
       )}
 
-      {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) */}
-      {showProfile && (
-        <div
-          className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col slide-from-right"
-          onTouchStart={onListTouchStart}
+      {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) — ikut jari */}
+      {/* Selalu ke-render: posisi diatur transform (profileStyle). Ketutup = keluar ke kanan (100%). */}
+      <div
+          className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col"
+          style={profileStyle}
+          onTouchStart={onProfileTouchStart}
+          onTouchMove={onProfileTouchMove}
           onTouchEnd={onProfileTouchEnd}
+          onTouchCancel={onProfileTouchEnd}
       >
            {/* Hero — gradient + avatar */}
           <div className="relative shrink-0 bg-gradient-to-br from-[#0e7490] via-[#0891b2] to-[#06b6d4] px-2 pt-3 pb-10">
@@ -1271,8 +1388,7 @@ export default function Sidebar() {
 
           {/* Bottom nav di halaman profil — biar bisa pindah tab langsung */}
           {bottomNavBar}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -1,12 +1,17 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 
-// Register FCM token ke server via /api/device-token.
+// Register FCM token ke server via /api/device-token + handle KLIK notif (deep-link ke chat).
 // Akses plugin lewat window.Capacitor.Plugins.PushNotifications — JANGAN
 // import @capacitor/push-notifications sebagai dependency web (app di-load remote,
 // konsisten sama pola back-button handler).
 // Mount cuma di layout yang authenticated — biar POST bawa cookie login.
 export default function PushRegister() {
+  const router = useRouter();
+  const routerRef = useRef(router);
+  routerRef.current = router; // selalu router terbaru, tapi listener-nya tetap dipasang sekali
+
   useEffect(() => {
     const w = window as any;
     const Push = w?.Capacitor?.Plugins?.PushNotifications;
@@ -15,6 +20,14 @@ export default function PushRegister() {
 
     let remove: (() => void) | undefined;
     let cancelled = false;
+
+    // Pindah ke chat sesuai data.url dari notif (dipakai pas notif diklik)
+    function goToFromData(data: any) {
+      const url = data?.url;
+      if (typeof url === "string" && url.startsWith("/")) {
+        routerRef.current.push(url);
+      }
+    }
 
     (async () => {
       try {
@@ -41,14 +54,24 @@ export default function PushRegister() {
           console.error("[push] registrationError", e)
         );
 
+        // KLIK notif (app di background / ketutup) → lari ke chat-nya (deep-link ala WA)
+        const act = await Push.addListener(
+          "pushNotificationActionPerformed",
+          (action: any) => {
+            goToFromData(action?.notification?.data);
+          }
+        );
+
         if (cancelled) {
           reg?.remove?.();
           err?.remove?.();
+          act?.remove?.();
           return;
         }
         remove = () => {
           reg?.remove?.();
           err?.remove?.();
+          act?.remove?.();
         };
       } catch (e) {
         console.error("[push] setup gagal", e);

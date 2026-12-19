@@ -1,10 +1,9 @@
 "use client";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import AttachPopup from "@/components/AttachPopup";
-import EmojiPicker from "@/components/EmojiPicker";
 import ImageCropModal from "@/components/ImageCropModal";
 import ImageAnnotateModal from "@/components/ImageAnnotateModal";
-import GifPicker, { GifItem } from "@/components/GifPicker";
+import MediaPicker, { GifItem } from "@/components/MediaPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
 import MentionPicker, { MentionPick } from "@/components/MentionPicker";
@@ -67,8 +66,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [err, setErr] = useState<string | null>(null);
 
   const [showAttach, setShowAttach] = useState(false);
-  const [showEmoji, setShowEmoji] = useState(false);
-  const [showGif, setShowGif] = useState(false);
+  const [showMedia, setShowMedia] = useState(false); // panel gabungan Emoji | GIF
+  const [mediaTab, setMediaTab] = useState<"emoji" | "gif">("emoji");
   const [showPoll, setShowPoll] = useState(false);
   const [recording, setRecording] = useState(false);
   const [showCrop, setShowCrop] = useState(false);
@@ -151,6 +150,31 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setErr(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(f.type.startsWith("image/") ? URL.createObjectURL(f) : null);
+  }
+
+  // Paste (Ctrl+V) gambar/file langsung ke chat (ala WA Web) → masuk ke preview, lalu kirim.
+  function onPasteFile(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (editing) return; // mode edit cuma teks
+    const dt = e.clipboardData;
+    if (!dt) return;
+    let f: File | null = null;
+    if (dt.files && dt.files.length > 0) {
+      f = dt.files[0];
+    } else if (dt.items) {
+      for (let i = 0; i < dt.items.length; i++) {
+        const it = dt.items[i];
+        if (it.kind === "file") {
+          f = it.getAsFile();
+          if (f) break;
+        }
+      }
+    }
+    if (f) {
+      e.preventDefault(); // ada file → jangan paste teks, langsung lampirin
+      acceptFile(f);
+      focusInput();
+    }
+    // nggak ada file (paste teks biasa) → biarin default (teks masuk ke textarea)
   }
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
@@ -337,7 +361,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   }
 
   async function sendGif(g: GifItem) {
-    setShowGif(false);
+    setShowMedia(false);
     setSending(true);
     setErr(null);
     try {
@@ -553,29 +577,15 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </div>
         )}
 
-        {/* GIF button */}
+        {/* Emoji + GIF button → buka panel gabungan ala WA (toggle Emoji | GIF di dalam) */}
         {!editing && (
           <button
             type="button"
-            onClick={() => setShowGif(true)}
+            onClick={() => { setMediaTab("emoji"); setShowMedia((x) => !x); }}
             disabled={busy}
             className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
-            title="GIF"
-            aria-label="GIF"
-          >
-            <span className="text-[10px] font-bold border border-current rounded px-1 py-0.5">GIF</span>
-          </button>
-        )}
-
-        {/* Emoji button */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setShowEmoji((x) => !x)}
-            disabled={busy}
-            className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 disabled:opacity-40"
-            title="Emoji"
-            aria-label="Emoji"
+            title="Emoji & GIF"
+            aria-label="Emoji & GIF"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
@@ -584,10 +594,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               <line x1="15" y1="9" x2="15.01" y2="9" />
             </svg>
           </button>
-          {showEmoji && (
-            <EmojiPicker onPick={insertEmoji} onClose={() => setShowEmoji(false)} />
-          )}
-        </div>
+        )}
 
         <input ref={fileRef} type="file" hidden onChange={onFileChosen} />
         <input ref={captureRef} type="file" hidden onChange={onFileChosen} />
@@ -596,6 +603,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           ref={textRef}
           value={text}
           onChange={onTextChange}
+          onPaste={onPasteFile}
           onKeyUp={(e) => {
             // Caret bisa berubah tanpa onChange (panah kiri/kanan) → re-detect mention.
             const el = e.currentTarget;
@@ -702,7 +710,14 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         />
       )}
 
-      {showGif && <GifPicker onPick={sendGif} onClose={() => setShowGif(false)} />}
+      {showMedia && (
+        <MediaPicker
+          initialTab={mediaTab}
+          onPickEmoji={insertEmoji}
+          onPickGif={sendGif}
+          onClose={() => setShowMedia(false)}
+        />
+      )}
       {showPoll && <PollModal onCreated={sendPoll} onClose={() => setShowPoll(false)} />}
       {showCrop && previewUrl && (
         <ImageCropModal
