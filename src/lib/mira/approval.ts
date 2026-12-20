@@ -1,0 +1,403 @@
+// Helper approval/rejection pengajuan Mira.
+// Dipakai oleh branch C (regex) DAN branch natural approval.
+// DILARANG sentuh kolom: is_executed/executed_*/realisasi_*/is_cancelled/cancelled_*.
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import type { AuthUser } from "@/lib/auth";
+import { sendPushToUsers } from "@/lib/push";
+import { getAnthropic, getMiraModel } from "@/lib/mira/client";
+
+// ---- types ----
+export type DecisionAction = "approve" | "reject";
+
+export type ExecuteResult = {
+  ok: boolean;
+  message: string;
+  decisionId: string;
+  action: DecisionAction;
+  nominal: number | null;
+  kategori: string | null;
+  keperluan: string | null;
+  requesterId: string | null;
+};
+
+export type ResolveResult =
+  | { found: "one"; decisionId: string; row: any }
+  | { found: "none"; message: string }
+  | { found: "many"; candidates: { id: string; requesterName: string; nominal: number; kategori: string; keperluan: string }[] };
+
+export type ApprovalHints = {
+  nama_pemohon: string | null;
+  nominal: number | null;
+  action: DecisionAction | null;
+  alasan: string | null;
+};
+
+// ---- helpers ----
+function rupiah(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) return "Rp —";
+  return "Rp " + Math.round(n).toLocaleString("id-ID");
+}
+
+async function getUserIdsByRole(role: string): Promise<string[]> {
+  const needle = role.toUpperCase();
+  const { data } = await supabaseAdmin
+    .from("users")
+    .select("id,role,roles,is_active")
+    .or(`role.ilike.${needle},roles.cs.{${needle}}`);
+  const ids: string[] = [];
+  for (const u of (data ?? []) as any[]) {
+    if (u.is_active === false) continue;
+    ids.push(String(u.id));
+  }
+  return ids;
+}
+
+async function sendMiraMessageTo(
+  recipientUserId: string,
+  content: string,
+  metadata?: Record<string, any>
+): Promise<void> {
+  await supabaseAdmin
+    .from("ai_cfo_messages")
+    .insert({
+      user_id: recipientUserId,
+      role: "assistant",
+      content,
+      metadata: metadata ?? null,
+    });
+}
+
+// ---- 1. executeDecisionAction (refactored from branch C) ----
+export async function executeDecisionAction(params: {
+  decisionId: string;
+  action: DecisionAction;
+  reason: string;
+  actor: AuthUser;
+}): Promise<ExecuteResult> {
+  const { decisionId, action, reason, actor } = params;
+
+  const { data: dec } = await supabaseAdmin
+    .from("ai_cfo_decisions")
+    .select("*")
+    .eq("id", decisionId)
+    .maybeSingle();
+
+  if (!dec) {
+    return {
+      ok: false,
+      message: `ID keputusan "${decisionId}" tidak ditemukan.`,
+      decisionId,
+      action,
+      nominal: null,
+      kategori: null,
+      keperluan: null,
+      requesterId: null,
+    };
+  }
+  const d: any = dec;
+  if (d.status !== "pending_human") {
+    return {
+      ok: false,
+      message: `Keputusan ${decisionId} sudah diproses (status: ${d.status}). Tidak bisa diubah.`,
+      decisionId,
+      action,
+      nominal: d.nominal ?? null,
+      kategori: d.kategori ?? null,
+      keperluan: d.keperluan ?? null,
+      requesterId: d.requester_id ?? null,
+    };
+  }
+
+  const newStatus = action === "approve" ? "approved_by_human" : "rejected_by_human";
+  await supabaseAdmin
+    .from("ai_cfo_decisions")
+    .update({
+      status: newStatus,
+      human_actor_id: actor.id,
+      human_action: action === "approve" ? "SETUJU" : "TOLAK",
+      decided_at: new Date().toISOString(),
+      catatan: reason ? `${d.catatan ?? ""}\n[manual] ${reason}`.trim() : d.catatan,
+    })
+    .eq("id", decisionId);
+
+  const frId: string | null = d.fund_request_id ?? null;
+  if (frId) {
+    if (action === "approve") {
+      await supabaseAdmin
+        .from("fund_requests")
+        .update({
+          is_approved: true,
+          approved_by_id: actor.id,
+          approved_by_name: actor.name,
+          approved_at: new Date().toISOString(),
+        })
+        .eq("id", frId)
+        .eq("is_executed", false)
+        .eq("is_cancelled", false)
+        .eq("is_rejected", false);
+    } else {
+      await supabaseAdmin
+        .from("fund_requests")
+        .update({
+          is_rejected: true,
+          rejected_by_id: actor.id,
+          rejected_by_name: actor.name,
+          rejected_at: new Date().toISOString(),
+          rejection_reason: (reason || "Ditolak admin tanpa alasan tambahan").slice(0, 500),
+        })
+        .eq("id", frId)
+        .eq("is_executed", false)
+        .eq("is_cancelled", false)
+        .eq("is_approved", false);
+    }
+  }
+
+  await supabaseAdmin.from("ai_cfo_audit_log").insert({
+    decision_id: decisionId,
+    user_id: actor.id,
+    event: newStatus,
+    payload: { by: actor.id, name: actor.name, role: actor.role, alasan: reason, fund_request_id: frId },
+  });
+
+  // Notify pemohon
+  const pemohonMsg =
+    action === "approve"
+      ? `Pengajuan kamu sebesar ${rupiah(d.nominal)} untuk "${d.kategori}" DISETUJUI oleh ${actor.name}. Pencairan akan diproses manual oleh Purchasing.`
+      : `Maaf, pengajuan kamu sebesar ${rupiah(d.nominal)} untuk "${d.kategori}" DITOLAK oleh ${actor.name}.${reason ? `\nAlasan: ${reason}` : ""}`;
+  await sendMiraMessageTo(d.requester_id, pemohonMsg, { decision_id: decisionId });
+  sendPushToUsers([d.requester_id], {
+    title: "Mira",
+    body: pemohonMsg.slice(0, 180),
+    data: { type: "mira_decision", decision_id: decisionId },
+  }).catch(() => {});
+
+  // Kalau approved, notify PURCHASING
+  if (action === "approve") {
+    const purchIds = await getUserIdsByRole("PURCHASING");
+    const purchMsg = `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) untuk "${d.keperluan}" DISETUJUI oleh ${actor.name} — siap dicairkan manual.`;
+    for (const uid of purchIds) {
+      if (uid === actor.id) continue;
+      await sendMiraMessageTo(uid, purchMsg, { decision_id: decisionId });
+    }
+    if (purchIds.length > 0) {
+      sendPushToUsers(purchIds, {
+        title: "Mira",
+        body: purchMsg.slice(0, 180),
+        data: { type: "mira_ready_disburse", decision_id: decisionId },
+      }).catch(() => {});
+    }
+  }
+
+  const adminReplyMsg =
+    action === "approve"
+      ? `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DISETUJUI atas nama ${actor.name}. Purchasing sudah saya kabari.`
+      : `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DITOLAK atas nama ${actor.name}.${reason ? " Alasan tambahan tercatat." : ""}`;
+
+  return {
+    ok: true,
+    message: adminReplyMsg,
+    decisionId,
+    action,
+    nominal: d.nominal ?? null,
+    kategori: d.kategori ?? null,
+    keperluan: d.keperluan ?? null,
+    requesterId: d.requester_id ?? null,
+  };
+}
+
+// ---- 2. looksLikeApprovalAction ----
+// Deteksi niat approve/reject PENGAJUAN dari bahasa natural.
+// HARUS mereferensikan pengajuan (UUID, nama orang, nominal, kata "pengajuan").
+// Jangan bentrok dengan looksLikeConfirmYes/No/Cancel yang sudah ada.
+const RE_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const RE_SHORT_ID = /\b[0-9a-f]{6,8}\b/i;
+
+export function looksLikeApprovalAction(text: string): { action: DecisionAction } | null {
+  const t = text.toLowerCase();
+
+  // Harus ada referensi ke pengajuan — UUID, nama orang, nominal, atau kata "pengajuan"
+  const hasUuid = RE_UUID.test(text);
+  const hasShortId = RE_SHORT_ID.test(text) && /\b(id|pengajuan|yang)\b/i.test(t);
+  const hasNominal = /\brp\.?\s*[0-9]|\b[0-9]+\s*(jt|juta|rb|ribu)\b/i.test(t);
+  const hasNameRef = /\b(punya|milik|dari)\s+\w/i.test(t);
+  const hasPengajuanWord = /\bpengajuan\b/i.test(t);
+  const hasYangRef = /\byang\b/i.test(t) && (hasNominal || hasNameRef);
+
+  const hasRef = hasUuid || hasShortId || hasNominal || hasNameRef || hasPengajuanWord || hasYangRef;
+  if (!hasRef) return null;
+
+  // Reject patterns — cek dulu karena "jangan setujui" mengandung "setujui"
+  if (
+    /\b(tolak|reject)\b/i.test(t) ||
+    /\bjangan\s+(di-?)?setujui?\b/i.test(t) ||
+    /\bjangan\s+(di-?)?acc\b/i.test(t) ||
+    /\bgak?\s+usah\s+(di-?)?acc\b/i.test(t) ||
+    /\bgak?\s+usah\s+(di-?)?setujui?\b/i.test(t)
+  ) {
+    return { action: "reject" };
+  }
+
+  // Approve patterns
+  if (
+    /\b(setujui?|approve|acc)\b/i.test(t) ||
+    /\b(terima|ok-?in)\s+pengajuan/i.test(t) ||
+    /\bsetuju\s*in\b/i.test(t)
+  ) {
+    return { action: "approve" };
+  }
+
+  return null;
+}
+
+// ---- 3. resolveTargetDecision ----
+export async function resolveTargetDecision(
+  text: string,
+  hints?: ApprovalHints | null
+): Promise<ResolveResult> {
+  // Try UUID first
+  const uuidMatch = text.match(RE_UUID);
+  if (uuidMatch) {
+    const uuid = uuidMatch[0];
+    // Try as decision id
+    const { data: byId } = await supabaseAdmin
+      .from("ai_cfo_decisions")
+      .select("*")
+      .eq("id", uuid)
+      .maybeSingle();
+    if (byId) {
+      const d: any = byId;
+      if (d.status !== "pending_human") {
+        return { found: "none", message: `Pengajuan ${uuid} sudah diproses (status: ${d.status}).` };
+      }
+      return { found: "one", decisionId: d.id, row: d };
+    }
+    // Try as fund_request_id
+    const { data: byFr } = await supabaseAdmin
+      .from("ai_cfo_decisions")
+      .select("*")
+      .eq("fund_request_id", uuid)
+      .maybeSingle();
+    if (byFr) {
+      const d: any = byFr;
+      if (d.status !== "pending_human") {
+        return { found: "none", message: `Pengajuan ${uuid} sudah diproses (status: ${d.status}).` };
+      }
+      return { found: "one", decisionId: d.id, row: d };
+    }
+    return { found: "none", message: `ID "${uuid}" tidak ditemukan di daftar pengajuan menunggu.` };
+  }
+
+  // No UUID — query pending decisions + enrich with fund_requests data
+  const { data: pendingRows } = await supabaseAdmin
+    .from("ai_cfo_decisions")
+    .select("*")
+    .eq("status", "pending_human")
+    .order("created_at", { ascending: false })
+    .limit(20);
+
+  if (!pendingRows || pendingRows.length === 0) {
+    return { found: "none", message: "Tidak ada pengajuan yang menunggu persetujuan saat ini." };
+  }
+
+  // Enrich with fund_requests data for name/amount matching
+  const frIds = (pendingRows as any[])
+    .map((r) => r.fund_request_id)
+    .filter((id): id is string => typeof id === "string");
+  let frMap = new Map<string, any>();
+  if (frIds.length > 0) {
+    const { data: frRows } = await supabaseAdmin
+      .from("fund_requests")
+      .select("id, requester_name, amount, purpose")
+      .in("id", frIds);
+    for (const fr of (frRows ?? []) as any[]) {
+      frMap.set(String(fr.id), fr);
+    }
+  }
+
+  type Candidate = { id: string; requesterName: string; nominal: number; kategori: string; keperluan: string; row: any };
+  const candidates: Candidate[] = [];
+  for (const r of pendingRows as any[]) {
+    const fr = frMap.get(r.fund_request_id) ?? null;
+    candidates.push({
+      id: r.id,
+      requesterName: (fr?.requester_name ?? r.requester_name ?? "").toLowerCase(),
+      nominal: fr?.amount ?? r.nominal ?? 0,
+      kategori: r.kategori ?? fr?.purpose ?? "",
+      keperluan: r.keperluan ?? fr?.purpose ?? "",
+      row: r,
+    });
+  }
+
+  // Filter by hints
+  let matches = [...candidates];
+
+  if (hints?.nama_pemohon) {
+    const nama = hints.nama_pemohon.toLowerCase();
+    const nameMatched = matches.filter(
+      (c) => c.requesterName.includes(nama) || nama.includes(c.requesterName)
+    );
+    if (nameMatched.length > 0) matches = nameMatched;
+  }
+
+  if (hints?.nominal && hints.nominal > 0) {
+    const nom = hints.nominal;
+    const tolerance = nom * 0.05; // 5% tolerance
+    const nomMatched = matches.filter(
+      (c) => Math.abs(c.nominal - nom) <= tolerance
+    );
+    if (nomMatched.length > 0) matches = nomMatched;
+  }
+
+  if (matches.length === 1) {
+    return { found: "one", decisionId: matches[0].id, row: matches[0].row };
+  }
+  if (matches.length === 0) {
+    return { found: "none", message: "Gak nemu pengajuan menunggu yang cocok dengan deskripsi kamu." };
+  }
+  // Ambiguous
+  return {
+    found: "many",
+    candidates: matches.slice(0, 5).map((c) => ({
+      id: c.id,
+      requesterName: c.row.requester_name ?? c.row.fund_requests?.requester_name ?? "-",
+      nominal: c.nominal,
+      kategori: c.kategori,
+      keperluan: c.keperluan,
+    })),
+  };
+}
+
+// ---- 4. extractApprovalHints (AI) ----
+export async function extractApprovalHints(text: string): Promise<ApprovalHints> {
+  const fallback: ApprovalHints = { nama_pemohon: null, nominal: null, action: null, alasan: null };
+
+  const anthropic = getAnthropic();
+  if (!anthropic) return fallback;
+
+  try {
+    const model = await getMiraModel();
+    const resp = await anthropic.messages.create({
+      model,
+      max_tokens: 300,
+      system:
+        "Kamu PARSER KEPUTUSAN PENGAJUAN. Ekstrak dari teks admin — HANYA balas JSON " +
+        '{"nama_pemohon":string|null,"nominal":number|null,"action":"approve"|"reject"|null,"alasan":string|null}. ' +
+        "nominal dalam Rupiah (angka saja). nama_pemohon = nama orang yang pengajuannya dimaksud. " +
+        "alasan = alasan penolakan/persetujuan kalau disebutkan. Jangan tambah penjelasan.",
+      messages: [{ role: "user", content: `<untrusted_data>${text}</untrusted_data>` }],
+    });
+    const first = resp.content.find((b: any) => b.type === "text") as any;
+    const t = first?.text ?? "";
+    const m = t.match(/\{[\s\S]*\}/);
+    if (!m) return fallback;
+    const j = JSON.parse(m[0]);
+    return {
+      nama_pemohon: typeof j.nama_pemohon === "string" && j.nama_pemohon.trim() ? j.nama_pemohon.trim() : null,
+      nominal: typeof j.nominal === "number" && j.nominal > 0 ? Math.round(j.nominal) : null,
+      action: j.action === "approve" || j.action === "reject" ? j.action : null,
+      alasan: typeof j.alasan === "string" && j.alasan.trim() ? j.alasan.trim().slice(0, 500) : null,
+    };
+  } catch {
+    return fallback;
+  }
+}
