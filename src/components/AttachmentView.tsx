@@ -363,7 +363,7 @@ export default function AttachmentView({
                 onClick={(e) => e.stopPropagation()}
               >
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={(e) => {   
                     e.preventDefault();
                     handleSendReply();
                   }}
