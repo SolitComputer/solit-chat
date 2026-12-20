@@ -3,8 +3,27 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { canUseMelody, melodyTier } from "@/lib/melody/access";
+import { sendPushToUsers } from "@/lib/push";
+import {
+  canCommandRelay,
+  canUseMelody,
+  matchDivisionToHeadRoles,
+  melodyTier,
+} from "@/lib/melody/access";
 import { runMelodyTurn, classifyMelodyError, type ChatTurn } from "@/lib/melody/engine";
+import {
+  clearPendingRelay,
+  composeRelayMessage,
+  extractRelayFields,
+  getPendingRelay,
+  insertMelodyAssistantMsg,
+  looksLikeConfirmNo,
+  looksLikeConfirmYes,
+  looksLikeRelayIntent,
+  resolveHeadRecipients,
+  writeRelayAudit,
+  type PendingRelay,
+} from "@/lib/melody/relay";
 
 export const runtime = "nodejs";
 
@@ -93,6 +112,143 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // Simpan pesan user dulu (audit trail).
   const userMsg = await insertMsg(user.id, "user", raw);
+
+  // ---------- (R) RELAY PERINTAH CEO/ADMIN → KEPALA DIVISI ----------
+  // Dideteksi SEBELUM branch chat biasa supaya frase "sampaikan ke team sales"
+  // tidak langsung di-forward ke runMelodyTurn (yang bakal mikirin itu sebagai
+  // pertanyaan analisa biasa).
+  //
+  // Gate: hanya CEO/ADMIN/ASISTEN_CEO (canCommandRelay, role dari JWT).
+  //
+  // Alur 2 langkah: konfirmasi dulu → user ketik "ya/batal" → eksekusi kirim.
+
+  // (R.1) Kalau ada pending_relay dari turn sebelumnya & user jawab ya/batal.
+  if (canCommandRelay({ role: user.role, roles: user.roles })) {
+    const pending = await getPendingRelay(user.id);
+    if (pending) {
+      if (looksLikeConfirmYes(raw)) {
+        await clearPendingRelay(pending.msgId);
+        const pr = pending.data;
+        // Guard tambahan: pastikan yang konfirmasi adalah CEO yang sama (atau
+        // CEO/ADMIN lain). Role sudah dicek di awal. Tidak perlu match ID
+        // karena fitur ini milik akun CEO; pending tersimpan di inbox user.id.
+        for (const rid of pr.recipient_ids) {
+          await insertMelodyAssistantMsg(rid, pr.message, {
+            from_ceo_relay: true,
+            commanded_by: pr.commanded_by_name,
+            source_command_by_id: pr.commanded_by_id,
+            target_role: pr.target_role,
+          });
+        }
+        sendPushToUsers(pr.recipient_ids, {
+          title: "Melody",
+          body: pr.message.slice(0, 180),
+          data: { type: "melody_relay" },
+        }).catch(() => {});
+        await writeRelayAudit({
+          commanderId: user.id,
+          commanderName: user.name,
+          commandText: pr.command_text,
+          targetRole: pr.target_role,
+          recipientIds: pr.recipient_ids,
+          messageSent: pr.message,
+        });
+        const ack = await insertMsg(
+          user.id,
+          "assistant",
+          `Sudah saya sampaikan ke ${pr.recipient_names.join(", ")}. 👍`,
+          {
+            metadata: {
+              relay_sent: true,
+              recipient_ids: pr.recipient_ids,
+              target_role: pr.target_role,
+            },
+          }
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, ack]) });
+      }
+      if (looksLikeConfirmNo(raw)) {
+        await clearPendingRelay(pending.msgId);
+        const ack = await insertMsg(
+          user.id,
+          "assistant",
+          "Oke, dibatalkan. Kalau mau ubah kalimatnya tinggal ketik ulang arahannya ya."
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, ack]) });
+      }
+      // Kalau user balas bebas (bukan ya/batal), biarkan jatuh ke branch berikutnya
+      // — pending_relay tetap aktif, nanti bisa dikonfirmasi di turn lain.
+    }
+  }
+
+  // (R.2) Intent relay baru — deteksi frase "sampaikan ke ...".
+  if (looksLikeRelayIntent(raw)) {
+    if (!canCommandRelay({ role: user.role, roles: user.roles })) {
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Maaf, fitur menyampaikan arahan ke tim hanya untuk CEO/Admin."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    // Ekstraksi via LLM (no tools, 3-provider fallback).
+    const extracted = await extractRelayFields(raw);
+    if (!extracted.divisi_target || !extracted.pesan_inti) {
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Boleh dilengkapi: divisi mana yang dituju, dan arahannya apa isinya?"
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    const matched = matchDivisionToHeadRoles(extracted.divisi_target);
+    if (!matched) {
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        `Saya belum menemukan kepala divisi untuk "${extracted.divisi_target}". ` +
+          "Boleh sebutkan role KEPALA_... atau nama orangnya langsung?"
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    const recipients = await resolveHeadRecipients(matched.roles);
+    if (recipients.length === 0) {
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        `Belum ada pengguna aktif dengan role ${matched.roles.join("/")} di sistem — ` +
+          "arahan belum bisa saya teruskan. Coba sebutkan nama orangnya langsung?"
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    const composed = await composeRelayMessage({
+      pesan_inti: extracted.pesan_inti,
+      target_label: matched.label,
+      commander_name: user.name,
+      recipient_names: recipients.map((r) => r.name),
+    });
+    const recipientLabel = recipients
+      .map((r) => `**${r.name}** (${r.role})`)
+      .join(", ");
+    const confirmText =
+      `Mau saya sampaikan ke ${recipientLabel}?\n\n` +
+      `Isi pesan yang akan dikirim:\n"${composed}"\n\n` +
+      `Balas **ya** untuk kirim, atau **batal** untuk membatalkan.`;
+    const pendingData: PendingRelay = {
+      recipient_ids: recipients.map((r) => r.id),
+      recipient_names: recipients.map((r) => r.name),
+      target_role: matched.roles.join(","),
+      target_label: matched.label,
+      message: composed,
+      commanded_by_name: user.name,
+      commanded_by_id: user.id,
+      command_text: raw,
+    };
+    const reply = await insertMsg(user.id, "assistant", confirmText, {
+      metadata: { pending_relay: pendingData },
+    });
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+  }
 
   // Ambil 20 pesan terakhir sebagai konteks (user+assistant), order asc.
   const { data: histRaw } = await supabaseAdmin
