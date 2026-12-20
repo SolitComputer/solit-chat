@@ -1298,6 +1298,80 @@ export async function runMelodyTurn(
   throw lastError ?? new Error("Semua provider AI gagal dipanggil.");
 }
 
+// ─── Mini extractor (no-tools, 3-provider fallback) ──────────────────────
+// Dipakai subsistem Melody yang butuh hasil teks bebas dari provider — bukan
+// chat beneran, tanpa akses ke tool bisnis. Contoh: parser JSON perintah relay
+// (src/lib/melody/relay.ts) dan penyusun kalimat sopan.
+// Kontrak: kirim `systemPrompt` + `userPrompt` → terima STRING jawaban (bisa
+// JSON atau prosa). Caller yang parse. Tetap pakai urutan deepseek→gemini→groq
+// dan state ai_ceo_provider_health yang sama (quota/cooldown ikut nyambung).
+export async function runMelodyExtract(
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string> {
+  const order: AiProvider[] = ["deepseek", "gemini", "groq"];
+  const openAiMessages: OpenAiMessage[] = [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: userPrompt },
+  ];
+  let lastError: any = null;
+  for (let i = 0; i < order.length; i++) {
+    const provider = order[i];
+    const isLast = i === order.length - 1;
+    const blocked = await isProviderBlocked(provider);
+    if (blocked) {
+      if (!isLast) continue;
+      const limitErr: any = new Error(`Provider ${provider} sedang limit/saldo habis.`);
+      limitErr.isProviderLimited = true;
+      throw limitErr;
+    }
+    try {
+      if (provider === "deepseek") {
+        const data = await callDeepSeek(openAiMessages, false, []);
+        return String(data?.choices?.[0]?.message?.content ?? "").trim();
+      }
+      if (provider === "groq") {
+        const data = await callGroq(openAiMessages, false, []);
+        return String(data?.choices?.[0]?.message?.content ?? "").trim();
+      }
+      // gemini — raw fetch tanpa tools supaya model nggak nyoba function-call.
+      let res: Response;
+      try {
+        res = await fetch(GEMINI_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": getGeminiKey() },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature: 0.3 },
+          }),
+        });
+      } catch (err: any) {
+        const netErr: any = new Error("NETWORK_ERROR: Gagal terhubung ke server Gemini.");
+        netErr.isNetworkError = true;
+        throw netErr;
+      }
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        const err: any = new Error(
+          `Gemini API error (${res.status}): ${errText.slice(0, 300)}`
+        );
+        err.status = res.status;
+        throw err;
+      }
+      const json = await res.json();
+      const parts: any[] = json?.candidates?.[0]?.content?.parts ?? [];
+      const textPart = parts.find((p: any) => typeof p?.text === "string");
+      return String(textPart?.text ?? "").trim();
+    } catch (err: any) {
+      lastError = err;
+      if (isRateLimitError(err)) markProviderBlocked(provider).catch(() => {});
+      if (isLast) throw err;
+    }
+  }
+  throw lastError ?? new Error("Semua provider AI gagal dipanggil.");
+}
+
 export function classifyMelodyError(
   err: any
 ): "missing_key" | "quota" | "network" | "tool_glitch" | "provider_limited" | "unknown" {

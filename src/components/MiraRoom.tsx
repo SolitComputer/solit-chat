@@ -101,6 +101,54 @@ export default function MiraRoom() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // State reply (gaya WhatsApp) — kutipan tampil di bar atas composer.
+  const [replyingTo, setReplyingTo] = useState<{
+    id: string;
+    role: "user" | "assistant" | "system";
+    excerpt: string;
+  } | null>(null);
+  const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function excerptOf(m: MiraMsg): string {
+    const text = (m.content ?? "").trim();
+    if (text.length > 0) return text.slice(0, 140);
+    if (m.metadata?.image_path || m.metadata?.image_url) return "📷 Gambar";
+    return "";
+  }
+
+  function startReply(m: MiraMsg) {
+    // Pesan optimistic belum punya ID valid di server → jangan reply ke situ.
+    if (m.id.startsWith("optimistic-")) return;
+    setReplyingTo({ id: m.id, role: m.role, excerpt: excerptOf(m) });
+    textRef.current?.focus();
+  }
+
+  function cancelLongPress() {
+    if (longPressRef.current) {
+      clearTimeout(longPressRef.current);
+      longPressRef.current = null;
+    }
+  }
+
+  function handleTouchStart(m: MiraMsg) {
+    if (m.id.startsWith("optimistic-")) return;
+    cancelLongPress();
+    longPressRef.current = setTimeout(() => {
+      startReply(m);
+      longPressRef.current = null;
+    }, 450);
+  }
+
+  function scrollToMsg(id: string) {
+    const el = document.getElementById(`mira-msg-${id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-[color:var(--brand-400)]");
+      setTimeout(() => {
+        el.classList.remove("ring-2", "ring-[color:var(--brand-400)]");
+      }, 1200);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -163,27 +211,49 @@ export default function MiraRoom() {
     setSending(true);
     if (textOverride === undefined) setInput("");
     clearFile();
+    // Snapshot reply_to lalu reset state — supaya bar kutipan ilang begitu kirim.
+    const replySnapshot = replyingTo;
+    setReplyingTo(null);
 
+    const optimisticId = `optimistic-${Date.now()}`;
     const now = new Date().toISOString();
     setMessages((prev) => [
       ...prev,
       {
-        id: `optimistic-${Date.now()}`,
+        id: optimisticId,
         role: "user",
         content: body || "📷 Gambar",
-        metadata: null,
+        metadata: replySnapshot ? { reply_to: replySnapshot } : null,
         created_at: now,
       },
     ]);
     try {
-      await fetch("/api/mira/messages", {
+      const r = await fetch("/api/mira/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body, image: imagePayload }),
+        body: JSON.stringify({
+          body,
+          image: imagePayload,
+          reply_to: replySnapshot ? { id: replySnapshot.id } : null,
+        }),
       });
+      // fetch TIDAK throw pada HTTP 500 — cek manual, kalau nggak pesan ilang diam-diam.
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d?.success) {
+        throw new Error(d?.error || `Gagal kirim (HTTP ${r.status})`);
+      }
+      // Sukses → sinkron ke server (optimistic diganti pesan asli + balasan Mira).
       await load();
-    } catch {
-      await load();
+    } catch (err) {
+      // JANGAN load() di sini — itu yang bikin pesan ilang. Pertahankan bubble & tandai gagal.
+      console.error("[Mira] gagal kirim:", err);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === optimisticId
+            ? { ...m, metadata: { ...(m.metadata ?? {}), failed: true } }
+            : m
+        )
+      );
     } finally {
       setSending(false);
       textRef.current?.focus();
@@ -281,56 +351,101 @@ export default function MiraRoom() {
                     : parseMiraOptions(m.content);
                   const showOptions =
                     m.id === activeOptionsId && parsed.options.length > 0 && !sending;
+                  const canReply = !m.id.startsWith("optimistic-");
+                  const replyTo = m.metadata?.reply_to as
+                    | { id: string; role: "user" | "assistant" | "system"; excerpt: string }
+                    | undefined;
                   return (
                     <div
                       key={m.id}
-                      className={`flex ${mine ? "justify-end" : "justify-start"} ${consecutive ? "mt-[2px]" : "mt-2"}`}
+                      className={`flex ${mine ? "justify-end" : "justify-start"} ${consecutive ? "mt-[2px]" : "mt-2"} group`}
                     >
                       {!mine && !consecutive && (
                         <div className="mr-2 self-end"><MiraAvatar size={28} /></div>
                       )}
                       {!mine && consecutive && <div className="w-[36px] shrink-0" aria-hidden />}
                       <div
-                        className={`max-w-[85%] md:max-w-[70%] px-3 py-2 ${mine ? "bubble-out" : "bubble-in ring-1 ring-[color:var(--bubble-in-ring)]"}`}
-                        style={{
-                          borderRadius: mine
-                            ? consecutive
-                              ? "18px 6px 18px 18px"
-                              : "18px 18px 6px 18px"
-                            : consecutive
-                              ? "6px 18px 18px 18px"
-                              : "18px 18px 18px 6px",
-                        }}
+                        className="relative max-w-[85%] md:max-w-[70%]"
+                        onTouchStart={() => handleTouchStart(m)}
+                        onTouchEnd={cancelLongPress}
+                        onTouchMove={cancelLongPress}
+                        onTouchCancel={cancelLongPress}
                       >
-                        {m.metadata?.image_url && (
-                          <img
-                            src={m.metadata.image_url}
-                            alt=""
-                            className="mb-1.5 max-w-full max-h-64 rounded-lg object-cover"
-                          />
+                        {canReply && (
+                          <button
+                            type="button"
+                            onClick={() => startReply(m)}
+                            className={`absolute top-1 ${mine ? "-left-7" : "-right-7"} w-6 h-6 rounded-full bg-white shadow-md ring-1 ring-slate-200 text-slate-500 hover:text-[color:var(--brand-700)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition items-center justify-center hidden md:flex`}
+                            aria-label="Balas pesan"
+                            title="Balas"
+                          >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="9 17 4 12 9 7" />
+                              <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                            </svg>
+                          </button>
                         )}
-                        {parsed.text && (
-                          <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
-                            {renderContent(parsed.text)}
+                        <div
+                          id={`mira-msg-${m.id}`}
+                          className={`px-3 py-2 rounded-[inherit] transition ${mine ? "bubble-out" : "bubble-in ring-1 ring-[color:var(--bubble-in-ring)]"}`}
+                          style={{
+                            borderRadius: mine
+                              ? consecutive
+                                ? "18px 6px 18px 18px"
+                                : "18px 18px 6px 18px"
+                              : consecutive
+                                ? "6px 18px 18px 18px"
+                                : "18px 18px 18px 6px",
+                          }}
+                        >
+                          {replyTo && (
+                            <button
+                              type="button"
+                              onClick={() => scrollToMsg(replyTo.id)}
+                              className={`block w-full text-left mb-1.5 pl-2 pr-2 py-1 rounded-md border-l-4 ${mine ? "bg-white/15 border-white/80" : "bg-[color:var(--brand-50)] border-[color:var(--brand-600)]"}`}
+                            >
+                              <div className={`text-[11.5px] font-semibold ${mine ? "text-white/90" : "text-[color:var(--brand-700)]"}`}>
+                                {replyTo.role === "assistant" ? "Mira" : "Kamu"}
+                              </div>
+                              <div className={`text-[12.5px] leading-tight line-clamp-2 ${mine ? "text-white/80" : "text-slate-600"}`}>
+                                {replyTo.excerpt || "📷 Gambar"}
+                              </div>
+                            </button>
+                          )}
+                          {m.metadata?.image_url && (
+                            <img
+                              src={m.metadata.image_url}
+                              alt=""
+                              className="mb-1.5 max-w-full max-h-64 rounded-lg object-cover"
+                            />
+                          )}
+                          {parsed.text && (
+                            <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
+                              {renderContent(parsed.text)}
+                            </div>
+                          )}
+                          {showOptions && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {parsed.options.map((opt) => (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => send(opt.value)}
+                                  disabled={sending}
+                                  className="rounded-full border border-[color:var(--brand-600)] bg-white px-3 py-1 text-[13px] font-medium text-[color:var(--brand-700)] hover:bg-[color:var(--brand-50)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <div className={`text-[10.5px] mt-1 text-right ${mine ? "text-white/80" : "text-slate-500"}`}>
+                            {m.metadata?.failed ? (
+                              <span className="text-amber-200 font-semibold">⚠ Gagal terkirim</span>
+                            ) : (
+                              formatTime(m.created_at)
+                            )}
                           </div>
-                        )}
-                        {showOptions && (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {parsed.options.map((opt) => (
-                              <button
-                                key={opt.value}
-                                type="button"
-                                onClick={() => send(opt.value)}
-                                disabled={sending}
-                                className="rounded-full border border-[color:var(--brand-600)] bg-white px-3 py-1 text-[13px] font-medium text-[color:var(--brand-700)] hover:bg-[color:var(--brand-50)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition"
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        <div className={`text-[10.5px] mt-1 text-right ${mine ? "text-white/80" : "text-slate-500"}`}>
-                          {formatTime(m.created_at)}
                         </div>
                       </div>
                     </div>
@@ -357,6 +472,27 @@ export default function MiraRoom() {
 
       {/* Composer */}
       <div className="bg-white border-t border-[color:var(--border-default)] px-3 md:px-4 py-2.5 shrink-0">
+        {replyingTo && (
+          <div className="mb-2 flex items-stretch gap-2 bg-[color:var(--surface-sunken)] rounded-xl p-2 border-l-4 border-[color:var(--brand-600)]">
+            <div className="flex-1 min-w-0">
+              <div className="text-[11.5px] font-semibold text-[color:var(--brand-700)]">
+                Balas {replyingTo.role === "assistant" ? "Mira" : "Kamu"}
+              </div>
+              <div className="text-[12.5px] text-slate-600 truncate">
+                {replyingTo.excerpt || "📷 Gambar"}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplyingTo(null)}
+              className="px-2 text-slate-400 hover:text-red-500"
+              title="Batalkan balasan"
+              aria-label="Batalkan balasan"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {file && (
           <div className="mb-2 flex items-center gap-2 bg-[color:var(--surface-sunken)] rounded-xl p-2">
             {previewUrl && (

@@ -15,6 +15,7 @@ import EmptyState from "@/components/EmptyState";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
+import { getAllDrafts } from "@/lib/drafts";
 // a
 type Conv = {
   type: "dm" | "group";
@@ -51,6 +52,7 @@ export default function Sidebar() {
   const [showNotifSound, setShowNotifSound] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [loadingArch, setLoadingArch] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selectMode = selected.size > 0;
@@ -109,6 +111,21 @@ export default function Sidebar() {
     });
     return () => release();
   }, [me?.id, load]);
+
+  // Draft ala WA — baca draft dari localStorage; refresh tiap draft berubah
+  // (event dari Composer), pas balik ke tab, atau pas pindah halaman.
+  useEffect(() => {
+    const read = () => setDrafts(getAllDrafts());
+    read();
+    window.addEventListener("draftschange", read);
+    window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      window.removeEventListener("draftschange", read);
+      window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [pathname]);
 
   const unreadChats = useMemo(
     () => convs.filter((c) => c.unread_count > 0).length,
@@ -510,14 +527,22 @@ export default function Sidebar() {
             </div>
           </div>
           <div className="flex items-center justify-between gap-2 mt-0.5">
-            <div className={`flex items-center gap-1 min-w-0 text-[13px] ${c.unread_count > 0 ? "text-slate-700 font-medium" : "text-slate-500"}`}>
-              {c.last_outgoing && (
-                <span className="inline-flex shrink-0">
-                  <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
-                </span>
-              )}
-              <span className="truncate">{c.last_message || "—"}</span>
-            </div>
+            {drafts[`draft:${c.type}:${c.id}`] ? (
+              // Ada draft (ketikan belum dikirim) → tampil "Draft: ..." (ala WA)
+              <div className="flex items-center gap-1 min-w-0 text-[13px] text-slate-500">
+                <span className="shrink-0 text-red-500 font-medium">Draft:</span>
+                <span className="truncate">{drafts[`draft:${c.type}:${c.id}`]}</span>
+              </div>
+            ) : (
+              <div className={`flex items-center gap-1 min-w-0 text-[13px] ${c.unread_count > 0 ? "text-slate-700 font-medium" : "text-slate-500"}`}>
+                {c.last_outgoing && (
+                  <span className="inline-flex shrink-0">
+                    <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
+                  </span>
+                )}
+                <span className="truncate">{c.last_message || "—"}</span>
+              </div>
+            )}
             {c.unread_count > 0 && (
               <span className="bg-[color:var(--brand-600)] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[var(--sh-xs)] tabular-nums">
                 {c.unread_count > 99 ? "99+" : c.unread_count}

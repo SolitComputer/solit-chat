@@ -24,6 +24,12 @@ import {
   getKasPosition,
   getRiwayatPengajuan,
 } from "@/lib/mira/data";
+import {
+  executeDecisionAction,
+  looksLikeApprovalAction,
+  resolveTargetDecision,
+  extractApprovalHints,
+} from "@/lib/mira/approval";
 
 export const runtime = "nodejs";
 
@@ -140,6 +146,16 @@ function looksLikeConfirmNo(text: string): boolean {
   return /^(batal|cancel|ga|gak|engga|enggak|tidak|nggak|jangan|skip|no|nope|n|cancel)\b[\s.!,]*$/.test(t);
 }
 
+// Niat MEMBATALKAN pengajuan — lebih longgar dari looksLikeConfirmNo (boleh
+// kalimat panjang: "saya ngga jadi ngajuin yang 30jt itu", "batalin dong").
+function looksLikeCancel(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (/\bbatal(in|kan|ken)?\b|\bcancel\b|\burung(kan)?\b|\b(di|mem)batalkan\b/.test(t)) return true;
+  // "<negasi> jadi" → ga jadi, ngga jadi, nga jadi, enggak jadi, tidak jadi, dst.
+  if (/\b(ga|gak|gk|ngga|nggak|nga|ngak|enggak|engga|tidak|tdk|ndak|kaga|kagak)\s*jadi\b/.test(t)) return true;
+  return false;
+}
+
 // ADMIN approval regex (deterministik, BUKAN AI)
 const RE_SETUJU = /^SETUJU\s+([A-Za-z0-9-]{6,})\s*$/i;
 const RE_TOLAK = /^TOLAK\s+([A-Za-z0-9-]{6,})(?:\s+(.+))?\s*$/i;
@@ -186,6 +202,33 @@ async function clearPendingPengajuan(msgId: string): Promise<void> {
     .eq("id", msgId);
 }
 
+async function getPendingApproval(
+  userId: string
+): Promise<{ msgId: string; data: { decisionId: string; action: "approve" | "reject"; requesterName: string; nominal: number; kategori: string; reason: string } } | null> {
+  const { data } = await supabaseAdmin
+    .from("ai_cfo_messages")
+    .select(SELECT_MSG)
+    .eq("user_id", userId)
+    .eq("role", "assistant")
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (!Array.isArray(data)) return null;
+  for (const r of data as any[]) {
+    const p = r?.metadata?.pending_approval;
+    if (p && typeof p === "object" && typeof p.decisionId === "string") {
+      return { msgId: String(r.id), data: p };
+    }
+  }
+  return null;
+}
+
+async function clearPendingApproval(msgId: string): Promise<void> {
+  await supabaseAdmin
+    .from("ai_cfo_messages")
+    .update({ metadata: { cleared: true } })
+    .eq("id", msgId);
+}
+
 async function getUserIdsByRole(role: string): Promise<string[]> {
   const needle = role.toUpperCase();
   const { data } = await supabaseAdmin
@@ -226,12 +269,15 @@ export const GET = withAuth(async (req, _ctx, user) => {
     .from("ai_cfo_messages")
     .select(SELECT_MSG)
     .eq("user_id", user.id)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false }) // ambil yang TERBARU dulu
     .limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
-  const msgs = (data ?? []) as any[];
+  // Balik ke urutan kronologis (lama → baru) buat ditampilkan. Sebelumnya
+  // ascending+limit malah ngambil 100 pesan TERLAMA, jadi pesan baru (ke-101+)
+  // kepotong & "hilang" dari chat.
+  const msgs = ((data ?? []) as any[]).reverse();
   const imgPaths = Array.from(
     new Set(
       msgs
@@ -289,139 +335,66 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: false, message: "Pesan terlalu panjang" }, { status: 400 });
   }
 
-  // Simpan pesan user dulu (audit trail)
-  const userMsg = await insertMsg(
-    user.id,
-    "user",
-    raw,
-    image
-      ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
-      : null
-  );
+  // Parse reply_to (opsional). VALIDASI server-side: ambil pesan asli dari DB
+  // (harus milik user). Excerpt TIDAK boleh dari client — cegah spoofing /
+  // prompt-injection (user bikin kutipan palsu "Mira bilang ACC semua").
+  const replyToIdRaw =
+    body?.reply_to && typeof body.reply_to.id === "string" && body.reply_to.id.trim().length > 0
+      ? body.reply_to.id.trim()
+      : null;
+  let replyToMeta:
+    | { id: string; role: "user" | "assistant" | "system"; excerpt: string }
+    | null = null;
+  if (replyToIdRaw && !replyToIdRaw.startsWith("optimistic-")) {
+    try {
+      const { data: original } = await supabaseAdmin
+        .from("ai_cfo_messages")
+        .select("id, role, content")
+        .eq("id", replyToIdRaw)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (original) {
+        const o = original as any;
+        const rawExcerpt = String(o.content ?? "").trim();
+        replyToMeta = {
+          id: String(o.id),
+          role: o.role,
+          excerpt: rawExcerpt.slice(0, 140),
+        };
+      }
+    } catch {
+      // ID bukan UUID valid / query gagal → abaikan, anggap pesan biasa.
+    }
+  }
+
+  // Simpan pesan user dulu (audit trail) — gabung metadata image + reply_to.
+  const userMetadata: Record<string, any> | null =
+    image || replyToMeta
+      ? {
+          ...(image
+            ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
+            : {}),
+          ...(replyToMeta ? { reply_to: replyToMeta } : {}),
+        }
+      : null;
+  const userMsg = await insertMsg(user.id, "user", raw, userMetadata);
 
   // ---------- (C) APPROVAL — ADMIN ONLY, DETERMINISTIC REGEX ----------
   const mSetuju = raw.match(RE_SETUJU);
   const mTolak = raw.match(RE_TOLAK);
-   if (!image && (mSetuju || mTolak) && canApprove([user.role, ...(user.roles ?? [])])) {
+  if (!image && (mSetuju || mTolak) && canApprove([user.role, ...(user.roles ?? [])])) {
     const decId = (mSetuju ? mSetuju[1] : mTolak![1]).trim();
     const alasanManual = mTolak ? (mTolak[2] ?? "").trim() : "";
     const action: "approve" | "reject" = mSetuju ? "approve" : "reject";
 
-    const { data: dec } = await supabaseAdmin
-      .from("ai_cfo_decisions")
-      .select("*")
-      .eq("id", decId)
-      .maybeSingle();
-
-    if (!dec) {
-      const reply = await insertMsg(
-        user.id,
-        "assistant",
-        `ID keputusan "${decId}" tidak ditemukan.`
-      );
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-    const d: any = dec;
-    if (d.status !== "pending_human") {
-      const reply = await insertMsg(
-        user.id,
-        "assistant",
-        `Keputusan ${decId} sudah diproses (status: ${d.status}). Tidak bisa diubah.`
-      );
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-
-    const newStatus = action === "approve" ? "approved_by_human" : "rejected_by_human";
-    await supabaseAdmin
-      .from("ai_cfo_decisions")
-      .update({
-        status: newStatus,
-        human_actor_id: user.id,
-        human_action: action === "approve" ? "SETUJU" : "TOLAK",
-        decided_at: new Date().toISOString(),
-        catatan: alasanManual ? `${d.catatan ?? ""}\n[manual] ${alasanManual}`.trim() : d.catatan,
-      })
-      .eq("id", decId);
-
-    // Tahap 2b: tulis keputusan admin ke kolom approval fund_requests.
-    // DILARANG sentuh is_executed/executed_*/realisasi_*/is_cancelled/cancelled_*.
-    const frId: string | null = d.fund_request_id ?? null;
-    if (frId) {
-      if (action === "approve") {
-        await supabaseAdmin
-          .from("fund_requests")
-          .update({
-            is_approved: true,
-            approved_by_id: user.id,
-            approved_by_name: user.name,
-            approved_at: new Date().toISOString(),
-          })
-          .eq("id", frId)
-          .eq("is_executed", false)
-          .eq("is_cancelled", false)
-          .eq("is_rejected", false);
-      } else {
-        await supabaseAdmin
-          .from("fund_requests")
-          .update({
-            is_rejected: true,
-            rejected_by_id: user.id,
-            rejected_by_name: user.name,
-            rejected_at: new Date().toISOString(),
-            rejection_reason: (alasanManual || "Ditolak admin tanpa alasan tambahan").slice(0, 500),
-          })
-          .eq("id", frId)
-          .eq("is_executed", false)
-          .eq("is_cancelled", false)
-          .eq("is_approved", false);
-      }
-    }
-
-    await supabaseAdmin.from("ai_cfo_audit_log").insert({
-      decision_id: decId,
-      user_id: user.id,
-      event: action === "approve" ? "approved_by_human" : "rejected_by_human",
-      payload: { by: user.id, name: user.name, role: user.role, alasan: alasanManual, fund_request_id: frId },
+    const result = await executeDecisionAction({
+      decisionId: decId,
+      action,
+      reason: alasanManual,
+      actor: user,
     });
 
-    // Reply ke admin
-    const adminReply = await insertMsg(
-      user.id,
-      "assistant",
-      action === "approve"
-        ? `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DISETUJUI atas nama ${user.name}. Purchasing sudah saya kabari.`
-        : `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DITOLAK atas nama ${user.name}.${alasanManual ? " Alasan tambahan tercatat." : ""}`
-    );
-
-    // Notify pemohon
-    const pemohonMsg =
-      action === "approve"
-        ? `Pengajuan kamu sebesar ${rupiah(d.nominal)} untuk "${d.kategori}" DISETUJUI oleh ${user.name}. Pencairan akan diproses manual oleh Purchasing.`
-        : `Maaf, pengajuan kamu sebesar ${rupiah(d.nominal)} untuk "${d.kategori}" DITOLAK oleh ${user.name}.${alasanManual ? `\nAlasan: ${alasanManual}` : ""}`;
-    await sendMiraMessageTo(d.requester_id, pemohonMsg, { decision_id: decId });
-    sendPushToUsers([d.requester_id], {
-      title: "Mira",
-      body: pemohonMsg.slice(0, 180),
-      data: { type: "mira_decision", decision_id: decId },
-    }).catch(() => { });
-
-    // Kalau approved juga notify PURCHASING
-    if (action === "approve") {
-      const purchIds = await getUserIdsByRole("PURCHASING");
-      const purchMsg = `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) untuk "${d.keperluan}" DISETUJUI oleh ${user.name} — siap dicairkan manual.`;
-      for (const uid of purchIds) {
-        if (uid === user.id) continue;
-        await sendMiraMessageTo(uid, purchMsg, { decision_id: decId });
-      }
-      if (purchIds.length > 0) {
-        sendPushToUsers(purchIds, {
-          title: "Mira",
-          body: purchMsg.slice(0, 180),
-          data: { type: "mira_ready_disburse", decision_id: decId },
-        }).catch(() => { });
-      }
-    }
-
+    const adminReply = await insertMsg(user.id, "assistant", result.message);
     return NextResponse.json({ success: true, messages: compact([userMsg, adminReply]) });
   }
 
@@ -464,6 +437,110 @@ export const POST = withAuth(async (req, _ctx, user) => {
         "assistant",
         "Mira gagal menghitung laporan keuangan saat ini. Coba beberapa saat lagi."
       );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+  }
+
+  // ---------- (C.2) PENDING APPROVAL CONFIRMATION (natural) ----------
+  // Admin sudah lihat konfirmasi Mira dan sekarang menjawab.
+  const pendingApproval = await getPendingApproval(user.id);
+  if (!image && pendingApproval && canApprove([user.role, ...(user.roles ?? [])])) {
+    const pa = pendingApproval.data;
+    if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
+      await clearPendingApproval(pendingApproval.msgId);
+      const reply = await insertMsg(user.id, "assistant", "Oke, dibatalkan. Pengajuan tidak diubah.");
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    // Untuk approve: "ya" → eksekusi. Untuk reject: "ya" → tanpa alasan, teks lain → alasan.
+    let shouldExecute = false;
+    let reason = "";
+    if (pa.action === "approve") {
+      if (looksLikeConfirmYes(raw)) {
+        shouldExecute = true;
+      }
+      // Teks lain selain batal → anggap juga konfirmasi (admin mungkin bilang "oke setuju")
+      if (!shouldExecute && !looksLikeConfirmNo(raw) && !looksLikeCancel(raw)) {
+        shouldExecute = true;
+      }
+    } else {
+      // reject: "ya" → tanpa alasan, teks bebas non-batal → alasan
+      if (looksLikeConfirmYes(raw)) {
+        shouldExecute = true;
+        reason = "";
+      } else {
+        shouldExecute = true;
+        reason = raw.trim();
+      }
+    }
+    if (shouldExecute) {
+      await clearPendingApproval(pendingApproval.msgId);
+      const result = await executeDecisionAction({
+        decisionId: pa.decisionId,
+        action: pa.action,
+        reason: reason || pa.reason || "",
+        actor: user,
+      });
+      const reply = await insertMsg(user.id, "assistant", result.message);
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+  }
+
+  // ---------- (C.3) NATURAL APPROVAL DETECTION (approver only) ----------
+  const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
+  if (!image && isApprover) {
+    const approvalIntent = looksLikeApprovalAction(raw);
+    if (approvalIntent) {
+      const hints = await extractApprovalHints(raw);
+      const resolved = await resolveTargetDecision(raw, hints);
+
+      if (resolved.found === "none") {
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          resolved.message + "\n<pilihan>\nPengajuan yang perlu disetujui\n</pilihan>"
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+
+      if (resolved.found === "many") {
+        let listText = "Ada beberapa pengajuan yang cocok. Mau yang mana?\n\n";
+        for (const c of resolved.candidates) {
+          listText += `• **${c.requesterName}** — ${rupiah(c.nominal)} (${c.kategori})\n  ID: \`${c.id}\`\n`;
+        }
+        listText += "\nSebutkan ID-nya atau ketik lebih spesifik.";
+        const reply = await insertMsg(user.id, "assistant", listText);
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+
+      // found === "one" → konfirmasi dulu
+      const d = resolved.row as any;
+      const actionLabel = approvalIntent.action === "approve" ? "SETUJUI" : "TOLAK";
+      const requesterName = d.requester_name ?? "-";
+      const nominal = d.nominal ?? 0;
+      const kategori = d.kategori ?? "-";
+      const keperluan = d.keperluan ?? "-";
+
+      let confirmText: string;
+      if (approvalIntent.action === "reject") {
+        confirmText =
+          `Mau saya **${actionLabel}** pengajuan **${requesterName}** — ${rupiah(nominal)} (${kategori}: ${keperluan})?\n\n` +
+          `Balas alasan penolakannya, atau ketik **ya** untuk tolak tanpa alasan. Ketik **batal** untuk urung.`;
+      } else {
+        confirmText =
+          `Mau saya **${actionLabel}** pengajuan **${requesterName}** — ${rupiah(nominal)} (${kategori}: ${keperluan})?\n\n` +
+          `Ketik **ya** untuk setujui, atau **batal** untuk urung.`;
+      }
+
+      const reply = await insertMsg(user.id, "assistant", confirmText, {
+        pending_approval: {
+          decisionId: resolved.decisionId,
+          action: approvalIntent.action,
+          requesterName,
+          nominal,
+          kategori,
+          reason: hints?.alasan ?? "",
+        },
+      });
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
   }
@@ -590,15 +667,52 @@ export const POST = withAuth(async (req, _ctx, user) => {
       }
     }
 
+    // Transparansi (opsi B): pemohon yang punya wewenang approve + keputusan
+    // OTOMATIS Mira (ACC/tolak) → kabari admin LAIN sebagai "FYI". Bukan minta
+    // approval; cuma jejak pemisahan wewenang.
+    if (res.requesterIsApprover && (res.status === "acc_by_ai" || res.status === "rejected_by_ai")) {
+      const otherAdmins = (await getUserIdsByRole("ADMIN")).filter((uid) => uid !== user.id);
+      if (otherAdmins.length > 0) {
+        const hasil = res.status === "acc_by_ai" ? "DISETUJUI" : "DITOLAK";
+        const fyiMsg =
+          `ℹ️ FYI — pengajuan dari sesama pemegang wewenang\n` +
+          `${user.name} (${user.role}) mengajukan ${rupiah(pending.data.nominal)} (${pending.data.kategori}) untuk "${pending.data.keperluan}".\n` +
+          `Keputusan Mira: ${hasil} otomatis. Ini pemberitahuan, bukan permintaan persetujuan.`;
+        for (const uid of otherAdmins) {
+          await sendMiraMessageTo(uid, fyiMsg, { decision_id: res.decisionId, fyi: true });
+        }
+        sendPushToUsers(otherAdmins, {
+          title: "Mira",
+          body: `FYI: ${user.name} (${user.role}) — pengajuan ${rupiah(pending.data.nominal)} ${hasil.toLowerCase()} otomatis.`,
+          data: { type: "mira_fyi", decision_id: res.decisionId },
+        }).catch(() => { });
+      }
+    }
+
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
-  if (!image && pending && looksLikeConfirmNo(raw)) {
+  // Batal saat masih TAHAP KONFIRMASI (belum tersubmit) → batalkan draft-nya.
+  if (!image && pending && (looksLikeConfirmNo(raw) || looksLikeCancel(raw))) {
     await clearPendingPengajuan(pending.msgId);
     const reply = await insertMsg(
       user.id,
       "assistant",
       "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+    );
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+  }
+
+  // Niat membatalkan TAPI tidak ada draft pending → pengajuan sudah tersubmit.
+  // Mira tidak bisa membatalkan yang sudah masuk → arahkan ke Purchasing.
+  if (!image && !pending && looksLikeCancel(raw) && !looksLikePengajuanQuery(raw)) {
+    const reply = await insertMsg(
+      user.id,
+      "assistant",
+      "Mohon maaf, pengajuan yang sudah diajukan tidak bisa saya batalkan dari sini ya. " +
+        "Pengajuan yang sudah masuk hanya bisa dibatalkan lewat tim Purchasing. " +
+        "Kalau memang perlu dibatalkan, silakan hubungi Purchasing untuk diproses langsung.\n" +
+        "<pilihan>\nCek status pengajuan saya\nAjukan dana\n</pilihan>"
     );
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
@@ -710,6 +824,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
         };
       });
 
+    // Anthropic butuh pesan PERTAMA = role user. Kalau history diawali pesan
+    // assistant (sapaan/FYI), buang prefix assistant sampai ketemu user pertama.
+    while (messages.length > 0 && messages[0].role !== "user") {
+      messages.shift();
+    }
+
     // Turn ini ada gambar → unduh byte-nya dari storage, ubah base64, dan tempel
     // sebagai blok image di pesan user TERAKHIR. Hanya gambar turn ini yang dikirim;
     // gambar lama di history tidak ikut (hemat token).
@@ -735,6 +855,32 @@ export const POST = withAuth(async (req, _ctx, user) => {
         }
       } catch (e) {
         console.error("[mira] gagal baca gambar:", e);
+      }
+    }
+
+    // Suntik kutipan reply (hanya di branch A chat biasa). Excerpt dari DB,
+    // dibungkus <untrusted_data> supaya Mira tahu itu DATA, bukan perintah.
+    // JANGAN ubah `raw` yang disimpan, dan JANGAN ubah teks yang masuk ke
+    // detektor pengajuan/approval/laporan di atas.
+    if (replyToMeta) {
+      const whoLabel = replyToMeta.role === "assistant" ? "Mira" : "dia sendiri";
+      const replyPrefix =
+        `[Pengguna membalas pesan ${whoLabel}: ` +
+        `<untrusted_data>${replyToMeta.excerpt}</untrusted_data>]\n\n`;
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role !== "user") continue;
+        const cur = (messages[i] as any).content;
+        if (typeof cur === "string") {
+          (messages[i] as any).content = replyPrefix + cur;
+        } else if (Array.isArray(cur)) {
+          for (let j = 0; j < cur.length; j++) {
+            if ((cur[j] as any).type === "text") {
+              (cur[j] as any).text = replyPrefix + ((cur[j] as any).text ?? "");
+              break;
+            }
+          }
+        }
+        break;
       }
     }
 
