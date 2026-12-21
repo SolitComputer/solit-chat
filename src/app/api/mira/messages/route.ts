@@ -144,9 +144,15 @@ function parseMethodList(text: string, count: number): ("CASH" | "SALDO")[] | nu
 }
 
 // Hitung token nominal → deteksi pengajuan "sekaligus" (>1).
+// Nangkep 4 bentuk: (1) ber-prefix "rp", (2) ber-suffix satuan (jt/rb/k),
+// (3) angka polos BER-pemisah ribuan (1.000 / 2.500.000), (4) angka polos
+// >= 4 digit (1000, 5000). Urutan alternatif penting: yang lebih spesifik
+// (rp/satuan/pemisah) didahulukan supaya angka polos tidak dihitung ganda.
+// Fix bug: "1000 buat kertas, 3000 buat penghapus" dulu return 0 (angka
+// polos tak terbaca) → batch gagal terdeteksi → digabung jadi 1 oleh parser.
 function countNominals(s: string): number {
   const m = s.toLowerCase().match(
-    /(rp\.?\s*[0-9][0-9.,]*|[0-9]+(?:[.,][0-9]+)?\s*(?:jt|juta|rb|rbu|ribu|k)\b)/g
+    /(rp\.?\s*[0-9][0-9.,]*|[0-9]+(?:[.,][0-9]+)?\s*(?:jt|juta|rb|rbu|ribu|k)\b|[0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]{4,})/g
   );
   return m ? m.length : 0;
 }
