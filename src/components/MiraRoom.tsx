@@ -148,14 +148,56 @@ function MiraAvatar({ size = 36 }: { size?: number }) {
   );
 }
 
+// ---- Lampiran (multi) ----
+type AttKind = "image" | "video" | "pdf" | "sheet" | "doc" | "text" | "other";
+type LocalAtt = { file: File; kind: AttKind; previewUrl: string | null };
+
+const MAX_ATTACHMENTS = 10;
+const MAX_VIDEO_SECONDS = 15;
+
+function clientKind(f: File): AttKind {
+  const ct = (f.type || "").toLowerCase();
+  const ext = f.name.toLowerCase().split(".").pop() ?? "";
+  if (ct.startsWith("image/")) return "image";
+  if (ct.startsWith("video/")) return "video";
+  if (ct === "application/pdf" || ext === "pdf") return "pdf";
+  if (ct.includes("spreadsheet") || ct.includes("excel") || ct === "text/csv" || ["xlsx", "xls", "csv"].includes(ext)) return "sheet";
+  if (ct.includes("wordprocessingml") || ct === "application/msword" || ["docx", "doc"].includes(ext)) return "doc";
+  if (ct.startsWith("text/") || ["txt", "md", "json", "log", "ts", "tsx", "js", "jsx", "html", "css", "xml", "yml", "yaml"].includes(ext)) return "text";
+  return "other";
+}
+
+function fileBadge(kind: AttKind): string {
+  switch (kind) {
+    case "pdf": return "PDF";
+    case "sheet": return "XLS";
+    case "doc": return "DOC";
+    case "text": return "TXT";
+    case "video": return "VID";
+    default: return "FILE";
+  }
+}
+
+function getVideoDuration(f: File): Promise<number> {
+  return new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(f);
+      const v = document.createElement("video");
+      v.preload = "metadata";
+      v.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(v.duration || 0); };
+      v.onerror = () => { URL.revokeObjectURL(url); resolve(0); };
+      v.src = url;
+    } catch { resolve(0); }
+  });
+}
+
 export default function MiraRoom() {
   const router = useRouter();
   const [messages, setMessages] = useState<MiraMsg[]>([]);
   const [loading, setLoading] = useState(true);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [atts, setAtts] = useState<LocalAtt[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -172,6 +214,8 @@ export default function MiraRoom() {
   function excerptOf(m: MiraMsg): string {
     const text = (m.content ?? "").trim();
     if (text.length > 0) return text.slice(0, 140);
+    const _a = (m.metadata as any)?.attachments;
+    if (Array.isArray(_a) && _a.length > 0) return `📎 ${_a.length} lampiran`;
     if (m.metadata?.image_path || m.metadata?.image_url) return "📷 Gambar";
     return "";
   }
@@ -227,23 +271,59 @@ export default function MiraRoom() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
-  // Terima 1 gambar → set preview. Dipakai bersama oleh tombol 📎 & drag-drop.
-  function acceptImageFile(f: File) {
-    // Mira cuma dukung gambar → file non-gambar diabaikan (sama kayak tombol 📎).
-    if (!f.type.startsWith("image/")) return;
-    setFile(f);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(f));
+  // ---- Lampiran: tambah / hapus (multi — gambar/video/dokumen) ----
+  async function addFiles(list: FileList | File[]) {
+    const incoming = Array.from(list);
+    const toAdd: LocalAtt[] = [];
+    for (const f of incoming) {
+      const kind = clientKind(f);
+      if (kind === "video") {
+        const dur = await getVideoDuration(f);
+        if (dur > MAX_VIDEO_SECONDS) {
+          alert(`Video "${f.name}" ${Math.round(dur)} dtk — maksimal ${MAX_VIDEO_SECONDS} detik, dilewati.`);
+          continue;
+        }
+      }
+      const previewUrl = kind === "image" || kind === "video" ? URL.createObjectURL(f) : null;
+      toAdd.push({ file: f, kind, previewUrl });
+    }
+    if (toAdd.length === 0) return;
+    setAtts((prev) => {
+      const room = MAX_ATTACHMENTS - prev.length;
+      if (room <= 0) {
+        toAdd.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+        alert(`Maksimal ${MAX_ATTACHMENTS} lampiran.`);
+        return prev;
+      }
+      const accepted = toAdd.slice(0, room);
+      toAdd.slice(room).forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+      if (toAdd.length > room) alert(`Sebagian dilewati — maksimal ${MAX_ATTACHMENTS} lampiran.`);
+      return [...prev, ...accepted];
+    });
+  }
+
+  function removeAtt(idx: number) {
+    setAtts((prev) => {
+      const a = prev[idx];
+      if (a?.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      return prev.filter((_, i) => i !== idx);
+    });
+  }
+
+  function clearAtts() {
+    setAtts((prev) => {
+      prev.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+      return [];
+    });
   }
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0] ?? null;
+    const list = e.target.files;
     e.target.value = "";
-    if (!f) return;
-    acceptImageFile(f);
+    if (list && list.length) addFiles(list);
   }
 
-  // Drag & drop file dari File Explorer (hasil alt-tab) langsung ke area chat Mira.
+  // Drag & drop BANYAK file dari File Explorer ke area chat Mira.
   function onDragOver(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault();
     e.stopPropagation();
@@ -253,55 +333,55 @@ export default function MiraRoom() {
   function onDragLeave(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault();
     e.stopPropagation();
-    // Hanya matikan overlay kalau pointer benar-benar keluar dari container,
-    // bukan sekadar pindah ke elemen anak di dalamnya (biar nggak kedip-kedip).
-    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-      setDragActive(false);
-    }
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragActive(false);
   }
 
   function onDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    const f = e.dataTransfer.files?.[0];
-    if (f) acceptImageFile(f);
-  }
-
-  function clearFile() {
-    setFile(null);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(null);
+    const list = e.dataTransfer.files;
+    if (list && list.length) addFiles(list);
   }
 
   async function send(textOverride?: string) {
     const body = (textOverride ?? input).trim();
-    if ((!body && !file) || sending || uploading) return;
+    if ((!body && atts.length === 0) || sending || uploading) return;
 
-    // Upload gambar dulu (kalau ada) — endpoint sama dengan DM.
-    let imagePayload: { path: string; name: string; content_type: string } | null = null;
-    if (file) {
+    // Upload SEMUA lampiran dulu — endpoint sama dengan DM.
+    const uploaded: { path: string; name: string; content_type: string; size?: number; kind: AttKind }[] = [];
+    if (atts.length > 0) {
       setUploading(true);
       try {
-        const fd = new FormData();
-        fd.append("file", file);
-        const up = await fetch("/api/upload", { method: "POST", body: fd });
-        const ud = await up.json();
-        if (!ud.success) {
-          setUploading(false);
-          return;
+        for (const a of atts) {
+          const fd = new FormData();
+          fd.append("file", a.file);
+          const up = await fetch("/api/upload", { method: "POST", body: fd });
+          const ud = await up.json();
+          if (!ud.success) {
+            setUploading(false);
+            return;
+          }
+          uploaded.push({
+            path: ud.path,
+            name: ud.name,
+            content_type: ud.content_type ?? a.file.type ?? "application/octet-stream",
+            size: ud.size,
+            kind: a.kind,
+          });
         }
-        imagePayload = { path: ud.path, name: ud.name, content_type: ud.content_type };
       } catch {
         setUploading(false);
         return;
       }
       setUploading(false);
     }
+    const firstImage = uploaded.find((u) => u.kind === "image") ?? null;
 
     setSending(true);
     if (textOverride === undefined) setInput("");
-    clearFile();
+    const sentCount = uploaded.length;
+    clearAtts();
     // Snapshot reply_to lalu reset state — supaya bar kutipan ilang begitu kirim.
     const replySnapshot = replyingTo;
     setReplyingTo(null);
@@ -313,7 +393,7 @@ export default function MiraRoom() {
       {
         id: optimisticId,
         role: "user",
-        content: body || "📷 Gambar",
+        content: body || (sentCount > 0 ? `📎 ${sentCount} lampiran` : ""),
         metadata: replySnapshot ? { reply_to: replySnapshot } : null,
         created_at: now,
       },
@@ -324,7 +404,15 @@ export default function MiraRoom() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           body,
-          image: imagePayload,
+          image: firstImage
+            ? { path: firstImage.path, name: firstImage.name, content_type: firstImage.content_type }
+            : null,
+          attachments: uploaded.map((u) => ({
+            path: u.path,
+            name: u.name,
+            content_type: u.content_type,
+            size: u.size,
+          })),
           reply_to: replySnapshot ? { id: replySnapshot.id } : null,
         }),
       });
@@ -393,8 +481,8 @@ export default function MiraRoom() {
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
             </div>
-            <div className="text-[15px] font-semibold text-slate-900">Lepaskan gambar di sini</div>
-            <div className="text-[12.5px] text-slate-500">Gambar akan dilampirkan ke pesan Mira</div>
+            <div className="text-[15px] font-semibold text-slate-900">Lepaskan file di sini</div>
+            <div className="text-[12.5px] text-slate-500">Gambar, video, atau dokumen akan dilampirkan ke Mira</div>
           </div>
         </div>
       )}
@@ -519,13 +607,37 @@ export default function MiraRoom() {
                               </div>
                             </button>
                           )}
-                          {m.metadata?.image_url && (
+                          {Array.isArray((m.metadata as any)?.attachments) && (m.metadata as any).attachments.length > 0 ? (
+                            <div className="mb-1.5 flex flex-col gap-1.5">
+                              {(m.metadata as any).attachments.map((a: any, ai: number) => {
+                                const kind: AttKind = a.kind ?? "other";
+                                if (kind === "image" && a.url) {
+                                  return <img key={ai} src={a.url} alt="" className="max-w-full max-h-64 rounded-lg object-cover" />;
+                                }
+                                if (kind === "video" && a.url) {
+                                  return <video key={ai} src={a.url} controls className="max-w-full max-h-64 rounded-lg" />;
+                                }
+                                return (
+                                  <a
+                                    key={ai}
+                                    href={a.url ?? "#"}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] ${mine ? "bg-white/20 text-white" : "bg-black/5 text-slate-700"}`}
+                                  >
+                                    <span className="font-semibold text-[10px] px-1.5 py-0.5 rounded bg-black/20">{fileBadge(kind)}</span>
+                                    <span className="truncate">{a.name ?? "lampiran"}</span>
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          ) : m.metadata?.image_url ? (
                             <img
                               src={m.metadata.image_url}
                               alt=""
                               className="mb-1.5 max-w-full max-h-64 rounded-lg object-cover"
                             />
-                          )}
+                          ) : null}
                           {parsed.text && (
                             <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
                               {renderContent(parsed.text)}
@@ -600,33 +712,45 @@ export default function MiraRoom() {
             </button>
           </div>
         )}
-        {file && (
-          <div className="mb-2 flex items-center gap-2 bg-[color:var(--surface-sunken)] rounded-xl p-2">
-            {previewUrl && (
-              <img src={previewUrl} alt="" className="w-14 h-14 rounded-md object-cover" />
-            )}
-            <span className="flex-1 min-w-0 truncate text-[13px] text-slate-600">
-              {file.name}
-            </span>
-            <button
-              type="button"
-              onClick={clearFile}
-              className="px-2 text-slate-400 hover:text-red-500"
-              title="Batal"
-            >
-              ✕
-            </button>
+        {atts.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {atts.map((a, i) => (
+              <div
+                key={i}
+                className="relative flex items-center gap-2 bg-[color:var(--surface-sunken)] rounded-xl p-2 pr-7 max-w-[220px]"
+              >
+                {a.kind === "image" && a.previewUrl ? (
+                  <img src={a.previewUrl} alt="" className="w-12 h-12 rounded-md object-cover shrink-0" />
+                ) : a.kind === "video" && a.previewUrl ? (
+                  <video src={a.previewUrl} muted className="w-12 h-12 rounded-md object-cover shrink-0" />
+                ) : (
+                  <div className="w-12 h-12 rounded-md bg-slate-200 flex items-center justify-center text-slate-500 text-[11px] font-semibold shrink-0">
+                    {fileBadge(a.kind)}
+                  </div>
+                )}
+                <span className="min-w-0 truncate text-[12.5px] text-slate-600">{a.file.name}</span>
+                <button
+                  type="button"
+                  onClick={() => removeAtt(i)}
+                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/40 text-white text-[11px] flex items-center justify-center hover:bg-red-500 transition"
+                  title="Hapus lampiran"
+                  aria-label="Hapus lampiran"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
           </div>
         )}
-        <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFileChosen} />
+        <input ref={fileRef} type="file" multiple hidden onChange={onFileChosen} />
         <div className="flex items-end gap-2">
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
             disabled={sending || uploading}
             className="w-11 h-11 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition"
-            title="Lampirkan gambar"
-            aria-label="Lampirkan gambar"
+            title="Lampirkan file"
+            aria-label="Lampirkan file"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66L9.42 17.4a2 2 0 01-2.83-2.83l8.49-8.49" />
@@ -648,7 +772,7 @@ export default function MiraRoom() {
           <button
             type="button"
             onClick={() => send()}
-            disabled={(!input.trim() && !file) || sending || uploading}
+            disabled={(!input.trim() && atts.length === 0) || sending || uploading}
             className="w-11 h-11 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 text-white shadow-sm flex items-center justify-center transition"
             title="Kirim"
             aria-label="Kirim"
