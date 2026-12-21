@@ -20,47 +20,110 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
-// Render konten pesan Mira — support minimal markdown: **bold**, baris baru,
-// dan kode tebal untuk `SETUJU <id>` / `TOLAK <id>`.
+// Render inline (dipakai di baris biasa & di dalam sel tabel): **bold** + `code`.
+function renderInline(text: string, keyBase: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let match: RegExpExecArray | null;
+  let lastEnd = 0;
+  let key = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastEnd) parts.push(text.slice(lastEnd, match.index));
+    const tok = match[0];
+    if (tok.startsWith("**")) {
+      parts.push(<strong key={`${keyBase}-b-${key++}`}>{tok.slice(2, -2)}</strong>);
+    } else {
+      parts.push(
+        <code
+          key={`${keyBase}-c-${key++}`}
+          className="px-1.5 py-0.5 rounded bg-black/10 text-[12.5px] font-mono"
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    lastEnd = match.index + tok.length;
+  }
+  if (lastEnd < text.length) parts.push(text.slice(lastEnd));
+  return parts.length ? parts : [text];
+}
+
+// Cek apakah sebuah baris adalah GARIS PEMISAH tabel Markdown (|---|---|).
+function isTableSeparator(line: string): boolean {
+  const t = line.trim();
+  if (!t.includes("-") || !t.includes("|")) return false;
+  const cells = t.replace(/^\|/, "").replace(/\|$/, "").split("|");
+  return cells.length > 0 && cells.every((c) => /^\s*:?-+:?\s*$/.test(c));
+}
+
+// Pecah 1 baris tabel jadi sel-sel (buang pipe tepi kiri/kanan).
+function splitTableRow(line: string): string[] {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+// Render konten pesan Mira — support minimal markdown: **bold**, `code`, baris
+// baru, DAN tabel Markdown (|...|) yang dirender jadi <table> rapi. Sebelumnya
+// tabel tampil mentah sebagai teks "| ... |" karena renderer cuma handle inline.
 function renderContent(content: string): React.ReactNode[] {
   const lines = content.split("\n");
-  return lines.map((line, idx) => {
-    // Pisah berdasarkan **bold**, `code`
-    const parts: React.ReactNode[] = [];
-    let remaining = line;
-    let key = 0;
-    const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
-    let match: RegExpExecArray | null;
-    let lastEnd = 0;
-    while ((match = regex.exec(remaining)) !== null) {
-      if (match.index > lastEnd) {
-        parts.push(remaining.slice(lastEnd, match.index));
+  const out: React.ReactNode[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    // Blok tabel: baris skrg ada "|" DAN baris berikutnya garis pemisah.
+    if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const header = splitTableRow(line);
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < lines.length && lines[j].trim() !== "" && lines[j].includes("|")) {
+        rows.push(splitTableRow(lines[j]));
+        j++;
       }
-      const tok = match[0];
-      if (tok.startsWith("**")) {
-        parts.push(<strong key={`b-${idx}-${key++}`}>{tok.slice(2, -2)}</strong>);
-      } else {
-        parts.push(
-          <code
-            key={`c-${idx}-${key++}`}
-            className="px-1.5 py-0.5 rounded bg-black/10 text-[12.5px] font-mono"
-          >
-            {tok.slice(1, -1)}
-          </code>
-        );
-      }
-      lastEnd = match.index + tok.length;
+      out.push(
+        <div key={`tbl-${i}`} className="my-2 overflow-x-auto">
+          <table className="w-full text-[13px] border-collapse">
+            <thead>
+              <tr>
+                {header.map((h, hi) => (
+                  <th
+                    key={hi}
+                    className="border border-black/15 bg-black/[0.04] px-2 py-1 text-left font-semibold whitespace-normal"
+                  >
+                    {renderInline(h, `th-${i}-${hi}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => (
+                <tr key={ri}>
+                  {r.map((c, ci) => (
+                    <td
+                      key={ci}
+                      className="border border-black/15 px-2 py-1 align-top whitespace-normal"
+                    >
+                      {renderInline(c, `td-${i}-${ri}-${ci}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      i = j;
+      continue;
     }
-    if (lastEnd < remaining.length) {
-      parts.push(remaining.slice(lastEnd));
-    }
-    return (
-      <span key={idx}>
-        {parts.length ? parts : line}
-        {idx < lines.length - 1 && <br />}
+    // Baris biasa — inline formatting + <br/> antar baris.
+    out.push(
+      <span key={`ln-${i}`}>
+        {renderInline(line, `ln-${i}`)}
+        {i < lines.length - 1 && <br />}
       </span>
     );
-  });
+    i++;
+  }
+  return out;
 }
 
 function MiraBadge() {
