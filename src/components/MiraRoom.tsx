@@ -98,6 +98,7 @@ export default function MiraRoom() {
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -167,14 +168,45 @@ export default function MiraRoom() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
+  // Terima 1 gambar → set preview. Dipakai bersama oleh tombol 📎 & drag-drop.
+  function acceptImageFile(f: File) {
+    // Mira cuma dukung gambar → file non-gambar diabaikan (sama kayak tombol 📎).
+    if (!f.type.startsWith("image/")) return;
+    setFile(f);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(URL.createObjectURL(f));
+  }
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null;
     e.target.value = "";
-    if (!f || !f.type.startsWith("image/")) return;
-    setFile(f);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(f));
+    if (!f) return;
+    acceptImageFile(f);
+  }
+
+  // Drag & drop file dari File Explorer (hasil alt-tab) langsung ke area chat Mira.
+  function onDragOver(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragActive) setDragActive(true);
+  }
+
+  function onDragLeave(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    // Hanya matikan overlay kalau pointer benar-benar keluar dari container,
+    // bukan sekadar pindah ke elemen anak di dalamnya (biar nggak kedip-kedip).
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      setDragActive(false);
+    }
+  }
+
+  function onDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) acceptImageFile(f);
   }
 
   function clearFile() {
@@ -285,7 +317,29 @@ export default function MiraRoom() {
   const activeOptionsId = lastMsg && lastMsg.role === "assistant" ? lastMsg.id : null;
 
   return (
-    <div className="flex flex-col h-full bg-[color:var(--surface-app)]">
+    <div
+      className="relative flex flex-col h-full bg-[color:var(--surface-app)]"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {/* Overlay drag & drop — muncul saat file diseret ke atas area chat */}
+      {dragActive && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/10 backdrop-blur-[1px] pointer-events-none">
+          <div className="rounded-2xl border-2 border-dashed border-[color:var(--brand-600)] bg-white/95 px-6 py-5 text-center shadow-lg">
+            <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-700)]">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            </div>
+            <div className="text-[15px] font-semibold text-slate-900">Lepaskan gambar di sini</div>
+            <div className="text-[12.5px] text-slate-500">Gambar akan dilampirkan ke pesan Mira</div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="bg-white border-b border-[color:var(--border-default)] px-3 md:px-4 py-2.5 flex items-center gap-3 shrink-0 min-h-[60px]">
         <button
