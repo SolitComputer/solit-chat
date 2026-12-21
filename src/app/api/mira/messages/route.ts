@@ -8,6 +8,7 @@ import { sendPushToUsers } from "@/lib/push";
 import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { getSchemaSummary, runReadOnlyQuery } from "@/lib/mira/db-readonly";
+import { buildAttachmentBlocks, detectKind, type MiraAttachment } from "@/lib/mira/attachments";
 import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
 import { readBuktiFromImage } from "@/lib/mira/vision";
 import {
@@ -422,24 +423,32 @@ export const GET = withAuth(async (req, _ctx, user) => {
   // ascending+limit malah ngambil 100 pesan TERLAMA, jadi pesan baru (ke-101+)
   // kepotong & "hilang" dari chat.
   const msgs = ((data ?? []) as any[]).reverse();
-  const imgPaths = Array.from(
-    new Set(
-      msgs
-        .map((m) => m?.metadata?.image_path)
-        .filter((p): p is string => typeof p === "string" && p.length > 0)
-    )
-  );
-  if (imgPaths.length > 0) {
+  // Kumpulkan SEMUA path lampiran (image_path lama + attachments baru) utk signed URL.
+  const allPaths = new Set<string>();
+  for (const m of msgs) {
+    const ip = m?.metadata?.image_path;
+    if (typeof ip === "string" && ip) allPaths.add(ip);
+    const atts = m?.metadata?.attachments;
+    if (Array.isArray(atts)) for (const a of atts) if (a?.path) allPaths.add(a.path);
+  }
+  if (allPaths.size > 0) {
     const { data: signed } = await supabaseAdmin.storage
       .from(CHAT_BUCKET)
-      .createSignedUrls(imgPaths, 3600);
+      .createSignedUrls(Array.from(allPaths), 3600);
     const map = new Map<string, string>();
     (signed ?? []).forEach((s) => {
       if (s?.path && s?.signedUrl) map.set(s.path, s.signedUrl);
     });
     for (const m of msgs) {
-      const p = m?.metadata?.image_path;
-      if (p && map.has(p)) m.metadata = { ...m.metadata, image_url: map.get(p) };
+      const meta = m?.metadata;
+      if (!meta) continue;
+      if (meta.image_path && map.has(meta.image_path)) meta.image_url = map.get(meta.image_path);
+      if (Array.isArray(meta.attachments)) {
+        meta.attachments = meta.attachments.map((a: any) =>
+          a?.path && map.has(a.path) ? { ...a, url: map.get(a.path) } : a
+        );
+      }
+      m.metadata = { ...meta };
     }
   }
   return NextResponse.json({ success: true, messages: msgs });
@@ -459,20 +468,36 @@ export const POST = withAuth(async (req, _ctx, user) => {
   const raw = typeof body?.body === "string" ? body.body.trim() : "";
   // Gambar opsional. path WAJIB diawali "<user.id>/" — cegah user baca file
   // upload milik orang lain lewat path tebakan (upload route simpan di folder user.id).
-  const image =
-    body?.image &&
-      typeof body.image.path === "string" &&
-      body.image.path.startsWith(`${user.id}/`)
-      ? {
-        path: body.image.path as string,
-        name: typeof body.image.name === "string" ? body.image.name : null,
-        content_type:
-          typeof body.image.content_type === "string"
-            ? body.image.content_type
-            : "image/jpeg",
-      }
-      : null;
-  if (!raw && !image) {
+  // Multi-lampiran: terima array `attachments` (gambar/video/dokumen).
+  // Tiap path WAJIB diawali `${user.id}/` (cegah baca file milik user lain).
+  const rawAtts: any[] = Array.isArray(body?.attachments)
+    ? body.attachments
+    : body?.image
+      ? [body.image]
+      : [];
+  const attachments: MiraAttachment[] = rawAtts
+    .filter((a) => a && typeof a.path === "string" && a.path.startsWith(`${user.id}/`))
+    .slice(0, 10)
+    .map((a) => {
+      const name = typeof a.name === "string" ? a.name : "lampiran";
+      const content_type =
+        typeof a.content_type === "string" ? a.content_type : "application/octet-stream";
+      return {
+        path: a.path as string,
+        name,
+        content_type,
+        kind: detectKind(content_type, name),
+        size: typeof a.size === "number" ? a.size : undefined,
+      };
+    });
+
+  // Back-compat: seluruh alur pengajuan/bukti/vision lama pakai 1 `image`.
+  // Ambil GAMBAR pertama sebagai bukti/representasi (video/dokumen bukan bukti).
+  const firstImage = attachments.find((a) => a.kind === "image") ?? null;
+  const image = firstImage
+    ? { path: firstImage.path, name: firstImage.name, content_type: firstImage.content_type }
+    : null;
+  if (!raw && attachments.length === 0) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
   }
   if (raw.length > 4000) {
@@ -520,10 +545,20 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // Simpan pesan user dulu (audit trail) — gabung metadata image + reply_to.
   const userMetadata: Record<string, any> | null =
-    image || replyToMeta
+    attachments.length > 0 || replyToMeta
       ? {
           ...(image
             ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
+            : {}),
+          ...(attachments.length > 0
+            ? {
+                attachments: attachments.map((a) => ({
+                  path: a.path,
+                  name: a.name,
+                  content_type: a.content_type,
+                  kind: a.kind,
+                })),
+              }
             : {}),
           ...(replyToMeta ? { reply_to: replyToMeta } : {}),
         }
@@ -1224,28 +1259,31 @@ export const POST = withAuth(async (req, _ctx, user) => {
     // Turn ini ada gambar → unduh byte-nya dari storage, ubah base64, dan tempel
     // sebagai blok image di pesan user TERAKHIR. Hanya gambar turn ini yang dikirim;
     // gambar lama di history tidak ikut (hemat token).
-    if (image) {
+    // Lampiran (gambar/frame-video/PDF/sheet/docx/teks) → rakit jadi content blocks
+    // dan tempel ke pesan user TERAKHIR. Semua teks hasil ekstraksi sudah dibungkus
+    // <untrusted_data> di dalam buildAttachmentBlocks (teks = DATA, bukan perintah).
+    if (attachments.length > 0) {
       try {
-        const { data: blob } = await supabaseAdmin.storage
-          .from(CHAT_BUCKET)
-          .download(image.path);
-        if (blob) {
-          const b64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
-          const mt = /^image\/(jpeg|png|gif|webp)$/.test(image.content_type)
-            ? image.content_type
-            : "image/jpeg";
-          for (let i = messages.length - 1; i >= 0; i--) {
-            if (messages[i].role === "user") {
-              (messages[i] as any).content = [
-                { type: "image", source: { type: "base64", media_type: mt, data: b64 } },
-                { type: "text", text: raw || "Tolong lihat dan analisa gambar ini." },
-              ];
-              break;
-            }
+        const built = await buildAttachmentBlocks(attachments);
+        const contentBlocks: any[] = [...built.imageBlocks];
+        const textPieces: string[] = [];
+        if (built.textSections.length > 0) textPieces.push(built.textSections.join("\n\n"));
+        if (built.notes.length > 0)
+          textPieces.push(`[Catatan sistem lampiran]\n- ${built.notes.join("\n- ")}`);
+        const userText =
+          (raw && raw.trim().length > 0
+            ? raw
+            : "Tolong lihat dan analisa semua lampiran yang saya kirim.") +
+          (textPieces.length > 0 ? `\n\n${textPieces.join("\n\n")}` : "");
+        contentBlocks.push({ type: "text", text: userText });
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role === "user") {
+            (messages[i] as any).content = contentBlocks;
+            break;
           }
         }
       } catch (e) {
-        console.error("[mira] gagal baca gambar:", e);
+        console.error("[mira] gagal rakit lampiran:", e);
       }
     }
 
