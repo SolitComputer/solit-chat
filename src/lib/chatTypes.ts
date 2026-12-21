@@ -44,6 +44,7 @@ export function isMediaMsg(
     t === "voice" ||
     t === "image" ||
     t === "video" ||
+    t === "video_note" ||
     t === "gif" ||
     t.startsWith("image/") ||
     t.startsWith("video/") ||

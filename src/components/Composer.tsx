@@ -6,6 +6,7 @@ import ImageAnnotateModal from "@/components/ImageAnnotateModal";
 import MediaPicker, { GifItem } from "@/components/MediaPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
+import CameraMessageRecorder from "@/components/CameraMessageRecorder";
 import MentionPicker, { MentionPick } from "@/components/MentionPicker";
 import type { GroupMember } from "@/components/GroupInfoPanel";
 import { formatBytes } from "@/lib/format";
@@ -17,10 +18,10 @@ import { getDraft, setDraft } from "@/lib/drafts";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
-  type: "image" | "file" | "video" | "gif" | "voice";
+  type: "image" | "file" | "video" | "video_note" | "gif" | "voice";
   name: string;
   size: number;
-  duration?: number; // detik — khusus voice
+  duration?: number; // detik — voice note & video note
 };
 
 export type ComposerHandle = {
@@ -74,6 +75,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [mediaTab, setMediaTab] = useState<"emoji" | "gif">("emoji");
   const [showPoll, setShowPoll] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [showCrop, setShowCrop] = useState(false);
   const [showAnnotate, setShowAnnotate] = useState(false);
 
@@ -454,6 +456,41 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     }
   }
 
+  async function sendVideoNote(f: File, durationSec: number) {
+    setCameraOpen(false);
+    setUploading(true);
+    setErr(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      const r = await fetch("/api/upload", { method: "POST", body: fd });
+      const d = await r.json();
+      if (!d.success) {
+        setErr(d.message || "Upload gagal");
+        return;
+      }
+      setUploading(false);
+      setSending(true);
+      await onSend(
+        "",
+        {
+          url: d.path,
+          type: "video_note",
+          name: f.name,
+          size: f.size,
+          duration: durationSec,
+        },
+        null
+      );
+    } catch (e: any) {
+      setErr(e?.message || "Gagal kirim pesan kamera");
+    } finally {
+      setUploading(false);
+      setSending(false);
+      focusDesktop();
+    }
+  }
+
   const busy = disabled || uploading || sending;
 
   return (
@@ -472,6 +509,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               {replyTo.content ||
                 (replyTo.attachment_type === "image"
                   ? "📷 Foto"
+                  : replyTo.attachment_type === "video_note"
+                  ? "📹 Pesan Kamera"
                   : replyTo.attachment_type === "video"
                   ? "🎬 Video"
                   : replyTo.attachment_type === "gif"
@@ -685,18 +724,33 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         />
 
         {!editing && !text.trim() && !file ? (
-          <button
-            type="button"
-            onClick={() => setRecording(true)}
-            disabled={busy}
-            className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
-            title="Rekam voice note"
-            aria-label="Rekam voice note"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-3.08A7 7 0 0019 11h-2z" />
-            </svg>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setCameraOpen(true)}
+              disabled={busy}
+              className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
+              title="Rekam pesan kamera"
+              aria-label="Rekam pesan kamera"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecording(true)}
+              disabled={busy}
+              className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
+              title="Rekam voice note"
+              aria-label="Rekam voice note"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-3.08A7 7 0 0019 11h-2z" />
+              </svg>
+            </button>
+          </>
         ) : (
           <button
             type="button"
@@ -745,6 +799,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         />
       )}
       {showPoll && <PollModal onCreated={sendPoll} onClose={() => setShowPoll(false)} />}
+      {cameraOpen && (
+        <CameraMessageRecorder
+          onCancel={() => setCameraOpen(false)}
+          onDone={sendVideoNote}
+        />
+      )}
       {showCrop && previewUrl && (
         <ImageCropModal
           src={previewUrl}

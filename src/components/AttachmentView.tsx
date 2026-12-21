@@ -204,6 +204,132 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
   );
 }
 
+// Video note bulat ala WhatsApp — default diam (paused) + overlay play + badge durasi.
+// Tap → play dgn suara, tap lagi → pause. Pakai signed URL (sama kayak gambar/voice).
+function VideoNotePlayer({
+  url,
+  duration,
+}: {
+  url: string;
+  duration?: number | null;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const [cur, setCur] = useState(0);
+  const [dur, setDur] = useState<number>(duration ?? 0);
+  const [err, setErr] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    setCur(0);
+    setPlaying(false);
+    setErr(null);
+    try {
+      v.pause();
+      v.currentTime = 0;
+      v.load();
+    } catch {
+      /* noop */
+    }
+  }, [url]);
+
+  function togglePlay(e: React.MouseEvent) {
+    e.stopPropagation();
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.play().then(() => setPlaying(true)).catch((e2: any) => {
+        setErr(e2?.message || "Gagal memutar video");
+        setPlaying(false);
+      });
+    } else {
+      v.pause();
+      setPlaying(false);
+    }
+  }
+
+  const onTime = () => {
+    const v = videoRef.current;
+    if (v) setCur(v.currentTime);
+  };
+  const onLoaded = () => {
+    const v = videoRef.current;
+    if (v && Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
+  };
+  const onEnd = () => {
+    setPlaying(false);
+    setCur(0);
+    const v = videoRef.current;
+    if (v) {
+      try {
+        v.currentTime = 0;
+      } catch {
+        /* noop */
+      }
+    }
+  };
+  const onError = () => {
+    const v = videoRef.current;
+    const code = v?.error?.code;
+    setErr(code === 4 ? "Format video tidak didukung device" : "Gagal memutar video");
+    setPlaying(false);
+  };
+
+  const total = dur > 0 ? dur : Math.max(1, duration ?? 1);
+  const remaining = Math.max(0, total - cur);
+
+  return (
+    <div className="-mx-1 -mt-1 mb-1 flex items-center justify-center">
+      <button
+        type="button"
+        onClick={togglePlay}
+        className="relative block overflow-hidden bg-black"
+        style={{
+          width: 200,
+          height: 200,
+          borderRadius: "50%",
+        }}
+        aria-label={playing ? "Jeda video" : "Putar video"}
+      >
+        <video
+          ref={videoRef}
+          src={url}
+          playsInline
+          preload="metadata"
+          onTimeUpdate={onTime}
+          onLoadedMetadata={onLoaded}
+          onDurationChange={onLoaded}
+          onEnded={onEnd}
+          onError={onError}
+          className="w-full h-full object-cover"
+        />
+        {!playing && !err && (
+          <span className="absolute inset-0 flex items-center justify-center">
+            <span className="w-14 h-14 rounded-full bg-black/55 flex items-center justify-center">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="white">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            </span>
+          </span>
+        )}
+        {/* Badge durasi — ikon mini kamera + mm:ss. Saat play → sisa waktu. */}
+        <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/55 text-white text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 tabular-nums">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+            <path d="M17 10.5V7a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h12a1 1 0 001-1v-3.5l4 4v-11l-4 4z" />
+          </svg>
+          {fmtSeconds(playing ? remaining : total)}
+        </span>
+        {err && (
+          <span className="absolute inset-x-0 bottom-2 text-center text-[10px] text-red-200 px-2">
+            {err}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
+
 export default function AttachmentView({
   url,
   type,
@@ -255,6 +381,10 @@ export default function AttachmentView({
 
   if (type === "voice") {
     return <VoicePlayer url={url} duration={duration} tone={tone} />;
+  }
+
+  if (type === "video_note") {
+    return <VideoNotePlayer url={url} duration={duration} />;
   }
 
   if (isImageLike(type, name)) {

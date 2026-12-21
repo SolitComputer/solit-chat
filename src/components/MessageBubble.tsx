@@ -344,6 +344,8 @@ export default function MessageBubble({
                 : (replyTo.content ||
                     (replyTo.attachment_type === "image"
                       ? "📷 Foto"
+                      : replyTo.attachment_type === "video_note"
+                      ? "📹 Pesan Kamera"
                       : replyTo.attachment_type === "video"
                       ? "🎬 Video"
                       : replyTo.attachment_type === "gif"

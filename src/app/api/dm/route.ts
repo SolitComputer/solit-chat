@@ -151,6 +151,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         ? "📷 Foto"
         : attachment_type === "voice"
         ? "🎤 Pesan suara"
+        : attachment_type === "video_note"
+        ? "📹 Pesan kamera"
         : attachment_type === "video"
         ? "🎥 Video"
         : "📎 Lampiran"
