@@ -121,6 +121,18 @@ function looksLikePengajuanQuery(text: string): boolean {
   );
 }
 
+// Pertanyaan STATUS (bukan perintah): "udah ditolak kah?", "gimana statusnya",
+// "apakah sudah di-acc". Mengandung kata tolak/acc TAPI cuma nanya → dipakai
+// untuk menggagalkan deteksi aksi approval (C.3), biar dijawab di chat biasa.
+function looksLikeStatusOrQuestion(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (t.includes("?")) return true;
+  if (/\b(gimana|bagaimana|apakah|kah)\b/.test(t)) return true;
+  if (/\bstatus(nya)?\b/.test(t)) return true;
+  if (/\b(udah|sudah)\b[\s\S]*\b(belum|kah)\b/.test(t)) return true;
+  return false;
+}
+
 // Metode pembayaran dari jawaban user (fitur 2): Cash atau Saldo.
 function parseMethod(text: string): "CASH" | "SALDO" | null {
   const t = text.trim().toLowerCase();
@@ -673,7 +685,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (C.3) NATURAL APPROVAL DETECTION (approver only) ----------
   const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
-  if (!image && isApprover) {
+  // Guard looksLikeStatusOrQuestion: pertanyaan status ("udah ditolak kah?")
+  // mengandung kata "tolak" tapi BUKAN perintah — jangan masuk jalur approval.
+  if (!image && isApprover && !looksLikeStatusOrQuestion(raw)) {
     // Kalau user reply ke pesan yang punya decision_id → deteksi niat
     // approval bahkan tanpa kata "pengajuan" / nominal di teks user, karena
     // konteks sudah jelas dari pesan yang di-reply.
@@ -713,11 +727,21 @@ export const POST = withAuth(async (req, _ctx, user) => {
       }
 
       if (resolved.found === "many") {
-        let listText = "Ada beberapa pengajuan yang cocok. Mau yang mana?\n\n";
-        for (const c of resolved.candidates) {
-          listText += `• **${c.requesterName}** — ${rupiah(c.nominal)} (${c.kategori})\n  ID: \`${c.id}\`\n`;
+        const actCmd = approvalIntent.action === "approve" ? "SETUJU" : "TOLAK";
+        const actLabel = approvalIntent.action === "approve" ? "Setujui" : "Tolak";
+        // Tampilkan sebagai TOMBOL (label manusiawi | perintah berisi UUID).
+        // UUID TIDAK pernah muncul sebagai teks; user tinggal tap. Maks 4 tombol
+        // (batas <pilihan>); sisanya diarahkan lewat teks.
+        const shown = resolved.candidates.slice(0, 4);
+        let listText = "Ada beberapa pengajuan yang cocok. Pilih yang mana:\n<pilihan>\n";
+        for (const c of shown) {
+          const nama = c.requesterName && c.requesterName !== "-" ? ` ${c.requesterName}` : "";
+          listText += `${actLabel} ${rupiah(c.nominal)} ${c.kategori}${nama} | ${actCmd} ${c.id}\n`;
         }
-        listText += "\nSebutkan ID-nya atau ketik lebih spesifik.";
+        listText += "</pilihan>";
+        if (resolved.candidates.length > shown.length) {
+          listText += `\n\nMasih ada ${resolved.candidates.length - shown.length} lagi — kalau yang kamu maksud nggak ada di tombol, sebutkan lebih spesifik (nominal + nama pemohon).`;
+        }
         const reply = await insertMsg(user.id, "assistant", listText);
         return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
       }
