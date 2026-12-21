@@ -213,7 +213,21 @@ async function insertMsg(
   return (data as any) ?? null;
 }
 
-type PendingPengajuanData = DecideInput & {
+// State pengajuan yang sedang berjalan — disimpan di metadata pesan asisten.
+// Dipakai untuk 3 fase: draft (fields belum lengkap), rekonsiliasi (user
+// menjawab nego nominal), dan konfirmasi biasa (nunggu "ya"/"batal").
+//
+// Catatan: kategori/keperluan bisa null saat draft; wajib string saat submit.
+// `nominal` di-field untuk kompat dengan getPendingPengajuan yang filter by
+// typeof nominal === "number" (placeholder saat draft).
+type PendingPengajuanData = {
+  nominal: number;
+  kategori: string | null;
+  keperluan: string | null;
+  ada_bukti?: boolean;
+  // Flag flow draft: field pengajuan belum lengkap, Mira sedang kumpulin.
+  // Turn berikutnya dibaca di branch (B.1.d) untuk melengkapi field.
+  draft?: boolean;
   // Flag flow rekonsiliasi: Mira sudah tanya "ikut diminta atau ikut bon?".
   // Kalau true, jawaban user TURN berikutnya dibaca di branch rekonsiliasi,
   // BUKAN sebagai "ya" untuk konfirmasi biasa.
@@ -221,7 +235,7 @@ type PendingPengajuanData = DecideInput & {
   nominal_diminta?: number;
   nominal_bon?: number | null;
   // Path foto bukti di CHAT_BUCKET (opsional). Disimpan ke fund_requests
-  // saat submit.
+  // saat submit. Dibawa antar-turn supaya bukti nggak hilang.
   bukti_foto_path?: string | null;
 };
 
@@ -597,8 +611,18 @@ export const POST = withAuth(async (req, _ctx, user) => {
   }
 
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
+  // Urutan prioritas pending: rekonsiliasi → draft → confirm biasa.
+  // Draft di-guard disini supaya "ya" saat draft TIDAK dikira konfirmasi submit.
   const pending = await getPendingPengajuan(user.id);
-  if (!image && pending && !pending.data.rekonsiliasi && looksLikeConfirmYes(raw)) {
+  if (
+    !image &&
+    pending &&
+    !pending.data.rekonsiliasi &&
+    !pending.data.draft &&
+    pending.data.kategori &&
+    pending.data.keperluan &&
+    looksLikeConfirmYes(raw)
+  ) {
     await clearPendingPengajuan(pending.msgId);
     const data: DecideInput = {
       nominal: pending.data.nominal,
@@ -629,6 +653,10 @@ export const POST = withAuth(async (req, _ctx, user) => {
     }
     const nominalDiminta = pending.data.nominal_diminta ?? pending.data.nominal;
     const nominalBon = pending.data.nominal_bon ?? null;
+    // Rekonsiliasi hanya di-set setelah fields lengkap → kategori/keperluan
+    // dipastikan ada; fallback "" cuma untuk memuaskan TS.
+    const kategoriPending = pending.data.kategori ?? "";
+    const keperluanPending = pending.data.keperluan ?? "";
 
     // Urutan penting: cek IKUT BON dulu (karena sebut angka bon kena di sini),
     // baru IKUT DIMINTA (yang nerima "ya" generic).
@@ -636,8 +664,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       await clearPendingPengajuan(pending.msgId);
       const data: DecideInput = {
         nominal: nominalBon,
-        kategori: pending.data.kategori,
-        keperluan: pending.data.keperluan,
+        kategori: kategoriPending,
+        keperluan: keperluanPending,
         ada_bukti: true,
       };
       return submitPengajuanAndReply(
@@ -652,8 +680,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       await clearPendingPengajuan(pending.msgId);
       const data: DecideInput = {
         nominal: nominalDiminta,
-        kategori: pending.data.kategori,
-        keperluan: pending.data.keperluan,
+        kategori: kategoriPending,
+        keperluan: keperluanPending,
         ada_bukti: true,
       };
       return submitPengajuanAndReply(
@@ -670,8 +698,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       await clearPendingPengajuan(pending.msgId);
       const data: DecideInput = {
         nominal: finalNominal,
-        kategori: pending.data.kategori,
-        keperluan: pending.data.keperluan,
+        kategori: kategoriPending,
+        keperluan: keperluanPending,
         ada_bukti: true,
       };
       const alasanMira =
@@ -696,7 +724,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
   }
 
   // Batal saat masih TAHAP KONFIRMASI (belum tersubmit) → batalkan draft-nya.
-  if (!image && pending && (looksLikeConfirmNo(raw) || looksLikeCancel(raw))) {
+  // Guard draft: draft punya branch sendiri (B.1.d) yang handle cancel-nya,
+  // supaya jawaban "no" ke pertanyaan draft nggak ketangkep sebagai confirmNo.
+  if (!image && pending && !pending.data.draft && (looksLikeConfirmNo(raw) || looksLikeCancel(raw))) {
     await clearPendingPengajuan(pending.msgId);
     const reply = await insertMsg(
       user.id,
@@ -720,109 +750,171 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
+  // ---------- (B.1.d) LANJUTKAN DRAFT PENGAJUAN ----------
+  // DITARUH SEBELUM B.1 supaya jawaban user yang kebetulan mengandung angka
+  // (mis. "300rb" saat ditanya nominal) tidak salah ditangkap B.1 sebagai
+  // pengajuan baru. Pending ada + draft=true → user melanjutkan info yang
+  // Mira tanyakan tadi. Vision TIDAK dipanggil lagi — nominal_bon dibawa dari
+  // draft.
+  if (!image && pending && pending.data.draft) {
+    if (looksLikeCancel(raw)) {
+      await clearPendingPengajuan(pending.msgId);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+
+    const d = pending.data;
+    let kategori = d.kategori;
+    let keperluan = d.keperluan;
+    let nominal = d.nominal && d.nominal > 0 ? d.nominal : d.nominal_diminta ?? 0;
+    const answer = raw.trim();
+
+    // Isi field pertama yang masih null — urutan: kategori → keperluan → nominal.
+    if (!kategori) {
+      kategori = answer.slice(0, 50);
+    } else if (!keperluan) {
+      keperluan = answer.slice(0, 300);
+    } else if (!nominal || nominal <= 0) {
+      const parsed = parseNominal(answer);
+      if (!parsed) {
+        // Jawaban nominal nggak kebaca — minta ulang, draft tetap.
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          "Nominalnya belum kebaca ya. Coba tulis contoh: Rp 300.000 atau 300rb."
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      nominal = parsed;
+    }
+
+    // Masih ada yang kosong → update draft, tanya sisanya.
+    if (!kategori || !keperluan || !nominal) {
+      await clearPendingPengajuan(pending.msgId);
+      const next: PendingPengajuanData = {
+        nominal: nominal || 0,
+        kategori,
+        keperluan,
+        draft: true,
+        nominal_diminta: d.nominal_diminta ?? (nominal || undefined),
+        nominal_bon: d.nominal_bon,
+        bukti_foto_path: d.bukti_foto_path ?? null,
+      };
+      return saveDraftAndAsk(user, next, userMsg);
+    }
+
+    // Draft lengkap → clear & lanjut finalize (rekon/confirm biasa).
+    await clearPendingPengajuan(pending.msgId);
+    return finalizePengajuanOrNego(
+      user,
+      nominal,
+      kategori,
+      keperluan,
+      d.nominal_bon ?? null,
+      d.bukti_foto_path ?? null,
+      userMsg
+    );
+  }
+
   // ---------- (B.1) PENGAJUAN BARU (dengan/tanpa foto bukti) ----------
   // Guard !image dihapus: pengajuan boleh bawa foto bukti. Vision chat biasa
   // (image TANPA niat pengajuan) tetap jatuh ke branch A di bawah.
   const nominalGuess = parseNominal(raw);
   if (!looksLikePengajuanQuery(raw) && (looksLikePengajuan(raw) || nominalGuess !== null)) {
-    // Ekstrak {nominal, kategori, keperluan} via Claude (JSON)
+    // Kalau ada image → baca bukti DULU (sebelum gerbang "kurang info").
+    // Hasilnya dipakai di dua jalur: fields lengkap (finalize) atau draft
+    // (dibawa antar-turn supaya vision nggak dipanggil lagi).
+    let buktiValid = false;
+    let nominalBon: number | null = null;
+    let buktiCatatan = "";
+    if (image) {
+      const bukti = await readBuktiFromImage(image.path, image.content_type);
+      buktiValid = bukti.is_bukti_valid;
+      nominalBon = bukti.nominal_bon;
+      buktiCatatan = bukti.catatan;
+    }
+
     const extracted = await extractPengajuanFields(raw, user);
+
+    // Field belum lengkap ---
     if (!extracted.nominal || !extracted.kategori || !extracted.keperluan) {
-      // Kurang info → tanya
-      const missing: string[] = [];
-      if (!extracted.nominal) missing.push("nominal (contoh: Rp 300.000)");
-      if (!extracted.kategori) missing.push("kategori (contoh: ATK / Bensin / Service)");
-      if (!extracted.keperluan) missing.push("keperluan (dipakai buat apa)");
-      const askText =
-        missing.length === 3
-          ? `Boleh. Mau ajukan berapa, dan dananya untuk keperluan apa?`
-          : `Siap, tinggal dilengkapi ${missing.join(" dan ")} ya.`;
-      const reply = await insertMsg(user.id, "assistant", askText);
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-
-    // --- Tanpa foto bukti → confirm flow biasa (TIDAK BERUBAH) ---
-    if (!image) {
-      const pengajuan: DecideInput = {
-        nominal: extracted.nominal,
-        kategori: extracted.kategori,
-        keperluan: extracted.keperluan,
+      // Tanpa image → behaviour lama: tanya polos tanpa draft (user ketik ulang).
+      if (!image) {
+        const missing: string[] = [];
+        if (!extracted.nominal) missing.push("nominal (contoh: Rp 300.000)");
+        if (!extracted.kategori) missing.push("kategori (contoh: ATK / Bensin / Service)");
+        if (!extracted.keperluan) missing.push("keperluan (dipakai buat apa)");
+        const askText =
+          missing.length === 3
+            ? `Boleh. Mau ajukan berapa, dan dananya untuk keperluan apa?`
+            : `Siap, tinggal dilengkapi ${missing.join(" dan ")} ya.`;
+        const reply = await insertMsg(user.id, "assistant", askText);
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      // Ada image → simpan DRAFT (bukti ikut terbawa) lalu tanya field kurang.
+      // Kalau bukti tidak valid, tetap simpan draft tanpa bukti_foto_path.
+      const draft: PendingPengajuanData = {
+        nominal: extracted.nominal ?? 0, // 0 = placeholder "belum ada"
+        kategori: extracted.kategori ?? null,
+        keperluan: extracted.keperluan ?? null,
+        draft: true,
+        nominal_diminta: extracted.nominal ?? undefined,
+        nominal_bon: buktiValid ? nominalBon : undefined,
+        bukti_foto_path: buktiValid ? image.path : null,
       };
-      const confirmText = `Saya catat ya: **${rupiah(pengajuan.nominal)}** untuk ${pengajuan.keperluan} (${pengajuan.kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
-      const reply = await insertMsg(user.id, "assistant", confirmText, {
-        pending_pengajuan: pengajuan,
-      });
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      return saveDraftAndAsk(user, draft, userMsg);
     }
 
-    // --- Ada foto bukti → baca via vision, lalu rekonsiliasi nominal ---
+    // Field LENGKAP ---
     const nominalDiminta = extracted.nominal;
     const kategori = extracted.kategori;
     const keperluan = extracted.keperluan;
-    const bukti = await readBuktiFromImage(image.path, image.content_type);
 
-    // Bukti tidak valid (foto random, bukan struk/nota/transfer) → MIRA TIDAK submit.
-    // Simpan pending (tanpa bukti_foto_path), kasih user pilihan ulang foto atau lanjut tanpa bukti.
-    if (!bukti.is_bukti_valid) {
-      const pengajuan: DecideInput = {
-        nominal: nominalDiminta,
-        kategori,
-        keperluan,
-      };
-      const askText =
-        `Hmm, foto yang kamu kirim sepertinya bukan bukti transaksi (${bukti.catatan || "tidak terbaca sebagai struk/nota"}).\n\n` +
-        `Kamu bisa kirim ulang foto buktinya yang lebih jelas, atau kalau mau lanjut tanpa bukti: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). Sudah benar?\n` +
-        `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
-      const reply = await insertMsg(user.id, "assistant", askText, {
-        pending_pengajuan: pengajuan, // tanpa bukti_foto_path — kalau user "ya", submit tanpa bukti
-      });
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-
-    const nominalBon = bukti.nominal_bon;
-    const selisih =
-      nominalBon !== null ? Math.abs(nominalBon - nominalDiminta) : null;
-
-    // Kasus 1: nominal_bon null ATAU selisih kecil → confirm biasa pakai nominal_diminta,
-    // bukti tetap disimpan ke fund_requests.
-    if (nominalBon === null || (selisih !== null && selisih <= NOMINAL_TOL)) {
+    // Tanpa image → confirm biasa.
+    if (!image) {
       const pengajuan: PendingPengajuanData = {
         nominal: nominalDiminta,
         kategori,
         keperluan,
-        bukti_foto_path: image.path,
       };
-      const buktiNote =
-        nominalBon === null
-          ? `(Bukti terbaca, tapi total nominalnya belum jelas — saya pakai angka pengajuanmu.)`
-          : `(Nominal cocok dengan bukti.)`;
-      const confirmText =
-        `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). ${buktiNote} Sudah benar?\n` +
-        `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+      const confirmText = `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
       const reply = await insertMsg(user.id, "assistant", confirmText, {
         pending_pengajuan: pengajuan,
       });
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
 
-    // Kasus 2: nominal bon BEDA dari yang diminta → NEGO. Simpan pending dengan rekonsiliasi=true.
-    const pengajuan: PendingPengajuanData = {
-      nominal: nominalDiminta, // placeholder, akan ditimpa saat submit
+    // Ada image + bukti INVALID → tetap tanya confirm, tapi tanpa bukti_foto_path.
+    if (!buktiValid) {
+      const pengajuan: PendingPengajuanData = {
+        nominal: nominalDiminta,
+        kategori,
+        keperluan,
+      };
+      const askText =
+        `Hmm, foto yang kamu kirim sepertinya bukan bukti transaksi (${buktiCatatan || "tidak terbaca sebagai struk/nota"}).\n\n` +
+        `Kamu bisa kirim ulang foto buktinya yang lebih jelas, atau kalau mau lanjut tanpa bukti: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). Sudah benar?\n` +
+        `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+      const reply = await insertMsg(user.id, "assistant", askText, {
+        pending_pengajuan: pengajuan,
+      });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+
+    // Ada image + bukti VALID + fields lengkap → finalize (rekon/confirm biasa).
+    return finalizePengajuanOrNego(
+      user,
+      nominalDiminta,
       kategori,
       keperluan,
-      rekonsiliasi: true,
-      nominal_diminta: nominalDiminta,
-      nominal_bon: nominalBon,
-      bukti_foto_path: image.path,
-    };
-    const negoText =
-      `Di bukti tercatat **${rupiah(nominalBon)}**, tapi kamu ajukan **${rupiah(nominalDiminta)}**. ` +
-      `Mau diajukan **${rupiah(nominalDiminta)}** aja, atau ikut bon **${rupiah(nominalBon)}**?\n` +
-      `<pilihan>\nIkut bon ${rupiah(nominalBon)}\nAjukan ${rupiah(nominalDiminta)}\nTerserah kamu\n</pilihan>`;
-    const reply = await insertMsg(user.id, "assistant", negoText, {
-      pending_pengajuan: pengajuan,
-    });
-    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      nominalBon,
+      image.path,
+      userMsg
+    );
   }
 
   // ---------- (A) CHAT BIASA ----------
@@ -982,6 +1074,92 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 });
+
+// ---------- FINALIZE PENGAJUAN (shared helper) ----------
+// Dipanggil setelah semua field (nominal_diminta, kategori, keperluan) terkumpul
+// DAN hasil pembacaan bukti sudah ada (bukti opsional).
+// - Nominal bon null atau selisih kecil → confirm biasa, bukti ikut disimpan.
+// - Nominal bon beda → simpan pending rekonsiliasi, flow B.2.r baca jawabannya.
+async function finalizePengajuanOrNego(
+  user: AuthUser,
+  nominalDiminta: number,
+  kategori: string,
+  keperluan: string,
+  nominalBon: number | null,
+  bukti_foto_path: string | null,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  const selisih =
+    nominalBon !== null ? Math.abs(nominalBon - nominalDiminta) : null;
+
+  // Kasus 1: nominal cocok / bon tidak terbaca → confirm biasa.
+  if (nominalBon === null || (selisih !== null && selisih <= NOMINAL_TOL)) {
+    const pengajuan: PendingPengajuanData = {
+      nominal: nominalDiminta,
+      kategori,
+      keperluan,
+      bukti_foto_path: bukti_foto_path ?? null,
+    };
+    const buktiNote = bukti_foto_path
+      ? nominalBon === null
+        ? `(Bukti terbaca, tapi total nominalnya belum jelas — saya pakai angka pengajuanmu.)`
+        : `(Nominal cocok dengan bukti.)`
+      : "";
+    const confirmText =
+      `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). ${buktiNote} Sudah benar?\n` +
+      `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+    const reply = await insertMsg(user.id, "assistant", confirmText, {
+      pending_pengajuan: pengajuan,
+    });
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+  }
+
+  // Kasus 2: nominal bon BEDA → nego, simpan pending rekonsiliasi.
+  const pengajuan: PendingPengajuanData = {
+    nominal: nominalDiminta, // placeholder — final diisi di B.2.r
+    kategori,
+    keperluan,
+    rekonsiliasi: true,
+    nominal_diminta: nominalDiminta,
+    nominal_bon: nominalBon,
+    bukti_foto_path: bukti_foto_path ?? null,
+  };
+  const negoText =
+    `Di bukti tercatat **${rupiah(nominalBon!)}**, tapi kamu ajukan **${rupiah(nominalDiminta)}**. ` +
+    `Mau diajukan **${rupiah(nominalDiminta)}** aja, atau ikut bon **${rupiah(nominalBon!)}**?\n` +
+    `<pilihan>\nIkut bon ${rupiah(nominalBon!)}\nAjukan ${rupiah(nominalDiminta)}\nTerserah kamu\n</pilihan>`;
+  const reply = await insertMsg(user.id, "assistant", negoText, {
+    pending_pengajuan: pengajuan,
+  });
+  return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+}
+
+// Simpan DRAFT pengajuan (fields belum lengkap, bukti ikut terbawa) + tanya
+// field yang kosong. Dipakai di B.1 (turn pertama kurang info) dan B.1.d
+// (turn berikutnya tapi masih kurang satu field lagi).
+async function saveDraftAndAsk(
+  user: AuthUser,
+  draft: PendingPengajuanData,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  const askLines: string[] = [];
+  if (!draft.kategori) {
+    askLines.push("Kategorinya apa ya? (contoh: ATK, Bensin, Konsumsi, Service)");
+  } else if (!draft.keperluan) {
+    askLines.push("Dananya dipakai untuk apa? (deskripsi singkat)");
+  } else if (!draft.nominal) {
+    askLines.push("Mau ajukan berapa? (contoh: Rp 300.000)");
+  }
+  const buktiNote =
+    draft.bukti_foto_path
+      ? "\n\n_Foto buktinya sudah saya simpan ya, nggak perlu kirim ulang._"
+      : "";
+  const askText = (askLines[0] ?? "Boleh lengkapi infonya ya.") + buktiNote;
+  const reply = await insertMsg(user.id, "assistant", askText, {
+    pending_pengajuan: draft,
+  });
+  return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+}
 
 // ---------- SUBMIT PENGAJUAN (shared helper) ----------
 // Dipakai B.2 (konfirmasi "ya") dan B.2.r (rekonsiliasi submit).
