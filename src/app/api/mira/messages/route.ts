@@ -1056,7 +1056,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
     const resp = await anthropic.messages.create({
       model,
-      max_tokens: 2000,
+      max_tokens: 4096,
       system: sysWithCtx,
       messages,
     });
