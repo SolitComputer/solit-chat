@@ -1,0 +1,33 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(chat)/layout,_N_T_/(chat)/page,_N_T_/,_N_T_/index"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/!KGNoYXQp/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 160,
+            "slots": null
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/42c89f1301de49e4f5971f62d5256a80abd9ca7cc0d2050963939d3a1eeed74b/$/index",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/(chat)/page"
+    },
+    "isFallback": false
+  }
+}

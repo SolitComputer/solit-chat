@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": [],
+  "sections": [
+    {"offset": {"line": 0, "column": 39}, "map": {"version":3,"sources":["../../../src/lib/isAdmin.ts"],"sourcesContent":["import type { AuthUser } from \"@/lib/auth\";\r\n\r\nexport function isAdmin(user: AuthUser): boolean {\r\n  const roles = (user.roles ?? []).map((r) => r.toUpperCase());\r\n  const role = (user.role ?? \"\").toUpperCase();\r\n  return role === \"ADMIN\" || role === \"OWNER\" || roles.includes(\"ADMIN\") || roles.includes(\"OWNER\");\r\n}\r\n"],"names":["isAdmin","user","roles","map","r","toUpperCase","role","includes"],"mappings":"WAEO,SAASA,AAAQC,CAAc,EACpC,IAAMC,EAAQ,CAACD,EAAKC,KAAK,EAAI,EAAE,EAAEC,GAAG,CAAC,AAACC,GAAMA,EAAEC,WAAW,IACnDC,EAAO,CAACL,EAAKK,IAAI,EAAI,EAAE,EAAED,WAAW,GAC1C,MAAgB,UAATC,GAAoBA,AAAS,aAAWJ,EAAMK,QAAQ,CAAC,UAAYL,EAAMK,QAAQ,CAAC,QAC3F"}},
+    {"offset": {"line": 0, "column": 211}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}}]
+}

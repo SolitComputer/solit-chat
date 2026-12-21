@@ -1,0 +1,264 @@
+{
+  "version": 3,
+  "pages404": true,
+  "appType": "app",
+  "caseSensitive": false,
+  "basePath": "",
+  "redirects": [
+    {
+      "source": "/:path+/",
+      "destination": "/:path+",
+      "internal": true,
+      "priority": true,
+      "statusCode": 308,
+      "regex": "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))/$"
+    }
+  ],
+  "headers": [],
+  "onMatchHeaders": [],
+  "rewrites": {
+    "beforeFiles": [],
+    "afterFiles": [],
+    "fallback": []
+  },
+  "dynamicRoutes": [
+    {
+      "page": "/api/dm/[id]",
+      "regex": "^/api/dm/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/dm/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/groups/[id]",
+      "regex": "^/api/groups/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/groups/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/groups/[id]/messages",
+      "regex": "^/api/groups/([^/]+?)/messages(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/groups/(?<nxtPid>[^/]+?)/messages(?:/)?$"
+    },
+    {
+      "page": "/api/groups/[id]/messages/[messageId]",
+      "regex": "^/api/groups/([^/]+?)/messages/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPmessageId": "nxtPmessageId"
+      },
+      "namedRegex": "^/api/groups/(?<nxtPid>[^/]+?)/messages/(?<nxtPmessageId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/groups/[id]/messages/[messageId]/reads",
+      "regex": "^/api/groups/([^/]+?)/messages/([^/]+?)/reads(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPmessageId": "nxtPmessageId"
+      },
+      "namedRegex": "^/api/groups/(?<nxtPid>[^/]+?)/messages/(?<nxtPmessageId>[^/]+?)/reads(?:/)?$"
+    },
+    {
+      "page": "/api/groups/[id]/read",
+      "regex": "^/api/groups/([^/]+?)/read(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/groups/(?<nxtPid>[^/]+?)/read(?:/)?$"
+    },
+    {
+      "page": "/api/polls/[id]/vote",
+      "regex": "^/api/polls/([^/]+?)/vote(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/polls/(?<nxtPid>[^/]+?)/vote(?:/)?$"
+    },
+    {
+      "page": "/dm/[userId]",
+      "regex": "^/dm/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuserId": "nxtPuserId"
+      },
+      "namedRegex": "^/dm/(?<nxtPuserId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/group/[groupId]",
+      "regex": "^/group/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPgroupId": "nxtPgroupId"
+      },
+      "namedRegex": "^/group/(?<nxtPgroupId>[^/]+?)(?:/)?$"
+    }
+  ],
+  "staticRoutes": [
+    {
+      "page": "/",
+      "regex": "^/(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/(?:/)?$"
+    },
+    {
+      "page": "/_global-error",
+      "regex": "^/_global\\-error(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_global\\-error(?:/)?$"
+    },
+    {
+      "page": "/_not-found",
+      "regex": "^/_not\\-found(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_not\\-found(?:/)?$"
+    },
+    {
+      "page": "/api/auth/login",
+      "regex": "^/api/auth/login(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/auth/login(?:/)?$"
+    },
+    {
+      "page": "/api/auth/logout",
+      "regex": "^/api/auth/logout(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/auth/logout(?:/)?$"
+    },
+    {
+      "page": "/api/conversation-state",
+      "regex": "^/api/conversation\\-state(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/conversation\\-state(?:/)?$"
+    },
+    {
+      "page": "/api/conversations",
+      "regex": "^/api/conversations(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/conversations(?:/)?$"
+    },
+    {
+      "page": "/api/conversations/clear",
+      "regex": "^/api/conversations/clear(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/conversations/clear(?:/)?$"
+    },
+    {
+      "page": "/api/device-token",
+      "regex": "^/api/device\\-token(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/device\\-token(?:/)?$"
+    },
+    {
+      "page": "/api/dm",
+      "regex": "^/api/dm(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/dm(?:/)?$"
+    },
+    {
+      "page": "/api/dm/common-groups",
+      "regex": "^/api/dm/common\\-groups(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/dm/common\\-groups(?:/)?$"
+    },
+    {
+      "page": "/api/dm/media",
+      "regex": "^/api/dm/media(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/dm/media(?:/)?$"
+    },
+    {
+      "page": "/api/gif",
+      "regex": "^/api/gif(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/gif(?:/)?$"
+    },
+    {
+      "page": "/api/groups",
+      "regex": "^/api/groups(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/groups(?:/)?$"
+    },
+    {
+      "page": "/api/me",
+      "regex": "^/api/me(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/me(?:/)?$"
+    },
+    {
+      "page": "/api/melody/messages",
+      "regex": "^/api/melody/messages(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/melody/messages(?:/)?$"
+    },
+    {
+      "page": "/api/mira/messages",
+      "regex": "^/api/mira/messages(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/mira/messages(?:/)?$"
+    },
+    {
+      "page": "/api/mira/weekly-report",
+      "regex": "^/api/mira/weekly\\-report(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/mira/weekly\\-report(?:/)?$"
+    },
+    {
+      "page": "/api/polls",
+      "regex": "^/api/polls(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/polls(?:/)?$"
+    },
+    {
+      "page": "/api/upload",
+      "regex": "^/api/upload(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload(?:/)?$"
+    },
+    {
+      "page": "/api/users",
+      "regex": "^/api/users(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/users(?:/)?$"
+    },
+    {
+      "page": "/login",
+      "regex": "^/login(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/login(?:/)?$"
+    },
+    {
+      "page": "/melody",
+      "regex": "^/melody(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/melody(?:/)?$"
+    },
+    {
+      "page": "/mira",
+      "regex": "^/mira(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/mira(?:/)?$"
+    }
+  ],
+  "dataRoutes": [],
+  "rsc": {
+    "header": "rsc",
+    "varyHeader": "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    "prefetchHeader": "next-router-prefetch",
+    "didPostponeHeader": "x-nextjs-postponed",
+    "contentTypeHeader": "text/x-component",
+    "suffix": ".rsc",
+    "prefetchSegmentHeader": "next-router-segment-prefetch",
+    "prefetchSegmentSuffix": ".segment.rsc",
+    "prefetchSegmentDirSuffix": ".segments",
+    "clientParamParsing": false,
+    "dynamicRSCPrerender": false
+  },
+  "rewriteHeaders": {
+    "pathHeader": "x-nextjs-rewritten-path",
+    "queryHeader": "x-nextjs-rewritten-query"
+  }
+}

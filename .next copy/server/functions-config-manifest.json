@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "functions": {
+    "/api/auth/login": {},
+    "/api/auth/logout": {},
+    "/api/conversation-state": {},
+    "/api/conversations": {},
+    "/api/conversations/clear": {},
+    "/api/device-token": {},
+    "/api/dm": {},
+    "/api/dm/[id]": {},
+    "/api/dm/common-groups": {},
+    "/api/dm/media": {},
+    "/api/gif": {},
+    "/api/groups": {},
+    "/api/groups/[id]": {},
+    "/api/groups/[id]/messages": {},
+    "/api/groups/[id]/messages/[messageId]": {},
+    "/api/groups/[id]/messages/[messageId]/reads": {},
+    "/api/groups/[id]/read": {},
+    "/api/me": {},
+    "/api/melody/messages": {},
+    "/api/mira/messages": {},
+    "/api/mira/weekly-report": {},
+    "/api/polls": {},
+    "/api/polls/[id]/vote": {},
+    "/api/upload": {},
+    "/api/users": {}
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "sources": [],
+  "sections": [
+    {"offset": {"line": 0, "column": 39}, "map": {"version":3,"sources":["../../../src/lib/supabaseFetch.ts"],"sourcesContent":["// src/lib/supabaseFetch.ts\r\n// Supabase membatasi setiap SELECT maksimal 1000 baris secara default dan\r\n// MEMOTONG diam-diam (tanpa error) kalau lebih. Untuk agregasi (omzet, profit,\r\n// saldo) pemotongan ini bikin total kurang hitung. Helper ini mengambil SEMUA\r\n// baris dengan paginasi .range() sampai halaman terakhir.\r\n// Diport verbatim dari Solit POS.\r\nexport async function fetchAllRows<T>(\r\n  build: (\r\n    from: number,\r\n    to: number\r\n  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,\r\n  pageSize = 1000\r\n): Promise<T[]> {\r\n  const all: T[] = [];\r\n  let from = 0;\r\n  for (;;) {\r\n    const { data, error } = await build(from, from + pageSize - 1);\r\n    if (error) throw new Error(error.message);\r\n    const rows = data ?? [];\r\n    all.push(...rows);\r\n    if (rows.length < pageSize) break;\r\n    from += pageSize;\r\n  }\r\n  return all;\r\n}\r\n"],"names":["fetchAllRows","build","pageSize","all","from","data","error","Error","message","rows","push","length"],"mappings":"WAMO,eAAeA,AACpBC,CAGyE,CACzEC,EAAW,GAAI,EAEf,IAAMC,EAAW,EAAE,CACfC,EAAO,EACX,OAAS,CACP,GAAM,MAAEC,CAAI,CAAEC,OAAK,CAAE,CAAG,MAAML,EAAMG,EAAMA,EAAOF,EAAW,GAC5D,GAAII,EAAO,MAAM,AAAIC,MAAMD,EAAME,OAAO,EACxC,IAAMC,EAAOJ,GAAQ,EAAE,CAEvB,GADAF,EAAIO,IAAI,IAAID,GACRA,EAAKE,MAAM,CAAGT,EAAU,MAC5BE,GAAQF,CACV,CACA,OAAOC,CACT"}},
+    {"offset": {"line": 0, "column": 222}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 229}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 277}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 284}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 336}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 343}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 461}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}}]
+}

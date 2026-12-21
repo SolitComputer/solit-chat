@@ -1,0 +1,3 @@
+{
+  "/api/conversations/clear/route": "app/api/conversations/clear/route.js"
+}

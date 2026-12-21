@@ -249,6 +249,31 @@ export function looksLikeApprovalAction(text: string): { action: DecisionAction 
   return null;
 }
 
+// ---- 2b. looksLikeApprovalActionLoose ----
+// Versi LONGGAR — tanpa syarat referensi eksplisit (UUID/nama/nominal/kata "pengajuan").
+// Hanya dipakai kalau konteks sudah jelas dari pesan yang di-reply (ada decision_id).
+export function looksLikeApprovalActionLoose(text: string): { action: DecisionAction } | null {
+  const t = text.toLowerCase();
+
+  if (
+    /\b(tolak|reject|ditolak)\b/i.test(t) ||
+    /\bjangan\s+(di-?)?setujui?\b/i.test(t) ||
+    /\bjangan\s+(di-?)?acc\b/i.test(t)
+  ) {
+    return { action: "reject" };
+  }
+
+  if (
+    /\b(setujui?|approve|acc|disetujui)\b/i.test(t) ||
+    /\bsetuju\s*in\b/i.test(t) ||
+    /\b(terima|ok-?in)\b/i.test(t)
+  ) {
+    return { action: "approve" };
+  }
+
+  return null;
+}
+
 // ---- 3. resolveTargetDecision ----
 export async function resolveTargetDecision(
   text: string,

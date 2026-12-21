@@ -73,6 +73,22 @@ Nilai dari: manfaat/tujuan pengajuan untuk perusahaan, pola histori kategori, po
 Ragu → ESKALASI, jangan ACC. Untuk pengeluaran kecil yang jelas operasional, tidak perlu mempersoalkan manfaatnya — langsung nilai dari angka. Frekuensi pengajuan TIDAK membatasi: pengajuan kecil yang wajar BOLEH di-ACC walau pemohon sudah sering/berkali-kali mengajukan — jumlah pengajuan per minggu BUKAN alasan eskalasi. JANGAN eskalasi hanya karena kategori pengajuan sebelumnya tidak diketahui — itu bukan alasan cukup untuk menahan pengajuan kecil. Keputusan ACC-mu = OTORISASI, BUKAN pencairan; uang dicairkan manusia (Purchasing).
 `;
 
+// Instruksi tool baca_database — ditempel ke system prompt HANYA untuk ADMIN/CEO.
+// Schema summary diisi runtime.
+const DB_TOOL_TEMPLATE = `
+# TOOL BACA DATABASE (khusus ADMIN/CEO)
+Kamu punya akses tool \`baca_database\` — bisa menjalankan query SELECT read-only ke seluruh database Solit POS. Tool ini HANYA untuk membaca data; kamu TIDAK bisa mengubah apa pun lewat tool ini.
+
+Gunakan tool ini kalau butuh data nyata untuk menjawab pertanyaan — JANGAN mengarang angka. Tulis query SQL SELECT yang ringkas, spesifik, pakai agregasi (COUNT/SUM/AVG) dan LIMIT. Jangan SELECT * tanpa WHERE/LIMIT.
+
+Setelah dapat hasil, jawab berdasarkan data itu. Kalau query error/timeout, sederhanakan query atau jelaskan kendalanya.
+
+Tool ini BUKAN untuk mengubah data — untuk aksi keuangan (ajukan/ACC/tolak dana) tetap lewat jalur yang sudah ada.
+
+SCHEMA DATABASE (tabel & kolom di schema public):
+{SCHEMA_SUMMARY}
+`;
+
 // Chat biasa — eksplisit minta prosa natural.
 const CHAT_TEMPLATE = BASE_TEMPLATE +
   `
@@ -128,8 +144,12 @@ function fill(tpl: string, vars: MiraPromptVars): string {
 }
 
 // Untuk chat biasa — Mira balas prosa, nggak bocor JSON.
-export function buildSystemPromptChat(vars: MiraPromptVars): string {
-  return fill(CHAT_TEMPLATE, vars);
+export function buildSystemPromptChat(vars: MiraPromptVars, opts?: { schemaSummary?: string | null }): string {
+  let prompt = fill(CHAT_TEMPLATE, vars);
+  if (opts?.schemaSummary) {
+    prompt += "\n" + DB_TOOL_TEMPLATE.replace("{SCHEMA_SUMMARY}", opts.schemaSummary);
+  }
+  return prompt;
 }
 
 // Untuk mesin keputusan — Mira wajib balas JSON persis.

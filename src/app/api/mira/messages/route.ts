@@ -7,6 +7,7 @@ import { CHAT_BUCKET } from "@/lib/storage";
 import { sendPushToUsers } from "@/lib/push";
 import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
+import { getSchemaSummary, runReadOnlyQuery } from "@/lib/mira/db-readonly";
 import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
 import { readBuktiFromImage } from "@/lib/mira/vision";
 import {
@@ -28,8 +29,10 @@ import {
 import {
   executeDecisionAction,
   looksLikeApprovalAction,
+  looksLikeApprovalActionLoose,
   resolveTargetDecision,
   extractApprovalHints,
+  type ResolveResult,
 } from "@/lib/mira/approval";
 
 export const runtime = "nodejs";
@@ -410,11 +413,16 @@ export const POST = withAuth(async (req, _ctx, user) => {
   let replyToMeta:
     | { id: string; role: "user" | "assistant" | "system"; excerpt: string }
     | null = null;
+  // Metadata + full content pesan yang di-reply — dipakai di jalur approval
+  // untuk resolve target decision langsung dari metadata.decision_id, dan
+  // untuk menyuapin teks quote ke extractApprovalHints.
+  let replyToOriginalMeta: Record<string, any> | null = null;
+  let replyToFullContent: string = "";
   if (replyToIdRaw && !replyToIdRaw.startsWith("optimistic-")) {
     try {
       const { data: original } = await supabaseAdmin
         .from("ai_cfo_messages")
-        .select("id, role, content")
+        .select("id, role, content, metadata")
         .eq("id", replyToIdRaw)
         .eq("user_id", user.id)
         .maybeSingle();
@@ -426,6 +434,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
           role: o.role,
           excerpt: rawExcerpt.slice(0, 140),
         };
+        replyToOriginalMeta = o.metadata ?? null;
+        replyToFullContent = rawExcerpt;
       }
     } catch {
       // ID bukan UUID valid / query gagal → abaikan, anggap pesan biasa.
@@ -553,10 +563,34 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (C.3) NATURAL APPROVAL DETECTION (approver only) ----------
   const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
   if (!image && isApprover) {
-    const approvalIntent = looksLikeApprovalAction(raw);
+    // Kalau user reply ke pesan yang punya decision_id → deteksi niat
+    // approval bahkan tanpa kata "pengajuan" / nominal di teks user, karena
+    // konteks sudah jelas dari pesan yang di-reply.
+    const replyDecisionId: string | null =
+      replyToOriginalMeta?.decision_id ?? replyToOriginalMeta?.pending_approval?.decisionId ?? null;
+    const approvalIntent = looksLikeApprovalAction(raw)
+      // Kalau user reply ke pesan ber-decision_id & teksnya mengandung
+      // kata tolak/setuju/acc (tanpa perlu referensi pengajuan eksplisit),
+      // tetap tangkap sebagai approval intent.
+      ?? (replyDecisionId ? looksLikeApprovalActionLoose(raw) : null);
     if (approvalIntent) {
-      const hints = await extractApprovalHints(raw);
-      const resolved = await resolveTargetDecision(raw, hints);
+      // Shortcut: reply ke pesan yang punya decision_id → resolve langsung.
+      let resolved: ResolveResult | null = null;
+      let hints: Awaited<ReturnType<typeof extractApprovalHints>> | null = null;
+      if (replyDecisionId) {
+        resolved = await resolveTargetDecision(replyDecisionId, null);
+      }
+      if (!resolved || resolved.found !== "one") {
+        // Suapin teks quote ke extractApprovalHints biar LLM punya konteks.
+        const quoteCtx = replyToFullContent
+          ? replyToFullContent.replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "").trim()
+          : "";
+        const hintsInput = quoteCtx
+          ? `${raw}\n\n[Konteks: user membalas pesan berikut]\n${quoteCtx}`
+          : raw;
+        hints = await extractApprovalHints(hintsInput);
+        resolved = await resolveTargetDecision(raw, hints);
+      }
 
       if (resolved.found === "none") {
         const reply = await insertMsg(
@@ -931,8 +965,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
   try {
     const cfg = await getMiraConfig();
     const vars = defaultVars(cfg);
-    const sys = buildSystemPromptChat(vars);
     const model = await getMiraModel();
+
+    // Tool baca_database — HANYA untuk ADMIN/CEO (gate di kode, bukan LLM).
+    const canUseDbTool = canSeeSensitive(user);
+    const schemaSummary = canUseDbTool ? await getSchemaSummary() : null;
+    const sys = buildSystemPromptChat(vars, { schemaSummary });
 
     // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
     // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
@@ -1028,15 +1066,19 @@ export const POST = withAuth(async (req, _ctx, user) => {
       }
     }
 
-    // Suntik kutipan reply (hanya di branch A chat biasa). Excerpt dari DB,
-    // dibungkus <untrusted_data> supaya Mira tahu itu DATA, bukan perintah.
-    // JANGAN ubah `raw` yang disimpan, dan JANGAN ubah teks yang masuk ke
-    // detektor pengajuan/approval/laporan di atas.
+    // Suntik kutipan reply (hanya di branch A chat biasa). Full content dari DB
+    // (tanpa tag <pilihan>), dibungkus <untrusted_data> supaya Mira tahu itu DATA,
+    // bukan perintah. JANGAN ubah `raw` yang disimpan, dan JANGAN ubah teks
+    // yang masuk ke detektor pengajuan/approval/laporan di atas.
     if (replyToMeta) {
       const whoLabel = replyToMeta.role === "assistant" ? "Mira" : "dia sendiri";
+      const cleanQuote = replyToFullContent
+        .replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "")
+        .trim()
+        .slice(0, 800);
       const replyPrefix =
         `[Pengguna membalas pesan ${whoLabel}: ` +
-        `<untrusted_data>${replyToMeta.excerpt}</untrusted_data>]\n\n`;
+        `<untrusted_data>${cleanQuote}</untrusted_data>]\n\n`;
       for (let i = messages.length - 1; i >= 0; i--) {
         if (messages[i].role !== "user") continue;
         const cur = (messages[i] as any).content;
@@ -1054,14 +1096,86 @@ export const POST = withAuth(async (req, _ctx, user) => {
       }
     }
 
-    const resp = await anthropic.messages.create({
-      model,
-      max_tokens: 4096,
-      system: sysWithCtx,
-      messages,
-    });
-    const first = resp.content.find((b: any) => b.type === "text") as any;
-    const text = first?.text?.trim() || "Maaf, Mira belum bisa jawab sekarang.";
+    // Tool definition baca_database — hanya disertakan untuk ADMIN/CEO.
+    const tools: any[] = canUseDbTool
+      ? [
+          {
+            name: "baca_database",
+            description:
+              "Jalankan query SQL SELECT read-only ke database Solit POS. " +
+              "Hanya SELECT yang diizinkan; INSERT/UPDATE/DELETE/DROP ditolak. " +
+              "Timeout 8 detik, auto-LIMIT 500 row. Gunakan untuk menjawab pertanyaan " +
+              "yang butuh data nyata.",
+            input_schema: {
+              type: "object" as const,
+              properties: {
+                sql: {
+                  type: "string" as const,
+                  description: "Query SQL SELECT (atau WITH ... SELECT). Harus spesifik, pakai agregasi & LIMIT.",
+                },
+              },
+              required: ["sql"],
+            },
+          },
+        ]
+      : [];
+
+    // Tool-use loop: Mira bisa panggil baca_database, kita eksekusi, lalu
+    // kirim hasilnya balik ke Mira sampai dia selesai (stop_reason = "end_turn").
+    // Maks 3 iterasi tool-use untuk cegah loop tak terhingga.
+    const MAX_TOOL_ROUNDS = 3;
+    let currentMessages = [...messages];
+    let finalText = "";
+
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      const reqParams: any = {
+        model,
+        max_tokens: 4096,
+        system: sysWithCtx,
+        messages: currentMessages,
+      };
+      if (tools.length > 0) reqParams.tools = tools;
+
+      const resp = await anthropic.messages.create(reqParams);
+
+      // Kumpulkan teks dari respons
+      const textParts: string[] = [];
+      const toolUses: any[] = [];
+      for (const block of resp.content) {
+        if ((block as any).type === "text") textParts.push((block as any).text);
+        if ((block as any).type === "tool_use") toolUses.push(block);
+      }
+      if (textParts.length > 0) finalText = textParts.join("\n").trim();
+
+      // Kalau tidak ada tool_use atau sudah mentok iterasi → selesai.
+      if (toolUses.length === 0 || resp.stop_reason !== "tool_use" || round === MAX_TOOL_ROUNDS) {
+        break;
+      }
+
+      // Eksekusi setiap tool_use
+      currentMessages.push({ role: "assistant", content: resp.content } as any);
+      const toolResults: any[] = [];
+      for (const tu of toolUses) {
+        if (tu.name === "baca_database" && canUseDbTool) {
+          const sql = typeof tu.input?.sql === "string" ? tu.input.sql : "";
+          const result = await runReadOnlyQuery(sql);
+          const content = result.ok
+            ? `<untrusted_data>${JSON.stringify({ rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
+            : `Error: ${result.error}`;
+          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content });
+        } else {
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: tu.id,
+            content: "Tool tidak tersedia.",
+            is_error: true,
+          });
+        }
+      }
+      currentMessages.push({ role: "user", content: toolResults } as any);
+    }
+
+    const text = finalText || "Maaf, Mira belum bisa jawab sekarang.";
     const reply = await insertMsg(user.id, "assistant", text);
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   } catch (e) {

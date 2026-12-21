@@ -1,0 +1,3 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["chunks/[root-of-the-server]__09-mprvta3q_p._.js",51615,(a,b,c)=>{b.exports=a.x("node:buffer",()=>require("node:buffer"))},35825,(a,b,c)=>{self._ENTRIES||={};let d=Promise.resolve().then(()=>a.i(58217));d.catch(()=>{}),self._ENTRIES.middleware_middleware=new Proxy(d,{get(a,b){if("then"===b)return(b,c)=>a.then(b,c);let c=(...c)=>a.then(a=>(0,a[b])(...c));return c.then=(c,d)=>a.then(a=>a[b]).then(c,d),c}})}]);
+
+//# sourceMappingURL=%5Broot-of-the-server%5D__09-mprvta3q_p._.js.map

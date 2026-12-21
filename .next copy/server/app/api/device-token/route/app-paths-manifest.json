@@ -1,0 +1,3 @@
+{
+  "/api/device-token/route": "app/api/device-token/route.js"
+}

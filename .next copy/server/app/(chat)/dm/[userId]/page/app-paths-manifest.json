@@ -1,0 +1,3 @@
+{
+  "/(chat)/dm/[userId]/page": "app/(chat)/dm/[userId]/page.js"
+}
