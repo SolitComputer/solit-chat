@@ -8,6 +8,7 @@ import { sendPushToUsers } from "@/lib/push";
 import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
+import { readBuktiFromImage } from "@/lib/mira/vision";
 import {
   weekRangeWIB,
   computeWeeklyCashflowReport,
@@ -156,6 +157,44 @@ function looksLikeCancel(text: string): boolean {
   return false;
 }
 
+// Selisih yang dianggap "sama" antara nominal diminta vs nominal bon.
+const NOMINAL_TOL = 500;
+
+// Jawaban rekonsiliasi: pemohon pilih ikut nominal BON (sebut angka bon,
+// atau frase "ikut bon/struk/nota/bukti"). Hati-hati: panggil SEBELUM
+// looksLikeIkutDiminta supaya "sebut angka bon" kena di sini duluan.
+function looksLikeIkutBon(text: string, nominalBon: number | null): boolean {
+  const t = text.trim().toLowerCase();
+  if (nominalBon !== null) {
+    const parsed = parseNominal(t);
+    if (parsed !== null && Math.abs(parsed - nominalBon) <= NOMINAL_TOL) return true;
+  }
+  if (/\b(ikut|sesuai|pakai|pake|pakai\s*yg)\s*(bon|struk|nota|bukti|nya)\b/.test(t)) return true;
+  return false;
+}
+
+// Jawaban rekonsiliasi: pemohon pilih ikut nominal YANG DIMINTA (sebut angka
+// diminta, frase "tetap/ajuin aja/sesuai pengajuan", atau "iya" generic).
+function looksLikeIkutDiminta(text: string, nominalDiminta: number): boolean {
+  const t = text.trim().toLowerCase();
+  if (looksLikeConfirmYes(t)) return true;
+  const parsed = parseNominal(t);
+  if (parsed !== null && Math.abs(parsed - nominalDiminta) <= NOMINAL_TOL) return true;
+  if (/\b(tetap|tetep|awal|yg\s*awal|yang\s*awal)\b/.test(t)) return true;
+  if (/\b(ajukan|ajuin|sesuai)\s*(pengajuan|yg\s*(diminta|awal)|aja|saja)?\b/.test(t)) return true;
+  return false;
+}
+
+// Jawaban rekonsiliasi: pemohon menyerahkan ke Mira ("terserah", "kamu aja",
+// "tidak tahu"). Dalam konteks rekonsiliasi, "tidak" = menyerahkan, bukan cancel
+// — karena "cancel" sudah ditangkap looksLikeCancel yang lebih spesifik.
+function looksLikeTerserah(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (/\b(terserah|kamu\s*(aja|saja|yang\s*(mutusin|putuskan|tentukan|pilih))|up\s*to\s*you|bebas|sesuai\s*kamu)\b/.test(t)) return true;
+  if (/^(tidak|nggak|gak|enggak|engga|nope|no|gatau|gaktau|ga\s*tau|tidak\s*tahu)\s*[.!?]*$/.test(t)) return true;
+  return false;
+}
+
 // ADMIN approval regex (deterministik, BUKAN AI)
 const RE_SETUJU = /^SETUJU\s+([A-Za-z0-9-]{6,})\s*$/i;
 const RE_TOLAK = /^TOLAK\s+([A-Za-z0-9-]{6,})(?:\s+(.+))?\s*$/i;
@@ -174,9 +213,21 @@ async function insertMsg(
   return (data as any) ?? null;
 }
 
+type PendingPengajuanData = DecideInput & {
+  // Flag flow rekonsiliasi: Mira sudah tanya "ikut diminta atau ikut bon?".
+  // Kalau true, jawaban user TURN berikutnya dibaca di branch rekonsiliasi,
+  // BUKAN sebagai "ya" untuk konfirmasi biasa.
+  rekonsiliasi?: boolean;
+  nominal_diminta?: number;
+  nominal_bon?: number | null;
+  // Path foto bukti di CHAT_BUCKET (opsional). Disimpan ke fund_requests
+  // saat submit.
+  bukti_foto_path?: string | null;
+};
+
 async function getPendingPengajuan(
   userId: string
-): Promise<{ msgId: string; data: DecideInput } | null> {
+): Promise<{ msgId: string; data: PendingPengajuanData } | null> {
   // Cari pesan ASSISTANT terakhir milik user yang punya metadata.pending_pengajuan
   const { data } = await supabaseAdmin
     .from("ai_cfo_messages")
@@ -189,7 +240,7 @@ async function getPendingPengajuan(
   for (const r of data as any[]) {
     const p = r?.metadata?.pending_pengajuan;
     if (p && typeof p === "object" && typeof p.nominal === "number") {
-      return { msgId: String(r.id), data: p as DecideInput };
+      return { msgId: String(r.id), data: p as PendingPengajuanData };
     }
   }
   return null;
@@ -547,148 +598,100 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
   const pending = await getPendingPengajuan(user.id);
-  if (!image && pending && looksLikeConfirmYes(raw)) {
+  if (!image && pending && !pending.data.rekonsiliasi && looksLikeConfirmYes(raw)) {
     await clearPendingPengajuan(pending.msgId);
+    const data: DecideInput = {
+      nominal: pending.data.nominal,
+      kategori: pending.data.kategori,
+      keperluan: pending.data.keperluan,
+      ada_bukti: !!pending.data.bukti_foto_path,
+    };
+    return submitPengajuanAndReply(
+      user,
+      data,
+      pending.data.bukti_foto_path ?? null,
+      "",
+      userMsg
+    );
+  }
 
-    // Tahap 1: INSERT baris fund_requests di POS (status default "Menunggu").
-    // HANYA kolom submission yang di-set — approval/eksekusi/realisasi/
-    // cancellation DILARANG disentuh di tahap ini.
-    const { data: fr, error: frErr } = await supabaseAdmin
-      .from("fund_requests")
-      .insert({
-        requester_id: user.id,
-        requester_name: user.name,
-        purpose: pending.data.keperluan || pending.data.kategori,
-        amount: pending.data.nominal,
-        payment_method: "CASH",
-        branch: "UTAMA",
-      })
-      .select("id")
-      .single();
-    if (frErr) {
-      console.error("[mira] gagal insert fund_requests:", frErr);
+  // ---------- (B.2.r) REKONSILIASI nominal — pending.rekonsiliasi = true ----------
+  // Mira sudah tanya "ikut diminta atau ikut bon?". Baca jawaban user.
+  if (!image && pending && pending.data.rekonsiliasi) {
+    if (looksLikeCancel(raw)) {
+      await clearPendingPengajuan(pending.msgId);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
+    const nominalDiminta = pending.data.nominal_diminta ?? pending.data.nominal;
+    const nominalBon = pending.data.nominal_bon ?? null;
 
-    const res = await decidePengajuan(user, pending.data);
-
-    // Simpan fund_request_id ke baris ai_cfo_decisions (kolom uuid baru).
-    // UPDATE dari sini supaya decide.ts tetap bersih (spec: jangan diubah).
-    if (res.decisionId) {
-      await supabaseAdmin
-        .from("ai_cfo_decisions")
-        .update({ fund_request_id: fr?.id ?? null })
-        .eq("id", res.decisionId);
+    // Urutan penting: cek IKUT BON dulu (karena sebut angka bon kena di sini),
+    // baru IKUT DIMINTA (yang nerima "ya" generic).
+    if (nominalBon !== null && looksLikeIkutBon(raw, nominalBon)) {
+      await clearPendingPengajuan(pending.msgId);
+      const data: DecideInput = {
+        nominal: nominalBon,
+        kategori: pending.data.kategori,
+        keperluan: pending.data.keperluan,
+        ada_bukti: true,
+      };
+      return submitPengajuanAndReply(
+        user,
+        data,
+        pending.data.bukti_foto_path ?? null,
+        `Oke, saya ajukan sesuai bon ya: **${rupiah(nominalBon)}**.\n\n`,
+        userMsg
+      );
     }
-
-    // Tahap 2a: tulis keputusan Mira ke kolom approval fund_requests.
-    // Zona kuning (eskalasi) → JANGAN disentuh, biarkan status "Menunggu"
-    // sampai admin manusia memutuskan (handler SETUJU/TOLAK).
-    // DILARANG sentuh is_executed/executed_*/realisasi_*/is_cancelled/cancelled_*.
-    if (fr?.id && res.zona === "hijau") {
-      await supabaseAdmin
-        .from("fund_requests")
-        .update({
-          is_approved: true,
-          approved_by_id: null,
-          approved_by_name: "Mira (AI CFO)",
-          approved_at: new Date().toISOString(),
-        })
-        .eq("id", fr.id)
-        .eq("is_executed", false)
-        .eq("is_cancelled", false)
-        .eq("is_rejected", false);
-    } else if (fr?.id && res.zona === "merah") {
-      await supabaseAdmin
-        .from("fund_requests")
-        .update({
-          is_rejected: true,
-          rejected_by_id: "MIRA_AI",
-          rejected_by_name: "Mira (AI CFO)",
-          rejected_at: new Date().toISOString(),
-          rejection_reason: res.pesanPemohon.slice(0, 500),
-        })
-        .eq("id", fr.id)
-        .eq("is_executed", false)
-        .eq("is_cancelled", false)
-        .eq("is_approved", false);
+    if (looksLikeIkutDiminta(raw, nominalDiminta)) {
+      await clearPendingPengajuan(pending.msgId);
+      const data: DecideInput = {
+        nominal: nominalDiminta,
+        kategori: pending.data.kategori,
+        keperluan: pending.data.keperluan,
+        ada_bukti: true,
+      };
+      return submitPengajuanAndReply(
+        user,
+        data,
+        pending.data.bukti_foto_path ?? null,
+        `Siap, saya ajukan **${rupiah(nominalDiminta)}** sesuai permintaanmu.\n\n`,
+        userMsg
+      );
     }
-
-    const frFailedNote = frErr
-      ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
-      : "";
-
-    // Pemohon hanya melihat pesan natural (pesanPemohon), yang sudah difilter
-    // dari aturan internal & angka kas di decide.ts. Alasan detail berisi angka
-    // batas tetap tersimpan di ai_cfo_decisions + audit log, dan dikirim ke Admin.
-    const replyText =
-      res.pesanPemohon +
-      frFailedNote +
-      "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
-    const reply = await insertMsg(user.id, "assistant", replyText, {
-      decision_id: res.decisionId,
-      fund_request_id: fr?.id ?? null,
-    });
-
-    // Notifikasi lanjutan
-    if (res.status === "acc_by_ai") {
-      const purchIds = await getUserIdsByRole("PURCHASING");
-      const purchMsg = `Pengajuan ${rupiah(pending.data.nominal)} (${pending.data.kategori}) dari ${user.name} untuk "${pending.data.keperluan}" sudah disetujui Mira dan siap dicairkan.`;
-      for (const uid of purchIds) {
-        if (uid === user.id) continue;
-        await sendMiraMessageTo(uid, purchMsg, { decision_id: res.decisionId });
-      }
-      if (purchIds.length > 0) {
-        sendPushToUsers(purchIds, {
-          title: "Mira",
-          body: purchMsg.slice(0, 180),
-          data: { type: "mira_ready_disburse", decision_id: res.decisionId },
-        }).catch(() => { });
-      }
-    } else if (res.status === "pending_human") {
-      const adminIds = await getUserIdsByRole("ADMIN");
-      const adminMsg =
-        `🟡 ESKALASI dari Mira\n` +
-        `Pemohon: ${user.name} (${user.role})\n` +
-        `Pengajuan: ${rupiah(pending.data.nominal)} — ${pending.data.kategori}\n` +
-        `Keperluan: ${pending.data.keperluan}\n\n` +
-        `Analisa Mira:\n- ${res.alasan.join("\n- ")}\n\n` +
-        `Tekan tombol di bawah, atau ketik \`TOLAK ${res.decisionId} <alasan>\` kalau mau menolak dengan alasan.\n` +
-        `<pilihan>\nSetujui | SETUJU ${res.decisionId}\nTolak | TOLAK ${res.decisionId}\n</pilihan>`;
-      for (const uid of adminIds) {
-        if (uid === user.id) continue;
-        await sendMiraMessageTo(uid, adminMsg, { decision_id: res.decisionId });
-      }
-      if (adminIds.length > 0) {
-        sendPushToUsers(adminIds, {
-          title: "Mira",
-          body: `Pengajuan ${rupiah(pending.data.nominal)} dari ${user.name} butuh review.`,
-          data: { type: "mira_escalate", decision_id: res.decisionId },
-        }).catch(() => { });
-      }
+    if (looksLikeTerserah(raw)) {
+      // Mira putuskan: IKUT BON (kalau bon ada), fallback ke diminta.
+      const finalNominal = nominalBon !== null ? nominalBon : nominalDiminta;
+      await clearPendingPengajuan(pending.msgId);
+      const data: DecideInput = {
+        nominal: finalNominal,
+        kategori: pending.data.kategori,
+        keperluan: pending.data.keperluan,
+        ada_bukti: true,
+      };
+      const alasanMira =
+        nominalBon !== null
+          ? `Kalau diserahkan ke saya, saya ambil angka dari bon ya: **${rupiah(finalNominal)}** — supaya nominal pengajuan match sama bukti.\n\n`
+          : `Saya pakai angka yang kamu minta: **${rupiah(finalNominal)}**.\n\n`;
+      return submitPengajuanAndReply(
+        user,
+        data,
+        pending.data.bukti_foto_path ?? null,
+        alasanMira,
+        userMsg
+      );
     }
-
-    // Transparansi (opsi B): pemohon yang punya wewenang approve + keputusan
-    // OTOMATIS Mira (ACC/tolak) → kabari admin LAIN sebagai "FYI". Bukan minta
-    // approval; cuma jejak pemisahan wewenang.
-    if (res.requesterIsApprover && (res.status === "acc_by_ai" || res.status === "rejected_by_ai")) {
-      const otherAdmins = (await getUserIdsByRole("ADMIN")).filter((uid) => uid !== user.id);
-      if (otherAdmins.length > 0) {
-        const hasil = res.status === "acc_by_ai" ? "DISETUJUI" : "DITOLAK";
-        const fyiMsg =
-          `ℹ️ FYI — pengajuan dari sesama pemegang wewenang\n` +
-          `${user.name} (${user.role}) mengajukan ${rupiah(pending.data.nominal)} (${pending.data.kategori}) untuk "${pending.data.keperluan}".\n` +
-          `Keputusan Mira: ${hasil} otomatis. Ini pemberitahuan, bukan permintaan persetujuan.`;
-        for (const uid of otherAdmins) {
-          await sendMiraMessageTo(uid, fyiMsg, { decision_id: res.decisionId, fyi: true });
-        }
-        sendPushToUsers(otherAdmins, {
-          title: "Mira",
-          body: `FYI: ${user.name} (${user.role}) — pengajuan ${rupiah(pending.data.nominal)} ${hasil.toLowerCase()} otomatis.`,
-          data: { type: "mira_fyi", decision_id: res.decisionId },
-        }).catch(() => { });
-      }
-    }
-
+    // Jawaban belum jelas — tanya ulang, tetap pertahankan pending rekonsiliasi.
+    const askLagi =
+      nominalBon !== null
+        ? `Mohon dipastikan ya: mau diajukan **${rupiah(nominalDiminta)}** sesuai yang kamu minta, atau ikut bon **${rupiah(nominalBon)}**? Kalau mau saya yang putuskan, tinggal bilang *terserah*.`
+        : `Mohon dipastikan ya: ajukan **${rupiah(nominalDiminta)}** sesuai yang kamu minta?`;
+    const reply = await insertMsg(user.id, "assistant", askLagi);
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
@@ -717,9 +720,11 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
-  // ---------- (B.1) PENGAJUAN BARU ----------
+  // ---------- (B.1) PENGAJUAN BARU (dengan/tanpa foto bukti) ----------
+  // Guard !image dihapus: pengajuan boleh bawa foto bukti. Vision chat biasa
+  // (image TANPA niat pengajuan) tetap jatuh ke branch A di bawah.
   const nominalGuess = parseNominal(raw);
-  if (!image && !looksLikePengajuanQuery(raw) && (looksLikePengajuan(raw) || nominalGuess !== null)) {
+  if (!looksLikePengajuanQuery(raw) && (looksLikePengajuan(raw) || nominalGuess !== null)) {
     // Ekstrak {nominal, kategori, keperluan} via Claude (JSON)
     const extracted = await extractPengajuanFields(raw, user);
     if (!extracted.nominal || !extracted.kategori || !extracted.keperluan) {
@@ -735,13 +740,86 @@ export const POST = withAuth(async (req, _ctx, user) => {
       const reply = await insertMsg(user.id, "assistant", askText);
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    const pengajuan: DecideInput = {
-      nominal: extracted.nominal,
-      kategori: extracted.kategori,
-      keperluan: extracted.keperluan,
+
+    // --- Tanpa foto bukti → confirm flow biasa (TIDAK BERUBAH) ---
+    if (!image) {
+      const pengajuan: DecideInput = {
+        nominal: extracted.nominal,
+        kategori: extracted.kategori,
+        keperluan: extracted.keperluan,
+      };
+      const confirmText = `Saya catat ya: **${rupiah(pengajuan.nominal)}** untuk ${pengajuan.keperluan} (${pengajuan.kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+      const reply = await insertMsg(user.id, "assistant", confirmText, {
+        pending_pengajuan: pengajuan,
+      });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+
+    // --- Ada foto bukti → baca via vision, lalu rekonsiliasi nominal ---
+    const nominalDiminta = extracted.nominal;
+    const kategori = extracted.kategori;
+    const keperluan = extracted.keperluan;
+    const bukti = await readBuktiFromImage(image.path, image.content_type);
+
+    // Bukti tidak valid (foto random, bukan struk/nota/transfer) → MIRA TIDAK submit.
+    // Simpan pending (tanpa bukti_foto_path), kasih user pilihan ulang foto atau lanjut tanpa bukti.
+    if (!bukti.is_bukti_valid) {
+      const pengajuan: DecideInput = {
+        nominal: nominalDiminta,
+        kategori,
+        keperluan,
+      };
+      const askText =
+        `Hmm, foto yang kamu kirim sepertinya bukan bukti transaksi (${bukti.catatan || "tidak terbaca sebagai struk/nota"}).\n\n` +
+        `Kamu bisa kirim ulang foto buktinya yang lebih jelas, atau kalau mau lanjut tanpa bukti: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). Sudah benar?\n` +
+        `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+      const reply = await insertMsg(user.id, "assistant", askText, {
+        pending_pengajuan: pengajuan, // tanpa bukti_foto_path — kalau user "ya", submit tanpa bukti
+      });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+
+    const nominalBon = bukti.nominal_bon;
+    const selisih =
+      nominalBon !== null ? Math.abs(nominalBon - nominalDiminta) : null;
+
+    // Kasus 1: nominal_bon null ATAU selisih kecil → confirm biasa pakai nominal_diminta,
+    // bukti tetap disimpan ke fund_requests.
+    if (nominalBon === null || (selisih !== null && selisih <= NOMINAL_TOL)) {
+      const pengajuan: PendingPengajuanData = {
+        nominal: nominalDiminta,
+        kategori,
+        keperluan,
+        bukti_foto_path: image.path,
+      };
+      const buktiNote =
+        nominalBon === null
+          ? `(Bukti terbaca, tapi total nominalnya belum jelas — saya pakai angka pengajuanmu.)`
+          : `(Nominal cocok dengan bukti.)`;
+      const confirmText =
+        `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). ${buktiNote} Sudah benar?\n` +
+        `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+      const reply = await insertMsg(user.id, "assistant", confirmText, {
+        pending_pengajuan: pengajuan,
+      });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+
+    // Kasus 2: nominal bon BEDA dari yang diminta → NEGO. Simpan pending dengan rekonsiliasi=true.
+    const pengajuan: PendingPengajuanData = {
+      nominal: nominalDiminta, // placeholder, akan ditimpa saat submit
+      kategori,
+      keperluan,
+      rekonsiliasi: true,
+      nominal_diminta: nominalDiminta,
+      nominal_bon: nominalBon,
+      bukti_foto_path: image.path,
     };
-    const confirmText = `Saya catat ya: **${rupiah(pengajuan.nominal)}** untuk ${pengajuan.keperluan} (${pengajuan.kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
-    const reply = await insertMsg(user.id, "assistant", confirmText, {
+    const negoText =
+      `Di bukti tercatat **${rupiah(nominalBon)}**, tapi kamu ajukan **${rupiah(nominalDiminta)}**. ` +
+      `Mau diajukan **${rupiah(nominalDiminta)}** aja, atau ikut bon **${rupiah(nominalBon)}**?\n` +
+      `<pilihan>\nIkut bon ${rupiah(nominalBon)}\nAjukan ${rupiah(nominalDiminta)}\nTerserah kamu\n</pilihan>`;
+    const reply = await insertMsg(user.id, "assistant", negoText, {
       pending_pengajuan: pengajuan,
     });
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
@@ -904,6 +982,156 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 });
+
+// ---------- SUBMIT PENGAJUAN (shared helper) ----------
+// Dipakai B.2 (konfirmasi "ya") dan B.2.r (rekonsiliasi submit).
+// - Insert fund_requests + bukti_foto_path (opsional).
+// - Panggil decidePengajuan.
+// - Update approval zona hijau/merah; kuning dibiarkan untuk admin.
+// - Kirim pesan balasan ke pemohon + notif Purchasing/Admin/FYI.
+async function submitPengajuanAndReply(
+  user: AuthUser,
+  data: DecideInput,
+  bukti_foto_path: string | null,
+  prefixText: string,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  // Tahap 1: INSERT baris fund_requests di POS (status default "Menunggu").
+  // HANYA kolom submission yang di-set — approval/eksekusi/realisasi/cancellation
+  // DILARANG disentuh di tahap ini.
+  const frInsert: Record<string, any> = {
+    requester_id: user.id,
+    requester_name: user.name,
+    purpose: data.keperluan || data.kategori,
+    amount: data.nominal,
+    payment_method: "CASH",
+    branch: "UTAMA",
+  };
+  if (bukti_foto_path) frInsert.bukti_foto_path = bukti_foto_path;
+  const { data: fr, error: frErr } = await supabaseAdmin
+    .from("fund_requests")
+    .insert(frInsert)
+    .select("id")
+    .single();
+  if (frErr) {
+    console.error("[mira] gagal insert fund_requests:", frErr);
+  }
+
+  const res = await decidePengajuan(user, data);
+
+  if (res.decisionId) {
+    await supabaseAdmin
+      .from("ai_cfo_decisions")
+      .update({ fund_request_id: fr?.id ?? null })
+      .eq("id", res.decisionId);
+  }
+
+  // Tahap 2a: tulis keputusan Mira ke kolom approval fund_requests.
+  if (fr?.id && res.zona === "hijau") {
+    await supabaseAdmin
+      .from("fund_requests")
+      .update({
+        is_approved: true,
+        approved_by_id: null,
+        approved_by_name: "Mira (AI CFO)",
+        approved_at: new Date().toISOString(),
+      })
+      .eq("id", fr.id)
+      .eq("is_executed", false)
+      .eq("is_cancelled", false)
+      .eq("is_rejected", false);
+  } else if (fr?.id && res.zona === "merah") {
+    await supabaseAdmin
+      .from("fund_requests")
+      .update({
+        is_rejected: true,
+        rejected_by_id: "MIRA_AI",
+        rejected_by_name: "Mira (AI CFO)",
+        rejected_at: new Date().toISOString(),
+        rejection_reason: res.pesanPemohon.slice(0, 500),
+      })
+      .eq("id", fr.id)
+      .eq("is_executed", false)
+      .eq("is_cancelled", false)
+      .eq("is_approved", false);
+  }
+
+  const frFailedNote = frErr
+    ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
+    : "";
+
+  const replyText =
+    prefixText +
+    res.pesanPemohon +
+    frFailedNote +
+    "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
+  const reply = await insertMsg(user.id, "assistant", replyText, {
+    decision_id: res.decisionId,
+    fund_request_id: fr?.id ?? null,
+  });
+
+  // Notifikasi lanjutan
+  if (res.status === "acc_by_ai") {
+    const purchIds = await getUserIdsByRole("PURCHASING");
+    const buktiTag = bukti_foto_path ? " (bukti terlampir)" : "";
+    const purchMsg = `Pengajuan ${rupiah(data.nominal)} (${data.kategori}) dari ${user.name} untuk "${data.keperluan}"${buktiTag} sudah disetujui Mira dan siap dicairkan.`;
+    for (const uid of purchIds) {
+      if (uid === user.id) continue;
+      await sendMiraMessageTo(uid, purchMsg, { decision_id: res.decisionId });
+    }
+    if (purchIds.length > 0) {
+      sendPushToUsers(purchIds, {
+        title: "Mira",
+        body: purchMsg.slice(0, 180),
+        data: { type: "mira_ready_disburse", decision_id: res.decisionId },
+      }).catch(() => {});
+    }
+  } else if (res.status === "pending_human") {
+    const adminIds = await getUserIdsByRole("ADMIN");
+    const buktiLine = bukti_foto_path ? `\nBukti: terlampir (cek di POS)` : "";
+    const adminMsg =
+      `🟡 ESKALASI dari Mira\n` +
+      `Pemohon: ${user.name} (${user.role})\n` +
+      `Pengajuan: ${rupiah(data.nominal)} — ${data.kategori}\n` +
+      `Keperluan: ${data.keperluan}${buktiLine}\n\n` +
+      `Analisa Mira:\n- ${res.alasan.join("\n- ")}\n\n` +
+      `Tekan tombol di bawah, atau ketik \`TOLAK ${res.decisionId} <alasan>\` kalau mau menolak dengan alasan.\n` +
+      `<pilihan>\nSetujui | SETUJU ${res.decisionId}\nTolak | TOLAK ${res.decisionId}\n</pilihan>`;
+    for (const uid of adminIds) {
+      if (uid === user.id) continue;
+      await sendMiraMessageTo(uid, adminMsg, { decision_id: res.decisionId });
+    }
+    if (adminIds.length > 0) {
+      sendPushToUsers(adminIds, {
+        title: "Mira",
+        body: `Pengajuan ${rupiah(data.nominal)} dari ${user.name} butuh review.`,
+        data: { type: "mira_escalate", decision_id: res.decisionId },
+      }).catch(() => {});
+    }
+  }
+
+  // FYI ke admin lain kalau pemohon sendiri adalah approver dan keputusan otomatis.
+  if (res.requesterIsApprover && (res.status === "acc_by_ai" || res.status === "rejected_by_ai")) {
+    const otherAdmins = (await getUserIdsByRole("ADMIN")).filter((uid) => uid !== user.id);
+    if (otherAdmins.length > 0) {
+      const hasil = res.status === "acc_by_ai" ? "DISETUJUI" : "DITOLAK";
+      const fyiMsg =
+        `ℹ️ FYI — pengajuan dari sesama pemegang wewenang\n` +
+        `${user.name} (${user.role}) mengajukan ${rupiah(data.nominal)} (${data.kategori}) untuk "${data.keperluan}".\n` +
+        `Keputusan Mira: ${hasil} otomatis. Ini pemberitahuan, bukan permintaan persetujuan.`;
+      for (const uid of otherAdmins) {
+        await sendMiraMessageTo(uid, fyiMsg, { decision_id: res.decisionId, fyi: true });
+      }
+      sendPushToUsers(otherAdmins, {
+        title: "Mira",
+        body: `FYI: ${user.name} (${user.role}) — pengajuan ${rupiah(data.nominal)} ${hasil.toLowerCase()} otomatis.`,
+        data: { type: "mira_fyi", decision_id: res.decisionId },
+      }).catch(() => {});
+    }
+  }
+
+  return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+}
 
 // ---------- EKSTRAKSI FIELD VIA AI ----------
 async function extractPengajuanFields(

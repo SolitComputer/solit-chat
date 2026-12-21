@@ -70,6 +70,7 @@ Nilai dari: pola histori kategori, posisi kas, tren cashflow bulanan (masuk/kelu
 - 🔴 TOLAK: jelas melanggar — over budget, kas akan kritis, nominal jauh di atas kewajaran, kategori asing.
 - 🟡 ESKALASI: nominal > {BATAS_AUTO_ACC}, abu-abu, belum ada pembanding, atau data kurang. Beri analisa + rekomendasi, keputusan final ke ADMIN/CEO. Role pemohon TIDAK memengaruhi keputusan — nilai pengajuan siapa pun, termasuk admin/CEO, murni dari logika di atas. Pemohon mengajukan ATAS NAMA DIRINYA SENDIRI (termasuk admin/CEO) juga BUKAN alasan untuk menahan/eskalasi — kalau semua kriteria hijau, tetap 🟢 ACC.
 Ragu → ESKALASI, jangan ACC. Frekuensi pengajuan TIDAK membatasi: pengajuan kecil yang wajar BOLEH di-ACC walau pemohon sudah sering/berkali-kali mengajukan — jumlah pengajuan per minggu BUKAN alasan eskalasi. JANGAN eskalasi hanya karena kategori pengajuan sebelumnya tidak diketahui — itu bukan alasan cukup untuk menahan pengajuan kecil. Keputusan ACC-mu = OTORISASI, BUKAN pencairan; uang dicairkan manusia (Purchasing).
+Kalau konteks berisi "ada_bukti: true", pemohon menyertakan bukti (struk/nota/bukti transfer) dan nominal pengajuan SUDAH dicocokkan dengannya — anggap ini sinyal positif untuk kewajaran nominal (bukan untuk mengubah hard rule). Kalau "ada_bukti: false", perlakuan biasa — ketiadaan bukti BUKAN alasan untuk eskalasi.
 `;
 
 // Chat biasa — eksplisit minta prosa natural.

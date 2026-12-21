@@ -32,6 +32,10 @@ export type DecideInput = {
   nominal: number;
   kategori: string;
   keperluan: string;
+  // true = pemohon menyertakan foto bukti (struk/nota/bukti transfer) saat
+  // mengajukan DAN nominalnya sudah direkonsiliasi dengan bukti. Sinyal positif
+  // untuk kewajaran nominal; tidak mengubah hard rules.
+  ada_bukti?: boolean;
 };
 
 export type DecideResult = {
@@ -125,6 +129,7 @@ export async function decidePengajuan(
           roles: user.roles,
         },
         pengajuan: input,
+        ada_bukti: input.ada_bukti === true,
         konfig: {
           BATAS_AUTO_ACC: BATAS,
           KAS_MINIMUM: MIN,
@@ -227,6 +232,13 @@ export async function decidePengajuan(
       `Nominal (Rp ${input.nominal.toLocaleString("id-ID")}) >3× median riwayat kategori (Rp ${median.toLocaleString("id-ID")}).`
     );
     zona = "merah";
+  }
+
+  // Catatan konteks (bukan hard rule): kalau pengajuan menyertakan bukti dan
+  // nominalnya sudah dicocokkan ke bukti, tandai di alasan sebagai sinyal
+  // positif. TIDAK mengubah zona/keputusan.
+  if (input.ada_bukti === true) {
+    alasan.push("Bukti terlampir, nominal dicocokkan dengan bon.");
   }
 
   // Catatan: anggaran per kategori TIDAK ADA sistemnya — tidak dipaksa eskalasi
