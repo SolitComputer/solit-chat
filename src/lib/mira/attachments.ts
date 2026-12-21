@@ -143,9 +143,10 @@ async function extractPlainText(att: MiraAttachment): Promise<string | null> {
 async function extractPdfText(att: MiraAttachment): Promise<string | null> {
   const buf = await downloadBuffer(att.path);
   if (!buf) return null;
-  // require subpath langsung — lewati bug auto-run test pdf-parse
-  // sekaligus hindari masalah type declaration pada subpath.
-  const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (
+  // require paket polos (bukan subpath) — cocok dgn serverExternalPackages,
+  // dan aman dari bug auto-run test pdf-parse karena paket ini di-load Node
+  // asli saat runtime (external), bukan di-bundle.
+  const pdfParse = require("pdf-parse") as (
     b: Buffer
   ) => Promise<{ text: string }>;
   const { text } = await pdfParse(buf);
