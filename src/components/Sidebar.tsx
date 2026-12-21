@@ -49,7 +49,9 @@ export default function Sidebar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
-  const [showNotifSound, setShowNotifSound] = useState(false);
+   const [showNotifSound, setShowNotifSound] = useState(false);
+  // Pesan terakhir Mira buat preview di baris daftar chat (ganti teks statis).
+  const [miraLast, setMiraLast] = useState<{ text: string; time: string | null } | null>(null);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -111,6 +113,35 @@ export default function Sidebar() {
     });
     return () => release();
   }, [me?.id, load]);
+
+  // Preview pesan terakhir Mira di baris daftar chat — ganti teks statis.
+  // Di-refresh tiap pindah halaman (mis. keluar dari /mira) & pas me siap.
+  useEffect(() => {
+    if (!me || !canUseMira({ role: me.role, roles: me.roles })) return;
+    let alive = true;
+    (async () => {
+      try {
+        const r = await fetch("/api/mira/messages?limit=1");
+        const d = await r.json();
+        if (!alive || !d?.success || !Array.isArray(d.messages) || d.messages.length === 0) return;
+        const last = d.messages[d.messages.length - 1];
+        const text = String(last.content ?? "")
+          .replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "") // buang tag tombol
+          .replace(/\*\*/g, "")                          // buang penanda bold
+          .replace(/\s+/g, " ")
+          .trim();
+        setMiraLast({
+          text: text || (last.metadata?.image_path ? "📷 Gambar" : ""),
+          time: last.created_at ?? null,
+        });
+      } catch {
+        /* role non-Mira / gagal → biarin fallback teks statis */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [me, pathname]);
 
   // Draft ala WA — baca draft dari localStorage; refresh tiap draft berubah
   // (event dari Composer), pas balik ke tab, atau pas pindah halaman.
@@ -624,8 +655,13 @@ export default function Sidebar() {
               </div>
               <div className="flex items-center justify-between gap-2 mt-0.5">
                 <div className="text-[13px] text-slate-500 truncate">
-                  CFO AI · nilai pengajuan dana
+                  {miraLast?.text || "CFO AI · nilai pengajuan dana"}
                 </div>
+                {miraLast?.time && (
+                  <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">
+                    {formatConvTime(miraLast.time)}
+                  </span>
+                )}
               </div>
             </div>
           </Link>
