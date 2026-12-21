@@ -235,9 +235,15 @@ function looksLikeTerserah(text: string): boolean {
   return false;
 }
 
-// ADMIN approval regex (deterministik, BUKAN AI)
-const RE_SETUJU = /^SETUJU\s+([A-Za-z0-9-]{6,})\s*$/i;
-const RE_TOLAK = /^TOLAK\s+([A-Za-z0-9-]{6,})(?:\s+(.+))?\s*$/i;
+// ADMIN approval regex (deterministik, BUKAN AI).
+// ID keputusan = UUID. Regex WAJIB cocok format UUID, supaya teks natural
+// seperti "tolak permintaan 1jt dari moreno" TIDAK salah dibaca jadi
+// "TOLAK <id>" (dulu kata "permintaan" ketangkep sebagai ID → error buntu).
+// Teks natural otomatis jatuh ke jalur (C.3) yang resolve target + konfirmasi.
+const UUID_PAT =
+  "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const RE_SETUJU = new RegExp(`^SETUJU\\s+(${UUID_PAT})\\s*$`, "i");
+const RE_TOLAK = new RegExp(`^TOLAK\\s+(${UUID_PAT})(?:\\s+(.+))?\\s*$`, "i");
 
 async function insertMsg(
   userId: string,
