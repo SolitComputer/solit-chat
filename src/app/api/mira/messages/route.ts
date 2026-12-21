@@ -120,6 +120,37 @@ function looksLikePengajuanQuery(text: string): boolean {
   );
 }
 
+// Metode pembayaran dari jawaban user (fitur 2): Cash atau Saldo.
+function parseMethod(text: string): "CASH" | "SALDO" | null {
+  const t = text.trim().toLowerCase();
+  if (/\b(saldo|balance)\b/.test(t)) return "SALDO";
+  if (/\b(cash|tunai|cas)\b/.test(t)) return "CASH";
+  return null;
+}
+
+// Daftar metode batch: balas urut ("cash, saldo, cash") ATAU 1 kata untuk
+// semua ("cash"). Return array sepanjang `count`, atau null kalau tidak pas.
+function parseMethodList(text: string, count: number): ("CASH" | "SALDO")[] | null {
+  const parts = text.toLowerCase().split(/[\s,;/]+|\bdan\b/).map((s) => s.trim()).filter(Boolean);
+  const methods: ("CASH" | "SALDO")[] = [];
+  for (const p of parts) {
+    if (/saldo|balance/.test(p)) methods.push("SALDO");
+    else if (/cash|tunai|cas/.test(p)) methods.push("CASH");
+  }
+  if (methods.length === 0) return null;
+  if (methods.length === 1) return Array(count).fill(methods[0]);
+  if (methods.length === count) return methods;
+  return null;
+}
+
+// Hitung token nominal → deteksi pengajuan "sekaligus" (>1).
+function countNominals(s: string): number {
+  const m = s.toLowerCase().match(
+    /(rp\.?\s*[0-9][0-9.,]*|[0-9]+(?:[.,][0-9]+)?\s*(?:jt|juta|rb|rbu|ribu|k)\b)/g
+  );
+  return m ? m.length : 0;
+}
+
 function looksLikeConfirmYes(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (t.length === 0 || t.length > 40) return false;
@@ -240,6 +271,18 @@ type PendingPengajuanData = {
   // Path foto bukti di CHAT_BUCKET (opsional). Disimpan ke fund_requests
   // saat submit. Dibawa antar-turn supaya bukti nggak hilang.
   bukti_foto_path?: string | null;
+  // Flow METODE (fitur 2): detail pengajuan sudah fix, Mira nunggu jawaban
+  // Cash/Saldo. Dibaca di branch (B.2.m). prefix_text = teks pembuka (mis.
+  // dari rekonsiliasi) yang ditempel ke balasan submit.
+  await_method?: boolean;
+  prefix_text?: string;
+};
+
+// State pengajuan BATCH (>1 item dalam 1 chat). stage "confirm" = nunggu "ya",
+// "method" = nunggu daftar metode.
+type PendingBatchData = {
+  items: Array<{ nominal: number; kategori: string; keperluan: string }>;
+  stage: "confirm" | "method";
 };
 
 async function getPendingPengajuan(
@@ -295,6 +338,27 @@ async function clearPendingApproval(msgId: string): Promise<void> {
     .from("ai_cfo_messages")
     .update({ metadata: { cleared: true } })
     .eq("id", msgId);
+}
+
+// Ambil pending BATCH (pengajuan sekaligus) terakhir milik user.
+async function getPendingBatch(
+  userId: string
+): Promise<{ msgId: string; data: PendingBatchData } | null> {
+  const { data } = await supabaseAdmin
+    .from("ai_cfo_messages")
+    .select(SELECT_MSG)
+    .eq("user_id", userId)
+    .eq("role", "assistant")
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (!Array.isArray(data)) return null;
+  for (const r of data as any[]) {
+    const p = r?.metadata?.pending_batch;
+    if (p && typeof p === "object" && Array.isArray(p.items) && p.items.length > 0) {
+      return { msgId: String(r.id), data: p as PendingBatchData };
+    }
+  }
+  return null;
 }
 
 async function getUserIdsByRole(role: string): Promise<string[]> {
@@ -644,10 +708,94 @@ export const POST = withAuth(async (req, _ctx, user) => {
     }
   }
 
+  // ---------- (BATCH) Pengajuan sekaligus >1 item dalam 1 chat ----------
+  const pendingBatch = await getPendingBatch(user.id);
+  if (!image && pendingBatch) {
+    if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
+      await clearPendingPengajuan(pendingBatch.msgId);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Oke, semua pengajuan dibatalkan. Kalau mau ajukan lagi tinggal ketik ya."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    if (pendingBatch.data.stage === "confirm") {
+      if (looksLikeConfirmYes(raw)) {
+        await clearPendingPengajuan(pendingBatch.msgId);
+        const next: PendingBatchData = { items: pendingBatch.data.items, stage: "method" };
+        const askText =
+          "Siap. Metode pembayaran tiap pengajuan mau apa? Balas urut sesuai daftar — " +
+          "contoh: `cash, saldo, cash`. Atau pilih kalau semua sama:\n" +
+          "<pilihan>\nSemua Cash | cash\nSemua Saldo | saldo\n</pilihan>";
+        const reply = await insertMsg(user.id, "assistant", askText, { pending_batch: next });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Ketik **ya** untuk lanjut mengajukan semuanya, atau **batal** untuk membatalkan."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    if (pendingBatch.data.stage === "method") {
+      const methods = parseMethodList(raw, pendingBatch.data.items.length);
+      if (!methods) {
+        const n = pendingBatch.data.items.length;
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          `Metodenya belum pas. Ada ${n} pengajuan — balas ${n} metode urut (contoh: \`cash, saldo, cash\`), atau ketik \`cash\`/\`saldo\` untuk semua.`
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      await clearPendingPengajuan(pendingBatch.msgId);
+      return processBatchAndReply(user, pendingBatch.data.items, methods, userMsg);
+    }
+  }
+
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
   // Urutan prioritas pending: rekonsiliasi → draft → confirm biasa.
   // Draft di-guard disini supaya "ya" saat draft TIDAK dikira konfirmasi submit.
   const pending = await getPendingPengajuan(user.id);
+
+  // ---------- (B.2.m) Jawaban METODE (Cash/Saldo) pengajuan tunggal — fitur 2 ----------
+  if (!image && pending && pending.data.await_method) {
+    if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
+      await clearPendingPengajuan(pending.msgId);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    const method = parseMethod(raw);
+    if (!method) {
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Metodenya belum kebaca. Pilih salah satu ya:\n<pilihan>\nCash\nSaldo\n</pilihan>"
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    await clearPendingPengajuan(pending.msgId);
+    const data: DecideInput = {
+      nominal: pending.data.nominal,
+      kategori: pending.data.kategori ?? "",
+      keperluan: pending.data.keperluan ?? "",
+      ada_bukti: !!pending.data.bukti_foto_path,
+    };
+    return submitPengajuanAndReply(
+      user,
+      data,
+      pending.data.bukti_foto_path ?? null,
+      method,
+      pending.data.prefix_text ?? "",
+      userMsg
+    );
+  }
+
   if (
     !image &&
     pending &&
@@ -664,7 +812,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
       keperluan: pending.data.keperluan,
       ada_bukti: !!pending.data.bukti_foto_path,
     };
-    return submitPengajuanAndReply(
+    return askMethodStep(
       user,
       data,
       pending.data.bukti_foto_path ?? null,
@@ -702,7 +850,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         keperluan: keperluanPending,
         ada_bukti: true,
       };
-      return submitPengajuanAndReply(
+      return askMethodStep(
         user,
         data,
         pending.data.bukti_foto_path ?? null,
@@ -718,7 +866,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         keperluan: keperluanPending,
         ada_bukti: true,
       };
-      return submitPengajuanAndReply(
+      return askMethodStep(
         user,
         data,
         pending.data.bukti_foto_path ?? null,
@@ -740,7 +888,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         nominalBon !== null
           ? `Kalau diserahkan ke saya, saya ambil angka dari bon ya: **${rupiah(finalNominal)}** — supaya nominal pengajuan match sama bukti.\n\n`
           : `Saya pakai angka yang kamu minta: **${rupiah(finalNominal)}**.\n\n`;
-      return submitPengajuanAndReply(
+      return askMethodStep(
         user,
         data,
         pending.data.bukti_foto_path ?? null,
@@ -857,7 +1005,30 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (B.1) PENGAJUAN BARU (dengan/tanpa foto bukti) ----------
   // Guard !image dihapus: pengajuan boleh bawa foto bukti. Vision chat biasa
   // (image TANPA niat pengajuan) tetap jatuh ke branch A di bawah.
-  const nominalGuess = parseNominal(raw);
+    const nominalGuess = parseNominal(raw);
+
+  // ---------- (BATCH.NEW) Deteksi >1 pengajuan dalam 1 pesan ----------
+  if (
+    !image &&
+    !looksLikePengajuanQuery(raw) &&
+    (looksLikePengajuan(raw) || nominalGuess !== null) &&
+    countNominals(raw) >= 2
+  ) {
+    const items = await extractPengajuanBatch(raw);
+    if (items.length >= 2) {
+      const listText = items
+        .map((it, i) => `${i + 1}. ${it.kategori} — ${rupiah(it.nominal)} (${it.keperluan})`)
+        .join("\n");
+      const confirmText =
+        `Saya catat ${items.length} pengajuan:\n${listText}\n\nSudah benar?\n` +
+        "<pilihan>\nYa, ajukan semua | ya\nBatal\n</pilihan>";
+      const data: PendingBatchData = { items, stage: "confirm" };
+      const reply = await insertMsg(user.id, "assistant", confirmText, { pending_batch: data });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    // <2 item valid → lanjut ke alur tunggal di bawah.
+  }
+
   if (!looksLikePengajuanQuery(raw) && (looksLikePengajuan(raw) || nominalGuess !== null)) {
     // Kalau ada image → baca bukti DULU (sebelum gerbang "kurang info").
     // Hasilnya dipakai di dua jalur: fields lengkap (finalize) atau draft
@@ -1275,51 +1446,66 @@ async function saveDraftAndAsk(
   return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
 }
 
-// ---------- SUBMIT PENGAJUAN (shared helper) ----------
-// Dipakai B.2 (konfirmasi "ya") dan B.2.r (rekonsiliasi submit).
-// - Insert fund_requests + bukti_foto_path (opsional).
-// - Panggil decidePengajuan.
-// - Update approval zona hijau/merah; kuning dibiarkan untuk admin.
-// - Kirim pesan balasan ke pemohon + notif Purchasing/Admin/FYI.
-async function submitPengajuanAndReply(
+// ---------- TANYA METODE (Cash/Saldo) sebelum submit — fitur 2 ----------
+async function askMethodStep(
   user: AuthUser,
   data: DecideInput,
   bukti_foto_path: string | null,
   prefixText: string,
   userMsg: Msg | null
 ): Promise<NextResponse> {
-  // Tahap 1: INSERT baris fund_requests di POS (status default "Menunggu").
-  // HANYA kolom submission yang di-set — approval/eksekusi/realisasi/cancellation
-  // DILARANG disentuh di tahap ini.
+  const pending: PendingPengajuanData = {
+    nominal: data.nominal,
+    kategori: data.kategori,
+    keperluan: data.keperluan,
+    await_method: true,
+    prefix_text: prefixText || undefined,
+    bukti_foto_path: bukti_foto_path ?? null,
+  };
+  const askText =
+    `Satu lagi — pengajuan **${rupiah(data.nominal)}** (${data.kategori}) ini pakai metode apa?\n` +
+    "<pilihan>\nCash\nSaldo\n</pilihan>";
+  const reply = await insertMsg(user.id, "assistant", askText, { pending_pengajuan: pending });
+  return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+}
+
+// ---------- PROSES 1 PENGAJUAN (core, tanpa balasan chat) ----------
+// Insert fund_requests (payment_method dari pilihan user) → decide → update
+// kolom approval → notif per-item (Purchasing/Admin/FYI). Return hasil untuk
+// disusun jadi balasan (tunggal = 1 balasan; batch = 1 ringkasan gabungan).
+async function processOnePengajuan(
+  user: AuthUser,
+  data: DecideInput,
+  method: "CASH" | "SALDO",
+  bukti_foto_path: string | null
+): Promise<{ res: Awaited<ReturnType<typeof decidePengajuan>>; frId: string | null; frErr: boolean }> {
   const frInsert: Record<string, any> = {
     requester_id: user.id,
     requester_name: user.name,
     purpose: data.keperluan || data.kategori,
     amount: data.nominal,
-    payment_method: "CASH",
+    payment_method: method,
     branch: "UTAMA",
   };
   if (bukti_foto_path) frInsert.bukti_foto_path = bukti_foto_path;
-  const { data: fr, error: frErr } = await supabaseAdmin
+  const { data: fr, error: frErrObj } = await supabaseAdmin
     .from("fund_requests")
     .insert(frInsert)
     .select("id")
     .single();
-  if (frErr) {
-    console.error("[mira] gagal insert fund_requests:", frErr);
-  }
+  if (frErrObj) console.error("[mira] gagal insert fund_requests:", frErrObj);
+  const frId: string | null = fr?.id ?? null;
 
   const res = await decidePengajuan(user, data);
 
   if (res.decisionId) {
     await supabaseAdmin
       .from("ai_cfo_decisions")
-      .update({ fund_request_id: fr?.id ?? null })
+      .update({ fund_request_id: frId })
       .eq("id", res.decisionId);
   }
 
-  // Tahap 2a: tulis keputusan Mira ke kolom approval fund_requests.
-  if (fr?.id && res.zona === "hijau") {
+  if (frId && res.zona === "hijau") {
     await supabaseAdmin
       .from("fund_requests")
       .update({
@@ -1328,11 +1514,11 @@ async function submitPengajuanAndReply(
         approved_by_name: "Mira (AI CFO)",
         approved_at: new Date().toISOString(),
       })
-      .eq("id", fr.id)
+      .eq("id", frId)
       .eq("is_executed", false)
       .eq("is_cancelled", false)
       .eq("is_rejected", false);
-  } else if (fr?.id && res.zona === "merah") {
+  } else if (frId && res.zona === "merah") {
     await supabaseAdmin
       .from("fund_requests")
       .update({
@@ -1342,31 +1528,17 @@ async function submitPengajuanAndReply(
         rejected_at: new Date().toISOString(),
         rejection_reason: res.pesanPemohon.slice(0, 500),
       })
-      .eq("id", fr.id)
+      .eq("id", frId)
       .eq("is_executed", false)
       .eq("is_cancelled", false)
       .eq("is_approved", false);
   }
 
-  const frFailedNote = frErr
-    ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
-    : "";
-
-  const replyText =
-    prefixText +
-    res.pesanPemohon +
-    frFailedNote +
-    "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
-  const reply = await insertMsg(user.id, "assistant", replyText, {
-    decision_id: res.decisionId,
-    fund_request_id: fr?.id ?? null,
-  });
-
-  // Notifikasi lanjutan
   if (res.status === "acc_by_ai") {
     const purchIds = await getUserIdsByRole("PURCHASING");
     const buktiTag = bukti_foto_path ? " (bukti terlampir)" : "";
-    const purchMsg = `Pengajuan ${rupiah(data.nominal)} (${data.kategori}) dari ${user.name} untuk "${data.keperluan}"${buktiTag} sudah disetujui Mira dan siap dicairkan.`;
+    const metodeTag = method === "SALDO" ? " [Saldo]" : " [Cash]";
+    const purchMsg = `Pengajuan ${rupiah(data.nominal)} (${data.kategori})${metodeTag} dari ${user.name} untuk "${data.keperluan}"${buktiTag} sudah disetujui Mira dan siap dicairkan.`;
     for (const uid of purchIds) {
       if (uid === user.id) continue;
       await sendMiraMessageTo(uid, purchMsg, { decision_id: res.decisionId });
@@ -1381,10 +1553,11 @@ async function submitPengajuanAndReply(
   } else if (res.status === "pending_human") {
     const adminIds = await getUserIdsByRole("ADMIN");
     const buktiLine = bukti_foto_path ? `\nBukti: terlampir (cek di POS)` : "";
+    const metodeLine = `\nMetode: ${method === "SALDO" ? "Saldo" : "Cash"}`;
     const adminMsg =
       `🟡 ESKALASI dari Mira\n` +
       `Pemohon: ${user.name} (${user.role})\n` +
-      `Pengajuan: ${rupiah(data.nominal)} — ${data.kategori}\n` +
+      `Pengajuan: ${rupiah(data.nominal)} — ${data.kategori}${metodeLine}\n` +
       `Keperluan: ${data.keperluan}${buktiLine}\n\n` +
       `Analisa Mira:\n- ${res.alasan.join("\n- ")}\n\n` +
       `Tekan tombol di bawah, atau ketik \`TOLAK ${res.decisionId} <alasan>\` kalau mau menolak dengan alasan.\n` +
@@ -1402,7 +1575,6 @@ async function submitPengajuanAndReply(
     }
   }
 
-  // FYI ke admin lain kalau pemohon sendiri adalah approver dan keputusan otomatis.
   if (res.requesterIsApprover && (res.status === "acc_by_ai" || res.status === "rejected_by_ai")) {
     const otherAdmins = (await getUserIdsByRole("ADMIN")).filter((uid) => uid !== user.id);
     if (otherAdmins.length > 0) {
@@ -1422,10 +1594,73 @@ async function submitPengajuanAndReply(
     }
   }
 
+  return { res, frId, frErr: !!frErrObj };
+}
+
+// ---------- SUBMIT 1 PENGAJUAN + BALASAN (tunggal) ----------
+async function submitPengajuanAndReply(
+  user: AuthUser,
+  data: DecideInput,
+  bukti_foto_path: string | null,
+  method: "CASH" | "SALDO",
+  prefixText: string,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  const { res, frId, frErr } = await processOnePengajuan(user, data, method, bukti_foto_path);
+  const frFailedNote = frErr
+    ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
+    : "";
+  const metodeTag = method === "SALDO" ? " _(metode: Saldo)_" : " _(metode: Cash)_";
+  const replyText =
+    prefixText +
+    res.pesanPemohon +
+    metodeTag +
+    frFailedNote +
+    "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
+  const reply = await insertMsg(user.id, "assistant", replyText, {
+    decision_id: res.decisionId,
+    fund_request_id: frId,
+  });
   return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
 }
 
-// ---------- EKSTRAKSI FIELD VIA AI ----------
+// ---------- PROSES BATCH (banyak pengajuan) + 1 RINGKASAN ----------
+async function processBatchAndReply(
+  user: AuthUser,
+  items: Array<{ nominal: number; kategori: string; keperluan: string }>,
+  methods: ("CASH" | "SALDO")[],
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  const lines: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const method = methods[i] ?? "CASH";
+    const data: DecideInput = {
+      nominal: it.nominal,
+      kategori: it.kategori,
+      keperluan: it.keperluan,
+      ada_bukti: false,
+    };
+    const { res } = await processOnePengajuan(user, data, method, null);
+    const icon =
+      res.status === "acc_by_ai" ? "✅" : res.status === "rejected_by_ai" ? "❌" : "🟡";
+    const hasil =
+      res.status === "acc_by_ai"
+        ? "disetujui"
+        : res.status === "rejected_by_ai"
+        ? "ditolak"
+        : "diteruskan ke Admin";
+    lines.push(
+      `${icon} ${it.kategori} ${rupiah(it.nominal)} (${method === "SALDO" ? "Saldo" : "Cash"}) — ${hasil}`
+    );
+  }
+  const replyText =
+    `Oke, ${items.length} pengajuan diproses:\n` +
+    lines.join("\n") +
+    "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
+  const reply = await insertMsg(user.id, "assistant", replyText);
+  return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+}
 async function extractPengajuanFields(
   text: string,
   user: AuthUser
@@ -1467,6 +1702,47 @@ async function extractPengajuanFields(
     };
   } catch {
     return { nominal: nom, kategori: null, keperluan: null };
+  }
+}
+
+// ---------- EKSTRAKSI BATCH (>1 pengajuan dalam 1 pesan) ----------
+async function extractPengajuanBatch(
+  text: string
+): Promise<Array<{ nominal: number; kategori: string; keperluan: string }>> {
+  const anthropic = getAnthropic();
+  if (!anthropic) return [];
+  try {
+    const model = await getMiraModel();
+    const resp = await anthropic.messages.create({
+      model,
+      max_tokens: 800,
+      system:
+        'Kamu PARSER PENGAJUAN DANA Solit 03. Pengguna mengajukan BEBERAPA dana sekaligus dalam satu pesan. ' +
+        'Ekstrak jadi array — HANYA balas JSON: {"items":[{"nominal":number,"kategori":string,"keperluan":string}]}. ' +
+        'Satu objek per pengajuan. kategori = label singkat (ATK, Bensin, Konsumsi, Service, dll). ' +
+        'keperluan = deskripsi tujuan singkat tapi jelas. nominal = Rupiah angka saja (tanpa titik). ' +
+        'Lewati item yang nominalnya tidak jelas. Jangan tambah penjelasan apa pun.',
+      messages: [{ role: "user", content: text }],
+    });
+    const first = resp.content.find((b: any) => b.type === "text") as any;
+    const t = first?.text ?? "";
+    const m = t.match(/\{[\s\S]*\}/);
+    if (!m) return [];
+    const j = JSON.parse(m[0]);
+    const arr = Array.isArray(j?.items) ? j.items : [];
+    const out: Array<{ nominal: number; kategori: string; keperluan: string }> = [];
+    for (const it of arr) {
+      const nominal =
+        typeof it?.nominal === "number" && it.nominal > 0 ? Math.round(it.nominal) : null;
+      const kategori =
+        typeof it?.kategori === "string" && it.kategori.trim() ? it.kategori.trim().slice(0, 50) : null;
+      const keperluan =
+        typeof it?.keperluan === "string" && it.keperluan.trim() ? it.keperluan.trim().slice(0, 300) : null;
+      if (nominal && kategori && keperluan) out.push({ nominal, kategori, keperluan });
+    }
+    return out.slice(0, 10); // cap 10 item per batch (cegah abuse/timeout)
+  } catch {
+    return [];
   }
 }
 
