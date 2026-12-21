@@ -280,11 +280,11 @@ function VideoNotePlayer({
   const remaining = Math.max(0, total - cur);
 
   return (
-    <div className="-mx-1 -mt-1 mb-1 flex items-center justify-center">
+    <div className="flex items-center justify-center">
       <button
         type="button"
         onClick={togglePlay}
-        className="relative block overflow-hidden bg-black"
+        className="relative block overflow-hidden bg-black shadow-[var(--sh-md)]"
         style={{
           width: 200,
           height: 200,

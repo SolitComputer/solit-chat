@@ -217,6 +217,13 @@ export default function MessageBubble({
     }
   }
 
+  // Video note = lingkaran telanjang ala WhatsApp: tanpa bubble (bg/padding/ring/corner).
+  // Timestamp + ticks dipindah ke BAWAH lingkaran (bukan di dalam kotak bubble).
+  const isVideoNote =
+    !msg.is_deleted &&
+    msg.attachment_type === "video_note" &&
+    !!msg.attachment_url;
+
   // Radius dinamis — pesan "nyambung" dari sender sama di-rapetin corner-nya
   // ala Telegram/iMessage: tail ada di pesan pertama, sisanya smooth.
   const cornerClass = mine
@@ -228,14 +235,16 @@ export default function MessageBubble({
       : "rounded-2xl rounded-tl-sm";
   // bubble-out = teal solid putih; bubble-in = putih + border halus.
   const toneClass = mine ? "bubble-out" : "bubble-in ring-1 ring-[color:var(--bubble-in-ring)]";
-  const bubbleClass = [
-    "relative max-w-[78%] md:max-w-[65%] px-2 py-1.5 text-[14px]",
-    cornerClass,
-    toneClass,
-    highlight ? "!ring-2 !ring-amber-400 !bg-amber-50/90 !text-slate-900" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const bubbleClass = isVideoNote
+    ? "relative max-w-[78%] md:max-w-[65%]"
+    : [
+        "relative max-w-[78%] md:max-w-[65%] px-2 py-1.5 text-[14px]",
+        cornerClass,
+        toneClass,
+        highlight ? "!ring-2 !ring-amber-400 !bg-amber-50/90 !text-slate-900" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
 
   const translateX = mine ? -dragX : dragX;
   const swipeIntent = dragX >= SWIPE_TRIGGER;
@@ -327,18 +336,20 @@ export default function MessageBubble({
               onJumpReply?.(replyTo.id);
             }}
             className={`w-full text-left mx-0 mb-1 rounded-md px-2 py-1.5 border-l-[3px] ${
-              mine
-                ? "bg-white/15 border-white/70"
-                : "bg-slate-50 border-[color:var(--brand-600)]"
+              isVideoNote
+                ? "bg-white/95 border-[color:var(--brand-600)] shadow-[var(--sh-xs)]"
+                : mine
+                  ? "bg-white/15 border-white/70"
+                  : "bg-slate-50 border-[color:var(--brand-600)]"
             }`}
           >
             <div
-              className={`text-[11px] font-semibold truncate ${mine ? "text-white/90" : ""}`}
-              style={mine ? undefined : { color: avatarColor(replyTo.sender_id) }}
+              className={`text-[11px] font-semibold truncate ${mine && !isVideoNote ? "text-white/90" : ""}`}
+              style={mine && !isVideoNote ? undefined : { color: avatarColor(replyTo.sender_id) }}
             >
               {replyTo.sender_name ?? (replyTo.sender_id ? "Pengguna" : "")}
             </div>
-            <div className={`text-[12px] truncate italic ${mine ? "text-white/80" : "text-slate-600"}`}>
+            <div className={`text-[12px] truncate italic ${mine && !isVideoNote ? "text-white/80" : "text-slate-600"}`}>
               {replyTo.is_deleted
                 ? "Pesan ini telah dihapus"
                 : (replyTo.content ||
@@ -394,15 +405,17 @@ export default function MessageBubble({
         )}
 
         <div
-          className={`flex items-center justify-end gap-1 pl-2 pr-1 pt-0.5 text-[10px] ${
-            mine ? "text-white/80" : "text-slate-500"
+          className={`flex items-center gap-1 text-[10px] ${
+            isVideoNote
+              ? `${mine ? "justify-end" : "justify-start"} pt-1 text-slate-600 [text-shadow:0_1px_1px_rgba(255,255,255,0.6)]`
+              : `justify-end pl-2 pr-1 pt-0.5 ${mine ? "text-white/80" : "text-slate-500"}`
           }`}
         >
           {msg.edited_at && !msg.is_deleted && (
             <span className="italic opacity-80">diedit</span>
           )}
           <span className="tabular-nums">{formatTime(msg.created_at)}</span>
-          {tickState && <Ticks state={tickState} inverted={mine} />}
+          {tickState && <Ticks state={tickState} inverted={!isVideoNote && mine} />}
         </div>
       </div>
     </div>
