@@ -54,6 +54,44 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [showProfile, setShowProfile] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
+  // BATCH 4a: presence lawan chat — fetch pas buka DM + poll ~30 detik.
+  // isOnline = (now - last_seen) ≤ 60s; selain itu pakai last_seen buat
+  // "terakhir dilihat" (PresenceLine yang handle format WIB).
+  const [otherLastSeen, setOtherLastSeen] = useState<string | null>(null);
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    async function fetchPresence() {
+      try {
+        const r = await fetch(`/api/presence?userIds=${encodeURIComponent(userId)}`, { credentials: "same-origin" });
+        const d = await r.json();
+        if (cancelled) return;
+        if (d?.success && d.presence) {
+          setOtherLastSeen(d.presence[userId] ?? null);
+        }
+      } catch {
+        /* jaringan mati — tunggu polling berikut */
+      }
+    }
+    fetchPresence();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") fetchPresence();
+    }, 30_000);
+    const onVis = () => { if (document.visibilityState === "visible") fetchPresence(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [userId]);
+
+  const otherOnline = useMemo(() => {
+    if (!otherLastSeen) return false;
+    const diff = Date.now() - new Date(otherLastSeen).getTime();
+    return diff >= 0 && diff <= 60_000;
+  }, [otherLastSeen]);
+
   // BATCH 2.3: tutup overlay (profil user, search, select mode, forward,
   // context menu) via back button Android — sebelum navigasi balik.
   useEffect(() => {
@@ -593,15 +631,16 @@ export default function DmRoom({ userId }: { userId: string }) {
                 name={other.name}
                 photoUrl={other.profile_photo_url ?? null}
                 size={40}
+                // BATCH 4a: titik hijau pas lawan online.
+                onlineDot={otherOnline}
               />
             ) : (
               <div className="w-10 h-10 rounded-full bg-slate-100" />
             )}
             <div className="flex-1 min-w-0">
               <div className="text-[15px] font-semibold text-slate-900 truncate">{other?.name ?? "..."}</div>
-              {/* BATCH 1: subtitle = presence (Online / Terakhir dilihat ...).
-                  Data asli nyusul; untuk sekarang fallback "baru saja". */}
-              <PresenceLine isOnline={null} lastSeenAt={null} />
+              {/* BATCH 4a: subtitle presence pakai data asli. */}
+              <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
             </div>
           </button>
           <button

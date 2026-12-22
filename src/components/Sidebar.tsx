@@ -62,6 +62,9 @@ export default function Sidebar() {
   const [miraLast, setMiraLast] = useState<{ text: string; time: string | null } | null>(null);
   // BATCH 1: pesan terakhir Melody — buat urut row Melody bareng chat lain.
   const [melodyLast, setMelodyLast] = useState<{ text: string; time: string | null } | null>(null);
+  // BATCH 4a: presence map (userId → last_seen ISO | null) untuk titik hijau
+  // di avatar DM. Hanya untuk type === "dm" & bukan AI.
+  const [presenceMap, setPresenceMap] = useState<Record<string, string | null>>({});
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -215,6 +218,54 @@ export default function Sidebar() {
       alive = false;
     };
   }, [me, pathname]);
+
+  // BATCH 4a: fetch presence batch untuk DM di daftar chat; poll tiap 30s.
+  // Kumpulin id user DM (type==="dm" & bukan AI) dari convs + archivedConvs.
+  // Satu request batch per putaran — hemat.
+  useEffect(() => {
+    const ids = Array.from(
+      new Set(
+        [...convs, ...archivedConvs]
+          .filter((c) => c.type === "dm" && !c.is_ai)
+          .map((c) => c.id)
+      )
+    );
+    if (ids.length === 0) {
+      setPresenceMap({});
+      return;
+    }
+    let cancelled = false;
+    async function fetchOnce() {
+      try {
+        const url = `/api/presence?userIds=${encodeURIComponent(ids.join(","))}`;
+        const r = await fetch(url, { credentials: "same-origin" });
+        const d = await r.json();
+        if (cancelled) return;
+        if (d?.success && d.presence) setPresenceMap(d.presence);
+      } catch {
+        /* jaringan mati — tenang, polling berikut coba lagi */
+      }
+    }
+    fetchOnce();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") fetchOnce();
+    }, 30_000);
+    const onVis = () => { if (document.visibilityState === "visible") fetchOnce(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [convs, archivedConvs]);
+
+  // Helper: userId ONLINE kalau (now - last_seen) ≤ 60 detik.
+  const isOnline = useCallback((userId: string): boolean => {
+    const ls = presenceMap[userId];
+    if (!ls) return false;
+    const diff = Date.now() - new Date(ls).getTime();
+    return diff >= 0 && diff <= 60_000;
+  }, [presenceMap]);
 
   // Draft ala WA — baca draft dari localStorage; refresh tiap draft berubah
   // (event dari Composer), pas balik ke tab, atau pas pindah halaman.
@@ -636,6 +687,8 @@ export default function Sidebar() {
               photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
               size={52}
               shape={c.type === "group" ? "square" : "circle"}
+              // BATCH 4a: titik hijau cuma di DM antar-karyawan (bukan grup/AI).
+              onlineDot={c.type === "dm" && !c.is_ai && isOnline(c.id)}
             />
           )}
           {!isAi && selected.has(`${c.type}:${c.id}`) && (
