@@ -227,13 +227,13 @@ export async function decidePengajuan(
   // hard rule 1 (> BATAS → eskalasi). splitCount tetap dihitung untuk konteks AI.
 
   // --- Hard rule 6: nominal jauh di atas kewajaran riwayat (median) → MERAH ---
-  if (median !== null && input.nominal > median * 3) {
+  if (median !== null && input.nominal > median * 3 && zona !== "merah") {
     alasan.push(
-      `Nominal (Rp ${input.nominal.toLocaleString("id-ID")}) >3× median riwayat kategori (Rp ${median.toLocaleString("id-ID")}).`
+      `Nominal (Rp ${input.nominal.toLocaleString("id-ID")}) >3× median riwayat kategori (Rp ${median.toLocaleString("id-ID")}) — di atas kewajaran, diteruskan ke Admin.`
     );
-    zona = "merah";
+    zona = "kuning"; // eskalasi, bukan tolak — biar manusia yang nilai
   }
-
+  
   // Catatan konteks (bukan hard rule): kalau pengajuan menyertakan bukti dan
   // nominalnya sudah dicocokkan ke bukti, tandai di alasan sebagai sinyal
   // positif. TIDAK mengubah zona/keputusan.
