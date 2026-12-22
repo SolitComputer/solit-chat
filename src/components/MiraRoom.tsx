@@ -323,9 +323,12 @@ export default function MiraRoom() {
   }
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
-    const list = e.target.files;
+    // Snapshot ke Array DULU, baru reset value. FileList itu "live" — begitu
+    // e.target.value = "" dijalankan, FileList ikut dikosongin. Kalau kita cuma
+    // simpan referensinya, list.length keburu jadi 0 dan addFiles gak jalan.
+    const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (list && list.length) addFiles(list);
+    if (files.length) addFiles(files);
   }
 
   // Drag & drop BANYAK file dari File Explorer ke area chat Mira.
