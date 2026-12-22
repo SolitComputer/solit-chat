@@ -14,6 +14,8 @@ import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfoPanel";
 import UserProfilePanel from "@/components/UserProfilePanel";
 import MessageInfoPanel from "@/components/MessageInfoPanel";
+import ChatThemePicker from "@/components/ChatThemePicker";
+import { getThemeId, getPreset, presetToStyle } from "@/lib/chatTheme";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { groupTopic, userTopic } from "@/lib/topics";
@@ -61,11 +63,26 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [atBottom, setAtBottom] = useState(true);
   const [dragOver, setDragOver] = useState(false);
 
+  // BATCH 3 #4: tema obrolan grup.
+  const [showThemePicker, setShowThemePicker] = useState(false);
+  const themeScope = `group:${groupId}`;
+  const [themeId, setThemeId] = useState<string>(() => getThemeId(themeScope));
+  useEffect(() => {
+    setThemeId(getThemeId(themeScope));
+    function onChange() {
+      setThemeId(getThemeId(themeScope));
+    }
+    window.addEventListener("chat-theme-change", onChange);
+    return () => window.removeEventListener("chat-theme-change", onChange);
+  }, [themeScope]);
+  const wpStyle = useMemo(() => presetToStyle(getPreset(themeId)), [themeId]);
+
   // BATCH 2.3: back button Android — tutup overlay yang lagi kebuka
   // sebelum navigasi balik ke daftar.
   useEffect(() => {
     function onBack(e: Event) {
       const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      if (showThemePicker) { setShowThemePicker(false); ev.detail.handled.v = true; return; }
       if (forwardPayload) { setForwardPayload(null); ev.detail.handled.v = true; return; }
       if (infoMsg) { setInfoMsg(null); ev.detail.handled.v = true; return; }
       if (ctxMenu) { setCtxMenu(null); ev.detail.handled.v = true; return; }
@@ -82,7 +99,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     }
     window.addEventListener("app:back", onBack);
     return () => window.removeEventListener("app:back", onBack);
-  }, [forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing]);
+  }, [forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -280,6 +297,10 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   }
 
   function headerMenuItems(): HeaderMenuItem[] {
+    // BATCH 3 #3: menu grup = Info Grup, Cari, Tema Obrolan, Bersihkan Obrolan,
+    // Keluar/Bubarkan. Pilih Pesan DIHAPUS (long-press tetap bisa select).
+    // Bersihkan Obrolan NON-danger (hitam/normal). Keluar/Bubarkan tetap merah
+    // karena destructive/irreversible (bubar = hapus grup).
     const isGroupOwner = group ? (group.created_by === me || group.my_role === "owner") : false;
     const items: HeaderMenuItem[] = [];
     if (canManage) {
@@ -306,17 +327,13 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       onClick: () => setSearchOpen(true),
     });
     items.push({
-      key: "select",
-      label: "Pilih Pesan",
-      onClick: () => {
-        setSelectMode(true);
-        setSelected({});
-      },
+      key: "theme",
+      label: "Tema Obrolan",
+      onClick: () => setShowThemePicker(true),
     });
     items.push({
       key: "clear",
       label: "Bersihkan Obrolan",
-      danger: true,
       onClick: doClearChat,
     });
     items.push({
@@ -842,6 +859,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         ref={scrollerRef}
         onScroll={handleScroll}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
+        style={wpStyle}
       >
         {loading && <MessageListSkeleton rows={6} />}
         {!loading && messages.length === 0 && (
@@ -1004,6 +1022,9 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           photoUrl={profileUser.photoUrl}
           onClose={() => setProfileUser(null)}
         />
+      )}
+      {showThemePicker && (
+        <ChatThemePicker scope={themeScope} onClose={() => setShowThemePicker(false)} />
       )}
     </div>
   );

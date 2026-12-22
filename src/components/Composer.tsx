@@ -7,6 +7,7 @@ import MediaPicker, { GifItem } from "@/components/MediaPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
 import CameraMessageRecorder from "@/components/CameraMessageRecorder";
+import MultiPhotoPreview, { MultiPhotoItem } from "@/components/MultiPhotoPreview";
 import MentionPicker, { MentionPick } from "@/components/MentionPicker";
 import type { GroupMember } from "@/components/GroupInfoPanel";
 import { formatBytes } from "@/lib/format";
@@ -78,6 +79,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [cameraOpen, setCameraOpen] = useState(false);
   const [showCrop, setShowCrop] = useState(false);
   const [showAnnotate, setShowAnnotate] = useState(false);
+  // BATCH 3 #5: buffer multi-foto (semua image, > 1 file sekaligus).
+  const [multiPhotos, setMultiPhotos] = useState<File[] | null>(null);
 
   // Mention @ picker — anchor = index karakter "@" di textarea.
   const [mentionAnchor, setMentionAnchor] = useState<number | null>(null);
@@ -157,13 +160,20 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     },
   }));
 
-  function pickFileAccept(accept: string, capture?: "environment" | "user") {
+  function pickFileAccept(
+    accept: string,
+    capture?: "environment" | "user",
+    multiple?: boolean
+  ) {
     const input = capture ? captureRef.current : fileRef.current;
     if (!input) return;
     input.accept = accept;
     if (capture && input === captureRef.current) {
       input.setAttribute("capture", capture);
     }
+    // BATCH 3 #5: Foto & Video pakai multiple. Kamera & Dokumen single file.
+    if (multiple) input.setAttribute("multiple", "");
+    else input.removeAttribute("multiple");
     input.value = "";
     input.click();
   }
@@ -201,9 +211,16 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   }
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0] ?? null;
-    if (!f) return;
-    acceptFile(f);
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    // BATCH 3 #5: kalau >1 file & SEMUANYA foto → buka multi-photo preview.
+    // 1 file / ada non-foto → perilaku lama (single preview di composer).
+    const allImages = files.every((f) => f.type.startsWith("image/"));
+    if (files.length > 1 && allImages) {
+      setMultiPhotos(files);
+      return;
+    }
+    acceptFile(files[0]);
   }
 
   function clearFile() {
@@ -634,7 +651,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             </button>
             {showAttach && (
               <AttachPopup
-                onPickFile={(accept, cap) => pickFileAccept(accept, cap)}
+                onPickFile={(accept, cap, mult) => pickFileAccept(accept, cap, mult)}
                 onPickPoll={() => setShowPoll(true)}
                 onClose={() => setShowAttach(false)}
               />
@@ -817,6 +834,32 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           src={previewUrl}
           onCancel={() => setShowAnnotate(false)}
           onDone={onAnnotated}
+        />
+      )}
+      {/* BATCH 3 #5: overlay kirim banyak foto sekaligus. */}
+      {multiPhotos && (
+        <MultiPhotoPreview
+          initialFiles={multiPhotos}
+          onClose={() => setMultiPhotos(null)}
+          onSendAll={async (items: MultiPhotoItem[]) => {
+            // Kirim satu-per-satu berurutan supaya urutan di chat terjaga.
+            for (const it of items) {
+              const fd = new FormData();
+              fd.append("file", it.file);
+              const r = await fetch("/api/upload", { method: "POST", body: fd });
+              const d = await r.json();
+              if (!d.success) {
+                throw new Error(d.message || "Upload gagal");
+              }
+              const attachment: OutgoingAttachment = {
+                url: d.path,
+                type: "image",
+                name: d.name,
+                size: d.size,
+              };
+              await onSend(it.caption.trim(), attachment, null);
+            }
+          }}
         />
       )}
     </div>

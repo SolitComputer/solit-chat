@@ -9,10 +9,10 @@ import { userTopic } from "@/lib/topics";
 import { acquireTopic } from "@/lib/realtimeManager";
 import { formatConvTime } from "@/lib/format";
 import NewChatModal from "@/components/NewChatModal";
-import NewGroupModal from "@/components/NewGroupModal";
 import NotifSoundModal from "@/components/NotifSoundModal";
 import EmptyState from "@/components/EmptyState";
 import FontSizeSetting from "@/components/FontSizeSetting";
+import AvatarPopup from "@/components/AvatarPopup";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
@@ -49,7 +49,6 @@ export default function Sidebar() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [showNewChat, setShowNewChat] = useState(false);
-  const [showNewGroup, setShowNewGroup] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [showProfile, setShowProfile] = useState(false); // desktop-only overlay
@@ -65,6 +64,8 @@ export default function Sidebar() {
   // BATCH 4a: presence map (userId → last_seen ISO | null) untuk titik hijau
   // di avatar DM. Hanya untuk type === "dm" & bukan AI.
   const [presenceMap, setPresenceMap] = useState<Record<string, string | null>>({});
+  // BATCH 3 #2: popup foto profil dari tap avatar row daftar chat (DM only).
+  const [avatarPopupConv, setAvatarPopupConv] = useState<Conv | null>(null);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -132,7 +133,6 @@ export default function Sidebar() {
       if (fabOpen) { setFabOpen(false); ev.detail.handled.v = true; return; }
       if (rowMenu) { setRowMenu(null); ev.detail.handled.v = true; return; }
       if (showNewChat) { setShowNewChat(false); ev.detail.handled.v = true; return; }
-      if (showNewGroup) { setShowNewGroup(false); ev.detail.handled.v = true; return; }
       if (showNotifSound) { setShowNotifSound(false); ev.detail.handled.v = true; return; }
       if (menuOpen) { setMenuOpen(false); ev.detail.handled.v = true; return; }
       if (showProfile) { setShowProfile(false); ev.detail.handled.v = true; return; } // desktop overlay
@@ -151,7 +151,7 @@ export default function Sidebar() {
       window.removeEventListener("app:back", onBack);
       window.removeEventListener("app:back-root", onBackRoot);
     };
-  }, [fabOpen, rowMenu, showNewChat, showNewGroup, showNotifSound, menuOpen, showProfile, selected.size, activeTab]);
+  }, [fabOpen, rowMenu, showNewChat, showNotifSound, menuOpen, showProfile, selected.size, activeTab]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -680,6 +680,28 @@ export default function Sidebar() {
                 <circle cx="18" cy="16" r="3" />
               </svg>
             </span>
+          ) : c.type === "dm" && !c.is_ai ? (
+            // BATCH 3 #2: tap avatar DM → popup foto profil (bukan buka chat).
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (selectMode) return;
+                setAvatarPopupConv(c);
+              }}
+              className="shrink-0 rounded-full"
+              aria-label="Lihat foto profil"
+              title="Lihat foto profil"
+            >
+              <Avatar
+                id={c.id}
+                name={c.name}
+                photoUrl={c.profile_photo_url ?? null}
+                size={52}
+                onlineDot={isOnline(c.id)}
+              />
+            </button>
           ) : (
             <Avatar
               id={c.type === "dm" ? c.id : `group:${c.id}`}
@@ -687,8 +709,6 @@ export default function Sidebar() {
               photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
               size={52}
               shape={c.type === "group" ? "square" : "circle"}
-              // BATCH 4a: titik hijau cuma di DM antar-karyawan (bukan grup/AI).
-              onlineDot={c.type === "dm" && !c.is_ai && isOnline(c.id)}
             />
           )}
           {!isAi && selected.has(`${c.type}:${c.id}`) && (
@@ -1123,7 +1143,7 @@ export default function Sidebar() {
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      setShowNewGroup(true);
+                      router.push("/groups/new");
                     }}
                     className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
                   >
@@ -1397,12 +1417,12 @@ export default function Sidebar() {
                   </svg>
                 </span>
               </button>
-              {/* Grup Baru */}
+              {/* Grup Baru — BATCH 3 #1: navigate ke halaman penuh, bukan modal */}
               <button
                 type="button"
                 onClick={() => {
                   setFabOpen(false);
-                  setShowNewGroup(true);
+                  router.push("/groups/new");
                 }}
                 className="flex items-center gap-2 active:scale-95 transition"
               >
@@ -1552,19 +1572,33 @@ export default function Sidebar() {
           }}
         />
       )}
-      {showNewGroup && (
-        <NewGroupModal
-          onClose={() => setShowNewGroup(false)}
-          onCreated={(gid) => {
-            setShowNewGroup(false);
-            load();
-            router.push(`/group/${gid}`);
-          }}
-        />
-      )}
 
       {showNotifSound && (
         <NotifSoundModal onClose={() => setShowNotifSound(false)} />
+      )}
+
+      {/* BATCH 3 #2: popup foto profil dari row daftar chat. */}
+      {avatarPopupConv && (
+        <AvatarPopup
+          user={{
+            id: avatarPopupConv.id,
+            name: avatarPopupConv.name,
+            role: null,
+            profile_photo_url: avatarPopupConv.profile_photo_url ?? null,
+          }}
+          onClose={() => setAvatarPopupConv(null)}
+          onChat={() => {
+            const uid = avatarPopupConv.id;
+            setAvatarPopupConv(null);
+            router.push(`/dm/${uid}`);
+          }}
+          onInfo={() => {
+            const uid = avatarPopupConv.id;
+            setAvatarPopupConv(null);
+            // Buka DM + buka profil panel via query param — DmRoom bisa deteksi.
+            router.push(`/dm/${uid}?openProfile=1`);
+          }}
+        />
       )}
 
       {/* BATCH 2.1: overlay Profil mobile DIHAPUS. Profil sekarang panel

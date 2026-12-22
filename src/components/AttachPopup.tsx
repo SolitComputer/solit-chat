@@ -2,7 +2,12 @@
 import { useEffect, useRef } from "react";
 
 type Props = {
-  onPickFile: (accept: string, capture?: "environment" | "user") => void;
+  // BATCH 3 #5: tambah flag `multiple` untuk "Foto & Video" (bisa pilih banyak).
+  onPickFile: (
+    accept: string,
+    capture?: "environment" | "user",
+    multiple?: boolean
+  ) => void;
   onPickPoll: () => void;
   onClose: () => void;
 };
@@ -15,6 +20,7 @@ type Item = {
   color: string;
   icon: React.ReactNode;
   action: "file" | "poll";
+  multiple?: boolean;
 };
 
 const ITEMS: Item[] = [
@@ -37,6 +43,7 @@ const ITEMS: Item[] = [
     accept: "image/*,video/*",
     color: "#ec4899",
     action: "file",
+    multiple: true,
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
@@ -95,7 +102,7 @@ export default function AttachPopup({ onPickFile, onPickPoll, onClose }: Props) 
             type="button"
             onClick={() => {
               if (it.action === "poll") onPickPoll();
-              else onPickFile(it.accept ?? "*/*", it.capture);
+              else onPickFile(it.accept ?? "*/*", it.capture, it.multiple);
               onClose();
             }}
             className="w-full flex items-center gap-3 px-2 py-2 rounded-lg hover:bg-slate-100 text-left"

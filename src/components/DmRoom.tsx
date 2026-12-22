@@ -12,6 +12,10 @@ import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import UserProfilePanel from "@/components/UserProfilePanel";
+import AvatarPopup from "@/components/AvatarPopup";
+import ChatThemePicker from "@/components/ChatThemePicker";
+import { getThemeId, getPreset, presetToStyle } from "@/lib/chatTheme";
+import { useSearchParams } from "next/navigation";
 import PresenceLine from "@/components/PresenceLine";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
@@ -52,6 +56,29 @@ export default function DmRoom({ userId }: { userId: string }) {
 
   const [atBottom, setAtBottom] = useState(true);
   const [showProfile, setShowProfile] = useState(false);
+  // BATCH 3 #2: popup foto profil (tap avatar).
+  const [showAvatarPopup, setShowAvatarPopup] = useState(false);
+  // BATCH 3 #4: tema obrolan (wallpaper) — scope "dm:<uid>".
+  const [showThemePicker, setShowThemePicker] = useState(false);
+  const themeScope = `dm:${userId}`;
+  const [themeId, setThemeId] = useState<string>(() => getThemeId(themeScope));
+  useEffect(() => {
+    setThemeId(getThemeId(themeScope));
+    function onChange() {
+      setThemeId(getThemeId(themeScope));
+    }
+    window.addEventListener("chat-theme-change", onChange);
+    return () => window.removeEventListener("chat-theme-change", onChange);
+  }, [themeScope]);
+  const wpStyle = useMemo(() => presetToStyle(getPreset(themeId)), [themeId]);
+
+  // Dari Sidebar avatar popup → /dm/<uid>?openProfile=1 → buka UserProfilePanel.
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    if (searchParams?.get("openProfile") === "1" && other) {
+      setShowProfile(true);
+    }
+  }, [searchParams, other]);
   const [dragOver, setDragOver] = useState(false);
 
   // BATCH 4a: presence lawan chat — fetch pas buka DM + poll ~30 detik.
@@ -97,6 +124,7 @@ export default function DmRoom({ userId }: { userId: string }) {
   useEffect(() => {
     function onBack(e: Event) {
       const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      if (showThemePicker) { setShowThemePicker(false); ev.detail.handled.v = true; return; }
       if (forwardPayload) { setForwardPayload(null); ev.detail.handled.v = true; return; }
       if (ctxMenu) { setCtxMenu(null); ev.detail.handled.v = true; return; }
       if (showProfile) { setShowProfile(false); ev.detail.handled.v = true; return; }
@@ -112,7 +140,7 @@ export default function DmRoom({ userId }: { userId: string }) {
     }
     window.addEventListener("app:back", onBack);
     return () => window.removeEventListener("app:back", onBack);
-  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing]);
+  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -409,24 +437,29 @@ export default function DmRoom({ userId }: { userId: string }) {
   }
 
   function headerMenuItems(): HeaderMenuItem[] {
+    // BATCH 3 #3: menu DM = Lihat Kontak, Cari, Tema Obrolan, Bersihkan Obrolan.
+    // Pilih Pesan DIHAPUS (long-press pesan tetap bisa select). Bersihkan NON-danger.
     return [
+      {
+        key: "contact",
+        label: "Lihat Kontak",
+        onClick: () => {
+          if (other) setShowProfile(true);
+        },
+      },
       {
         key: "search",
         label: "Cari",
         onClick: () => setSearchOpen(true),
       },
       {
-        key: "select",
-        label: "Pilih Pesan",
-        onClick: () => {
-          setSelectMode(true);
-          setSelected({});
-        },
+        key: "theme",
+        label: "Tema Obrolan",
+        onClick: () => setShowThemePicker(true),
       },
       {
         key: "clear",
         label: "Bersihkan Obrolan",
-        danger: true,
         onClick: doClearChat,
       },
     ];
@@ -620,29 +653,39 @@ export default function DmRoom({ userId }: { userId: string }) {
               <polyline points="15 18 9 12 15 6" />
             </svg>
           </Link>
-          <button
-            type="button"
-            onClick={() => other && setShowProfile(true)}
-            className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-90"
-          >
+          {/* BATCH 3 #2: Avatar foto profil tap → POPUP (foto zoom + 2 ikon).
+              Nama/info area tap → buka profil penuh (perilaku lama). */}
+          <div className="flex items-center gap-3 flex-1 min-w-0">
             {other ? (
-              <Avatar
-                id={other.id}
-                name={other.name}
-                photoUrl={other.profile_photo_url ?? null}
-                size={40}
-                // BATCH 4a: titik hijau pas lawan online.
-                onlineDot={otherOnline}
-              />
+              <button
+                type="button"
+                onClick={() => setShowAvatarPopup(true)}
+                className="shrink-0 rounded-full hover:opacity-90 active:scale-95 transition"
+                aria-label="Lihat foto profil"
+                title="Lihat foto profil"
+              >
+                <Avatar
+                  id={other.id}
+                  name={other.name}
+                  photoUrl={other.profile_photo_url ?? null}
+                  size={40}
+                  // BATCH 4a: titik hijau pas lawan online.
+                  onlineDot={otherOnline}
+                />
+              </button>
             ) : (
-              <div className="w-10 h-10 rounded-full bg-slate-100" />
+              <div className="w-10 h-10 rounded-full bg-slate-100 shrink-0" />
             )}
-            <div className="flex-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => other && setShowProfile(true)}
+              className="flex-1 min-w-0 text-left hover:opacity-90"
+            >
               <div className="text-[15px] font-semibold text-slate-900 truncate">{other?.name ?? "..."}</div>
               {/* BATCH 4a: subtitle presence pakai data asli. */}
               <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
-            </div>
-          </button>
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
@@ -715,11 +758,12 @@ export default function DmRoom({ userId }: { userId: string }) {
         </div>
       )}
 
-      {/* Messages */}
+      {/* Messages — BATCH 3 #4: wallpaper dari preset tema. */}
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
+        style={wpStyle}
       >
         {loading && <MessageListSkeleton rows={6} />}
         {!loading && messages.length === 0 && (
@@ -839,6 +883,23 @@ export default function DmRoom({ userId }: { userId: string }) {
           role={other.role}
           photoUrl={other.profile_photo_url ?? null}
           onClose={() => setShowProfile(false)}
+        />
+      )}
+      {showThemePicker && (
+        <ChatThemePicker scope={themeScope} onClose={() => setShowThemePicker(false)} />
+      )}
+      {showAvatarPopup && other && (
+        <AvatarPopup
+          user={{
+            id: other.id,
+            name: other.name,
+            role: other.role,
+            profile_photo_url: other.profile_photo_url ?? null,
+          }}
+          onClose={() => setShowAvatarPopup(false)}
+          // Tap "Chat" di popup = sudah di DM-nya → tutup aja.
+          onChat={() => { /* already in this DM */ }}
+          onInfo={() => setShowProfile(true)}
         />
       )}
     </div>
