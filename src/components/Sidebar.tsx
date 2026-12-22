@@ -52,8 +52,12 @@ export default function Sidebar() {
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
-  const [showProfile, setShowProfile] = useState(false);
-   const [showNotifSound, setShowNotifSound] = useState(false);
+  const [showProfile, setShowProfile] = useState(false); // desktop-only overlay
+  const [showNotifSound, setShowNotifSound] = useState(false);
+  // BATCH 2.1: pager mobile sekarang 4 panel (Chat/Grup/Arsip/Profil).
+  // activeTab = index 0..3, dipakai cuma di mobile. Desktop tetap pakai
+  // viewArchived + filter + showProfile (overlay slide-right lama).
+  const [activeTab, setActiveTab] = useState<0 | 1 | 2 | 3>(0);
   // Pesan terakhir Mira buat preview di baris daftar chat (ganti teks statis).
   const [miraLast, setMiraLast] = useState<{ text: string; time: string | null } | null>(null);
   // BATCH 1: pesan terakhir Melody — buat urut row Melody bareng chat lain.
@@ -70,15 +74,20 @@ export default function Sidebar() {
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didSwipe = useRef(false);
 
-  // ===== Pager geser ala WA (mobile) =====
+  // ===== Pager geser ala WA (mobile) — BATCH 2.1: 4 panel =====
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<{ x: number; y: number; decided: null | "h" | "v"; width: number; lastDx: number } | null>(null);
+  // Tambah lastT + lastXRaw untuk hitung flick velocity (BATCH 2.2).
+  const dragRef = useRef<{
+    x: number; y: number;
+    decided: null | "h" | "v";
+    width: number;
+    lastDx: number;
+    lastT: number;
+    lastXRaw: number;
+    velocity: number; // px/ms, tanda ikut arah (- = ke kiri)
+  } | null>(null);
   const [dragX, setDragX] = useState(0);      // geseran jari (px) saat ditarik
   const [dragging, setDragging] = useState(false); // true = lagi ditarik (matikan transition)
-  // Overlay Profil ikut jari (ala WA) — nempel sama Arsip pas transisi
-  const profileStart = useRef<{ x: number; y: number; decided: null | "h" | "v"; lastDx: number } | null>(null);
-  const [profileDragX, setProfileDragX] = useState(0);        // geseran overlay Profil (px); 0 = posisi diam
-  const [profileDragging, setProfileDragging] = useState(false);
 
   // Load dua-duanya sekaligus: non-arsip + arsip (biar pager mulus & nggak nge-flash)
   const load = useCallback(async () => {
@@ -110,6 +119,36 @@ export default function Sidebar() {
   useEffect(() => {
     load();
   }, [load, pathname]);
+
+  // BATCH 2.3: back button handling.
+  // app:back → tutup overlay yang lagi kebuka (prioritas tinggi ke rendah).
+  // app:back-root → pindah ke tab Chat (activeTab 0) kalau belum di situ.
+  useEffect(() => {
+    function onBack(e: Event) {
+      const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      if (fabOpen) { setFabOpen(false); ev.detail.handled.v = true; return; }
+      if (rowMenu) { setRowMenu(null); ev.detail.handled.v = true; return; }
+      if (showNewChat) { setShowNewChat(false); ev.detail.handled.v = true; return; }
+      if (showNewGroup) { setShowNewGroup(false); ev.detail.handled.v = true; return; }
+      if (showNotifSound) { setShowNotifSound(false); ev.detail.handled.v = true; return; }
+      if (menuOpen) { setMenuOpen(false); ev.detail.handled.v = true; return; }
+      if (showProfile) { setShowProfile(false); ev.detail.handled.v = true; return; } // desktop overlay
+      if (selected.size > 0) { clearSelection(); ev.detail.handled.v = true; return; }
+    }
+    function onBackRoot(e: Event) {
+      const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      if (activeTab !== 0) {
+        goToTab(0);
+        ev.detail.handled.v = true;
+      }
+    }
+    window.addEventListener("app:back", onBack);
+    window.addEventListener("app:back-root", onBackRoot);
+    return () => {
+      window.removeEventListener("app:back", onBack);
+      window.removeEventListener("app:back-root", onBackRoot);
+    };
+  }, [fabOpen, rowMenu, showNewChat, showNewGroup, showNotifSound, menuOpen, showProfile, selected.size, activeTab]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -413,34 +452,38 @@ export default function Sidebar() {
     { key: "unread", label: "Belum Dibaca", count: unreadChats },
   ];
 
-  // Posisi tab aktif buat indikator meluncur di bottom nav (0=Chat, 1=Grup, 2=Arsip)
-  const bottomNavIndex = viewArchived ? 2 : filter === "group" ? 1 : 0;
+  // Posisi tab aktif buat indikator bottom nav. Di mobile pakai activeTab,
+  // di desktop (nggak ada bottom nav) pakai viewArchived/filter.
+  const bottomNavIndex = activeTab;
 
-  // Pindah tab via index (dipakai bottom nav + geser). 3 = Profil (Anda)
+  // Pindah tab via index (dipakai bottom nav + geser pager). 0..3.
+  // BATCH 2.1: Profil (3) sekarang panel biasa di pager, BUKAN overlay.
   function goToTab(i: number) {
     if (i < 0 || i > 3) return;
-    if (i === 3) {
-      setShowProfile(true);
-      return;
-    }
-    setShowProfile(false); // tutup profil kalau pindah ke tab daftar
+    setActiveTab(i as 0 | 1 | 2 | 3);
+    // Sync filter/viewArchived buat label/skeleton di dalam panel (dipakai
+    // juga sama desktop).
     if (i === 2) {
       setViewArchived(true);
-    } else {
+    } else if (i !== 3) {
       setViewArchived(false);
       setFilter(i === 1 ? "group" : "all");
     }
   }
 
   // ===== Geser interaktif ala WA: konten ikut jari + snap (mobile) =====
+  // BATCH 2.2: threshold dinaikin + flick velocity biar nggak sensitif.
   function onPagerTouchStart(e: React.TouchEvent) {
     didSwipe.current = false;
     if (selectMode) { dragRef.current = null; return; } // jangan geser pas lagi milih
     const t = e.touches[0];
     const w = trackRef.current
-      ? trackRef.current.offsetWidth / 3
+      ? trackRef.current.offsetWidth / 4 // 4 panel sekarang
       : (typeof window !== "undefined" ? window.innerWidth : 360);
-    dragRef.current = { x: t.clientX, y: t.clientY, decided: null, width: w, lastDx: 0 };
+    dragRef.current = {
+      x: t.clientX, y: t.clientY, decided: null, width: w, lastDx: 0,
+      lastT: performance.now(), lastXRaw: t.clientX, velocity: 0,
+    };
   }
   function onPagerTouchMove(e: React.TouchEvent) {
     const s = dragRef.current;
@@ -450,24 +493,25 @@ export default function Sidebar() {
     const dy = t.clientY - s.y;
     // Tentukan arah gestur sekali: horizontal (geser tab) vs vertikal (scroll list)
     if (s.decided === null) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      s.decided = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; // dead-zone agak gede biar scroll vertikal lebih dominan
+      s.decided = Math.abs(dx) > Math.abs(dy) * 1.2 ? "h" : "v";
       if (s.decided === "h") setDragging(true);
     }
     if (s.decided !== "h") return; // biarin scroll vertikal jalan (touch-action: pan-y)
-    s.lastDx = dx; // geseran jari mentah → dipakai buat keputusan pindah tab
-    // Arsip (index 2) geser kiri → transisi ke Profil:
-    // Arsip ikut geser keluar ke kiri + overlay Profil masuk dari kanan BARENGAN (seam-nya ketemu → mulus kayak pager biasa)
-    if (bottomNavIndex === 2 && dx < 0) {
-      const d = Math.max(dx, -s.width); // jangan lewat 1 layar
-      setProfileDragging(true);
-      setProfileDragX(d); // geserin overlay Profil masuk
-      setDragX(d);        // geserin track Arsip keluar (nempel sama Profil)
-      return;
-    }
+    // Hitung velocity instan buat flick detection — pakai EMA biar nggak jittery.
+    const now = performance.now();
+    const dt = Math.max(1, now - s.lastT);
+    const instV = (t.clientX - s.lastXRaw) / dt; // px per ms
+    s.velocity = s.velocity * 0.6 + instV * 0.4;  // EMA
+    s.lastT = now;
+    s.lastXRaw = t.clientX;
+    s.lastDx = dx;
+
     let d = dx;
-    // Efek "karet" di ujung kiri: index 0 geser-kanan (nggak ada tab sebelum) — cuma visual
-    if (bottomNavIndex === 0 && d > 0) d = d / 3;
+    // Efek "karet" di ujung: mentok di panel pertama (0) geser kanan atau
+    // panel terakhir (3) geser kiri — cuma visual.
+    if (activeTab === 0 && d > 0) d = d / 3;
+    if (activeTab === 3 && d < 0) d = d / 3;
     setDragX(d);
   }
   function onPagerTouchEnd() {
@@ -475,19 +519,24 @@ export default function Sidebar() {
     dragRef.current = null;
     setDragging(false);
     setDragX(0);
-    setProfileDragging(false);
-    setProfileDragX(0);
     if (!s || s.decided !== "h") return;
-    const threshold = Math.max(48, s.width * 0.22); // lewat ~22% lebar layar → pindah tab
-    if (s.lastDx <= -threshold) {
-      // geser kiri: Chat → Grup → Arsip → Profil (index 2 + 1 = 3 → goToTab buka Profil)
-      didSwipe.current = true;
-      goToTab(bottomNavIndex + 1);
-    } else if (s.lastDx >= threshold && bottomNavIndex > 0) {
-      didSwipe.current = true;
-      goToTab(bottomNavIndex - 1);
+
+    // BATCH 2.2: threshold lebih panjang (~38%) ATAU flick velocity.
+    const distThreshold = Math.max(100, s.width * 0.38);
+    const vFlick = 0.55; // px/ms — kalau |v| lewat ini, pindah meski jarak pendek
+    const passedDist = Math.abs(s.lastDx) >= distThreshold;
+    const passedFlick = Math.abs(s.velocity) >= vFlick && Math.sign(s.velocity) === Math.sign(s.lastDx || s.velocity);
+
+    if (passedDist || passedFlick) {
+      const dir = (s.lastDx || s.velocity) < 0 ? 1 : -1; // kiri→next, kanan→prev
+      const next = activeTab + dir;
+      if (next >= 0 && next <= 3) {
+        didSwipe.current = true;
+        goToTab(next);
+        return;
+      }
     }
-    // kalau nggak lewat threshold → dragX & profileDragX balik 0 (transition snap-back jalan)
+    // Kalau nggak lewat threshold → snap balik (dragX = 0, transition jalan).
   }
   function onPagerClickCapture(e: React.MouseEvent) {
     // Buang klik sisa setelah geser (biar nggak kebuka chat yang kegeser)
@@ -495,40 +544,6 @@ export default function Sidebar() {
       e.preventDefault();
       e.stopPropagation();
       didSwipe.current = false;
-    }
-  }
-
-  // ===== Geser overlay Profil ikut jari (geser kanan buat tutup) =====
-  function onProfileTouchStart(e: React.TouchEvent) {
-    const t = e.touches[0];
-    profileStart.current = { x: t.clientX, y: t.clientY, decided: null, lastDx: 0 };
-  }
-  function onProfileTouchMove(e: React.TouchEvent) {
-    const s = profileStart.current;
-    if (!s) return;
-    const t = e.touches[0];
-    const dx = t.clientX - s.x;
-    const dy = t.clientY - s.y;
-    if (s.decided === null) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      s.decided = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
-      if (s.decided === "h") setProfileDragging(true);
-    }
-    if (s.decided !== "h") return; // vertikal → biarin scroll (touch-action: pan-y)
-    s.lastDx = dx;
-    let d = dx;
-    if (d < 0) d = d / 3; // geser kiri mentok (Profil udah penuh) → karet
-    setProfileDragX(d);   // geser kanan → overlay ikut jari keluar ke kanan
-  }
-  function onProfileTouchEnd() {
-    const s = profileStart.current;
-    profileStart.current = null;
-    setProfileDragging(false);
-    setProfileDragX(0);
-    if (!s || s.decided !== "h") return;
-    const w = typeof window !== "undefined" ? window.innerWidth : 360;
-    if (s.lastDx >= Math.max(48, w * 0.22)) {
-      setShowProfile(false); // geser kanan cukup jauh → tutup Profil (balik ke Arsip)
     }
   }
 
@@ -804,12 +819,12 @@ export default function Sidebar() {
           onClick={() => goToTab(0)}
           className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
         >
-          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${!showProfile && bottomNavIndex === 0 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
+          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 0 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
             </svg>
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${!showProfile && bottomNavIndex === 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Chat</span>
+          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Chat</span>
         </button>
 
         {/* Grup */}
@@ -818,7 +833,7 @@ export default function Sidebar() {
           onClick={() => goToTab(1)}
           className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
         >
-          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${!showProfile && bottomNavIndex === 1 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
+          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 1 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
               <circle cx="9" cy="7" r="4" />
@@ -826,7 +841,7 @@ export default function Sidebar() {
               <path d="M16 3.13a4 4 0 010 7.75" />
             </svg>
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${!showProfile && bottomNavIndex === 1 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Grup</span>
+          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 1 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Grup</span>
         </button>
 
         {/* Arsip */}
@@ -835,7 +850,7 @@ export default function Sidebar() {
           onClick={() => goToTab(2)}
           className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
         >
-          <span className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${!showProfile && bottomNavIndex === 2 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
+          <span className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 2 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="21 8 21 21 3 21 3 8" />
               <rect x="1" y="3" width="22" height="5" />
@@ -847,7 +862,7 @@ export default function Sidebar() {
               </span>
             )}
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${!showProfile && bottomNavIndex === 2 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Arsip</span>
+          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 2 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Arsip</span>
         </button>
 
         {/* Anda */}
@@ -856,8 +871,8 @@ export default function Sidebar() {
           onClick={() => goToTab(3)}
           className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
         >
-          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${showProfile ? "bg-[color:var(--brand-50)]" : ""}`}>
-            <span className={`rounded-full transition-all ${showProfile ? "ring-2 ring-[color:var(--brand-600)]" : ""}`}>
+          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 3 ? "bg-[color:var(--brand-50)]" : ""}`}>
+            <span className={`rounded-full transition-all ${activeTab === 3 ? "ring-2 ring-[color:var(--brand-600)]" : ""}`}>
               {me ? (
                 <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={24} />
               ) : (
@@ -865,27 +880,19 @@ export default function Sidebar() {
               )}
             </span>
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${showProfile ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Anda</span>
+          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 3 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Anda</span>
         </button>
       </div>
     </div>
   );
 
-  // Transform track pager: geser ke index aktif + geseran jari (dragX)
+  // Transform track pager: geser ke index aktif + geseran jari (dragX).
+  // BATCH 2.1: 4 panel sekarang (Chat/Grup/Arsip/Profil).
   const trackStyle: React.CSSProperties = {
-    width: "300%",
+    width: "400%",
     touchAction: "pan-y", // horizontal = kita handle (geser tab), vertical = scroll list
-    transform: `translateX(calc(${(-bottomNavIndex * 100) / 3}% + ${dragX}px))`,
+    transform: `translateX(calc(${(-activeTab * 100) / 4}% + ${dragX}px))`,
     transition: dragging ? "none" : "transform 280ms cubic-bezier(0.22, 0.61, 0.36, 1)",
-  };
-
-  // Overlay Profil: 0% = penuh di layar, 100% = keluar ke kanan. profileDragX = geseran jari.
-  const profileStyle: React.CSSProperties = {
-    touchAction: "pan-y",
-    transform: `translateX(calc(${showProfile ? 0 : 100}% + ${profileDragX}px))`,
-    transition: profileDragging ? "none" : "transform 280ms cubic-bezier(0.22, 0.61, 0.36, 1)",
-    pointerEvents: showProfile ? "auto" : "none", // pas ketutup, nggak nahan sentuhan
-    willChange: "transform",
   };
 
   return (
@@ -1138,7 +1145,8 @@ export default function Sidebar() {
           </div>
         )}
 
-        {/* ===== LIST — MOBILE: pager geser ala WA (3 panel) ===== */}
+        {/* ===== LIST — MOBILE: pager geser ala WA (4 panel) =====
+            BATCH 2.1: Profil sekarang panel ke-4, BUKAN overlay baru. */}
         <div className="md:hidden flex-1 min-h-0 overflow-hidden relative">
           <div
             ref={trackRef}
@@ -1151,18 +1159,92 @@ export default function Sidebar() {
             onClickCapture={onPagerClickCapture}
           >
             {/* Panel 0 — Chat */}
-            <section className="w-1/3 h-full overflow-y-auto overflow-x-hidden bg-white">
+            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-white">
               {renderPinned(false, true)}
               {renderRows(panelChat, "chat")}
             </section>
             {/* Panel 1 — Grup */}
-            <section className="w-1/3 h-full overflow-y-auto overflow-x-hidden bg-white">
+            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-white">
               {renderPinned(false, false)}
               {renderRows(panelGroup, "group")}
             </section>
             {/* Panel 2 — Arsip */}
-            <section className="w-1/3 h-full overflow-y-auto overflow-x-hidden bg-white">
+            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-white">
               {renderRows(panelArchived, "archived")}
+            </section>
+            {/* Panel 3 — Profil (Anda) — BATCH 2.1 */}
+            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
+              {/* Hero gradient + avatar + nama + jabatan */}
+              <div className="relative shrink-0 bg-gradient-to-br from-[#0e7490] via-[#0891b2] to-[#06b6d4] px-2 pt-5 pb-10">
+                <div className="px-3 text-lg font-semibold text-white">Profil</div>
+                <div className="flex flex-col items-center mt-3">
+                  <div className="rounded-full ring-4 ring-white/30 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
+                    {me ? (
+                      <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={112} />
+                    ) : (
+                      <div className="w-[112px] h-[112px] rounded-full bg-white/20" />
+                    )}
+                  </div>
+                  <div className="mt-3 text-xl font-bold text-white text-center px-6">{me?.name ?? "..."}</div>
+                  {me?.role && (
+                    <span className="mt-1.5 text-[11px] font-semibold text-white bg-white/20 px-3 py-0.5 rounded-full backdrop-blur-sm">
+                      {me.role}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="-mt-5 rounded-t-3xl bg-slate-50 relative z-10 shadow-[0_-8px_24px_rgba(15,23,42,0.06)]">
+                <div className="p-4 space-y-3">
+                  {/* Kartu info */}
+                  <div className="bg-white rounded-2xl ring-1 ring-black/[0.04] shadow-[var(--sh-xs)] overflow-hidden">
+                    {/* Nama */}
+                    <div className="flex items-center gap-3 px-4 py-3.5">
+                      <span className="w-10 h-10 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center shrink-0">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                          <circle cx="12" cy="7" r="4" />
+                        </svg>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] text-slate-400">Nama</div>
+                        <div className="text-[15px] font-medium text-slate-900 break-words">{me?.name ?? "—"}</div>
+                      </div>
+                    </div>
+                    <div className="h-px bg-slate-100 ml-[68px]" />
+                    {/* Jabatan */}
+                    <div className="flex items-center gap-3 px-4 py-3.5">
+                      <span className="w-10 h-10 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center shrink-0">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="2" y="7" width="20" height="14" rx="2" />
+                          <path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2" />
+                        </svg>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] text-slate-400">Jabatan</div>
+                        <div className="text-[15px] font-medium text-slate-900 break-words">{me?.role || "—"}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* BATCH 1: Ukuran teks (Kecil/Sedang/Besar) */}
+                  <FontSizeSetting />
+
+                  {/* Keluar */}
+                  <button
+                    type="button"
+                    onClick={logout}
+                    className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-white text-red-600 font-semibold text-sm ring-1 ring-black/[0.04] shadow-[var(--sh-xs)] hover:bg-red-50 active:scale-[0.98] transition"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
+                      <polyline points="16 17 21 12 16 7" />
+                      <line x1="21" y1="12" x2="9" y2="12" />
+                    </svg>
+                    Keluar
+                  </button>
+                </div>
+              </div>
             </section>
           </div>
         </div>
@@ -1369,106 +1451,8 @@ export default function Sidebar() {
         <NotifSoundModal onClose={() => setShowNotifSound(false)} />
       )}
 
-      {/* Halaman "Anda" / Profil — full screen, mobile only (ala WA) — ikut jari */}
-      {/* Selalu ke-render: posisi diatur transform (profileStyle). Ketutup = keluar ke kanan (100%). */}
-      <div
-          className="md:hidden fixed inset-0 z-40 bg-slate-50 flex flex-col"
-          style={profileStyle}
-          onTouchStart={onProfileTouchStart}
-          onTouchMove={onProfileTouchMove}
-          onTouchEnd={onProfileTouchEnd}
-          onTouchCancel={onProfileTouchEnd}
-      >
-           {/* Hero — gradient + avatar */}
-          <div className="relative shrink-0 bg-gradient-to-br from-[#0e7490] via-[#0891b2] to-[#06b6d4] px-2 pt-3 pb-10">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowProfile(false)}
-                className="w-10 h-10 rounded-full hover:bg-white/15 active:scale-90 text-white flex items-center justify-center transition"
-                aria-label="Kembali"
-              >
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="19" y1="12" x2="5" y2="12" />
-                  <polyline points="12 19 5 12 12 5" />
-                </svg>
-              </button>
-              <div className="text-lg font-semibold text-white">Profil</div>
-            </div>
-
-            <div className="flex flex-col items-center mt-2">
-              <div className="rounded-full ring-4 ring-white/30 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
-                {me ? (
-                  <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={112} />
-                ) : (
-                  <div className="w-[112px] h-[112px] rounded-full bg-white/20" />
-                )}
-              </div>
-              <div className="mt-3 text-xl font-bold text-white text-center px-6">{me?.name ?? "..."}</div>
-              {me?.role && (
-                <span className="mt-1.5 text-[11px] font-semibold text-white bg-white/20 px-3 py-0.5 rounded-full backdrop-blur-sm">
-                  {me.role}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Konten — kartu melengkung naik ke atas hero */}
-          <div className="flex-1 overflow-y-auto -mt-5 rounded-t-3xl bg-slate-50 relative z-10 shadow-[0_-8px_24px_rgba(15,23,42,0.06)]">
-            <div className="p-4 space-y-3">
-              {/* Kartu info */}
-              <div className="bg-white rounded-2xl ring-1 ring-black/[0.04] shadow-[var(--sh-xs)] overflow-hidden">
-                {/* Nama */}
-                <div className="flex items-center gap-3 px-4 py-3.5">
-                  <span className="w-10 h-10 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center shrink-0">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
-                      <circle cx="12" cy="7" r="4" />
-                    </svg>
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] text-slate-400">Nama</div>
-                    <div className="text-[15px] font-medium text-slate-900 break-words">{me?.name ?? "—"}</div>
-                  </div>
-                </div>
-                <div className="h-px bg-slate-100 ml-[68px]" />
-                {/* Jabatan */}
-                <div className="flex items-center gap-3 px-4 py-3.5">
-                  <span className="w-10 h-10 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center shrink-0">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="2" y="7" width="20" height="14" rx="2" />
-                      <path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2" />
-                    </svg>
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] text-slate-400">Jabatan</div>
-                    <div className="text-[15px] font-medium text-slate-900 break-words">{me?.role || "—"}</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* BATCH 1: Ukuran teks (Kecil/Sedang/Besar) — ala WhatsApp */}
-              <FontSizeSetting />
-
-              {/* Keluar */}
-              <button
-                type="button"
-                onClick={logout}
-                className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-white text-red-600 font-semibold text-sm ring-1 ring-black/[0.04] shadow-[var(--sh-xs)] hover:bg-red-50 active:scale-[0.98] transition"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
-                  <polyline points="16 17 21 12 16 7" />
-                  <line x1="21" y1="12" x2="9" y2="12" />
-                </svg>
-                Keluar
-              </button>
-            </div>
-          </div>
-
-          {/* Bottom nav di halaman profil — biar bisa pindah tab langsung */}
-          {bottomNavBar}
-      </div>
+      {/* BATCH 2.1: overlay Profil mobile DIHAPUS. Profil sekarang panel
+          ke-4 di dalam pager (lihat section w-1/4 bg-slate-50 di atas). */}
     </div>
   );
 }

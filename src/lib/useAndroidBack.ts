@@ -1,25 +1,24 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
-// Handle tombol back fisik Android di Capacitor WebView.
-// Register listener SEKALI saat mount; pathname terbaru dibaca via ref
-// biar nggak ada listener stale yang salah panggil exitApp.
+// BATCH 2.3: Tombol back fisik Android di Capacitor WebView.
+// Alur baru:
+//   1. Dispatch window event "app:back" (preventable). Modal/overlay yg
+//      kebuka subscribe & set detail.handled.v = true buat nutup diri →
+//      event dikonsumsi di situ.
+//   2. Kalau belum ada yg handle:
+//      - pathname !== "/" (di ruang chat / halaman lain) → router.push("/").
+//      - pathname === "/" → dispatch "app:back-root". Sidebar listen &
+//        pindah ke tab Chat (activeTab = 0) kalau belum di tab Chat.
+//   3. Kalau masih belum ada yg handle → "tekan sekali lagi untuk keluar"
+//      (double-tap 2 detik → App.exitApp()).
 //
-// Capacitor di WebView mendispatch dua kanal untuk tombol back — kita
-// dengarkan DUANYA biar robust apapun versi/konfig APK-nya:
-//   1. `Capacitor.Plugins.App.addListener("backButton", cb)` — modern API.
-//   2. `document.addEventListener("backbutton", cb)` — legacy/compat DOM event
-//      yang masih dilempar bridge Capacitor. Jalan tanpa perlu import
-//      `@capacitor/app` di sisi web (app di-load remote).
-//
-// Begitu salah satu listener fire, kita panggil `handled.current = true` biar
-// yang satunya nggak dobel-trigger di press yang sama.
-//
-// Logika:
-// - pathname !== "/" → kembali ke daftar chat (router.push("/"))
-// - pathname === "/" → keluar app (App.exitApp() kalau tersedia)
-// - Browser biasa (bukan Capacitor): no-op, back default browser tetap jalan.
+// Dua channel tetap didengarkan: Capacitor.Plugins.App.addListener("backButton")
+// & DOM "backbutton" event — biar robust di versi WebView manapun.
+
+type BackDetail = { handled: { v: boolean } };
+
 export function useAndroidBack() {
   const router = useRouter();
   const pathname = usePathname();
@@ -29,6 +28,11 @@ export function useAndroidBack() {
     pathRef.current = pathname ?? "/";
   }, [pathname]);
 
+  // Toast "tekan sekali lagi untuk keluar" (visual feedback, 2 detik).
+  const [exitHint, setExitHint] = useState(false);
+  const exitArmRef = useRef(0);
+  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -36,21 +40,45 @@ export function useAndroidBack() {
     let removePlugin: (() => void) | undefined;
     let fireLock = 0;
 
+    function showExitHint() {
+      setExitHint(true);
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = setTimeout(() => setExitHint(false), 2000);
+    }
+
     function handleBack() {
-      // Guard sederhana biar plugin-listener & DOM-listener nggak dobel-run
-      // dalam satu press yang sama (window 500ms).
+      // Guard sederhana biar plugin-listener & DOM-listener nggak dobel-run.
       const now = Date.now();
       if (now - fireLock < 500) return;
       fireLock = now;
 
+      // === Fase 1: biarin modal/overlay/search handle ===
+      const d1: BackDetail = { handled: { v: false } };
+      window.dispatchEvent(new CustomEvent<BackDetail>("app:back", { detail: d1 }));
+      if (d1.handled.v) return;
+
+      // === Fase 2: pindah route ===
       const p = pathRef.current;
-      const Cap = (window as any).Capacitor;
-      const App = Cap?.Plugins?.App;
       if (p && p !== "/") {
         router.push("/");
-      } else {
-        App?.exitApp?.();
+        return;
       }
+
+      // === Fase 3: di root — biar Sidebar pindah ke tab Chat ===
+      const d2: BackDetail = { handled: { v: false } };
+      window.dispatchEvent(new CustomEvent<BackDetail>("app:back-root", { detail: d2 }));
+      if (d2.handled.v) return;
+
+      // === Fase 4: di tab Chat root — double-tap buat keluar ===
+      const t = Date.now();
+      if (t - exitArmRef.current < 2000) {
+        const Cap = (window as any).Capacitor;
+        const App = Cap?.Plugins?.App;
+        App?.exitApp?.();
+        return;
+      }
+      exitArmRef.current = t;
+      showExitHint();
     }
 
     // --- Path 1: Plugin modern (Capacitor.Plugins.App.addListener) ---
@@ -69,9 +97,7 @@ export function useAndroidBack() {
           }
           removePlugin = () => h?.remove?.();
         })
-        .catch(() => {
-          /* silent */
-        });
+        .catch(() => { /* silent */ });
       return true;
     }
 
@@ -94,6 +120,7 @@ export function useAndroidBack() {
         clearInterval(t);
         removePlugin?.();
         document.removeEventListener("backbutton", domHandler);
+        if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
       };
     }
 
@@ -101,6 +128,9 @@ export function useAndroidBack() {
       removed = true;
       removePlugin?.();
       document.removeEventListener("backbutton", domHandler);
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
     };
   }, [router]);
+
+  return { exitHint };
 }

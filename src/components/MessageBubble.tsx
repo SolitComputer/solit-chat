@@ -20,7 +20,9 @@ type Props = {
   replyTo?: BubbleMsg | null;
   selectMode: boolean;
   selected: boolean;
-  highlight?: boolean; // hit search
+  highlight?: boolean; // hit search (dulu — jadi penanda samar di seluruh bubble)
+  searchQuery?: string; // BATCH 2.4: query search aktif → highlight substring (stabilo)
+  isActiveHit?: boolean; // BATCH 2.4: pesan ini = hit saat ini (current index)
   isTouch?: boolean;
   mentionMembers?: MentionMember[]; // grup: list anggota buat render @Name
   meId?: string | null; // buat deteksi "saya di-tag"
@@ -38,6 +40,44 @@ type Props = {
 const SWIPE_TRIGGER = 60;
 const SWIPE_MAX = 90;
 
+// BATCH 2.4: pembantu split 1 segment text berdasarkan substring match
+// `query` (case-insensitive). Kembalikan ReactNode[] dengan <mark> di tiap
+// posisi match. Kalau `activeHit` true → kuningnya lebih tegas.
+function splitHighlight(
+  text: string,
+  query: string,
+  activeHit: boolean,
+  keyPrefix: string
+): React.ReactNode[] {
+  if (!query) return [text];
+  const q = query.trim();
+  if (!q) return [text];
+  const lower = text.toLowerCase();
+  const needle = q.toLowerCase();
+  const out: React.ReactNode[] = [];
+  let i = 0;
+  let k = 0;
+  while (i < text.length) {
+    const hit = lower.indexOf(needle, i);
+    if (hit < 0) {
+      out.push(text.slice(i));
+      break;
+    }
+    if (hit > i) out.push(text.slice(i, hit));
+    const matchStr = text.slice(hit, hit + needle.length);
+    const cls = activeHit
+      ? "bg-amber-500 text-white rounded-sm px-0.5"
+      : "bg-yellow-300 text-slate-900 rounded-sm px-0.5";
+    out.push(
+      <mark key={`${keyPrefix}-hl-${k++}`} className={cls}>
+        {matchStr}
+      </mark>
+    );
+    i = hit + needle.length;
+  }
+  return out;
+}
+
 // Render konten pesan: text biasa + chip @mention / @all. Chip di-highlight
 // kuat kalau target tag = diri sendiri (berlaku juga untuk @all).
 function renderContentWithMentions(
@@ -46,14 +86,20 @@ function renderContentWithMentions(
   meId: string | null,
   mine: boolean,
   onOpenMention?: (userId: string) => void,
-  clickable?: boolean
+  clickable?: boolean,
+  searchQuery?: string,
+  isActiveHit?: boolean
 ): React.ReactNode[] {
   const segs = parseMentions(content, members);
-  if (segs.length === 0) return [content];
+  if (segs.length === 0) {
+    // Nggak ada mention → scan seluruh content untuk highlight.
+    return splitHighlight(content, searchQuery ?? "", !!isActiveHit, "all");
+  }
   const out: React.ReactNode[] = [];
   segs.forEach((s, i) => {
     if (s.kind === "text") {
-      out.push(s.text);
+      // Tiap segment text juga di-split untuk substring match.
+      splitHighlight(s.text, searchQuery ?? "", !!isActiveHit, `t-${i}`).forEach((n) => out.push(n));
       return;
     }
     if (s.kind === "mention-all") {
@@ -117,6 +163,8 @@ export default function MessageBubble({
   selectMode,
   selected,
   highlight,
+  searchQuery,
+  isActiveHit,
   isTouch,
   mentionMembers,
   meId,
@@ -398,7 +446,7 @@ export default function MessageBubble({
             )}
             {msg.content && (
               <div className="whitespace-pre-wrap break-words px-1.5 py-0.5 app-text-scale">
-                {renderContentWithMentions(msg.content, mentionMembers ?? [], meId ?? null, mine, onOpenMention, !selectMode)}
+                {renderContentWithMentions(msg.content, mentionMembers ?? [], meId ?? null, mine, onOpenMention, !selectMode, searchQuery, isActiveHit)}
               </div>
             )}
           </>

@@ -54,6 +54,28 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [showProfile, setShowProfile] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
+  // BATCH 2.3: tutup overlay (profil user, search, select mode, forward,
+  // context menu) via back button Android — sebelum navigasi balik.
+  useEffect(() => {
+    function onBack(e: Event) {
+      const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      if (forwardPayload) { setForwardPayload(null); ev.detail.handled.v = true; return; }
+      if (ctxMenu) { setCtxMenu(null); ev.detail.handled.v = true; return; }
+      if (showProfile) { setShowProfile(false); ev.detail.handled.v = true; return; }
+      if (searchOpen) { setSearchOpen(false); setSearchQ(""); ev.detail.handled.v = true; return; }
+      if (selectMode) {
+        setSelectMode(false);
+        setSelected({});
+        ev.detail.handled.v = true;
+        return;
+      }
+      if (replyTo) { setReplyTo(null); ev.detail.handled.v = true; return; }
+      if (editing) { setEditing(null); ev.detail.handled.v = true; return; }
+    }
+    window.addEventListener("app:back", onBack);
+    return () => window.removeEventListener("app:back", onBack);
+  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing]);
+
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
     e.preventDefault();
@@ -178,8 +200,6 @@ export default function DmRoom({ userId }: { userId: string }) {
     const el = document.getElementById(`msg-${id}`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [searchOpen, searchIdx, searchHits]);
-
-  const highlightSet = useMemo(() => new Set(searchHits), [searchHits]);
 
   async function send(
     text: string,
@@ -696,7 +716,9 @@ export default function DmRoom({ userId }: { userId: string }) {
                   replyTo={replyToMsg}
                   selectMode={selectMode}
                   selected={!!selected[m.id]}
-                  highlight={highlightSet.has(m.id)}
+                  highlight={searchOpen && searchHits[searchIdx] === m.id}
+                  searchQuery={searchOpen ? searchQ : ""}
+                  isActiveHit={searchOpen && searchHits[searchIdx] === m.id}
                   isTouch={isTouch}
                   onToggleSelect={() =>
                     setSelected((p) => ({ ...p, [m.id]: !p[m.id] }))
