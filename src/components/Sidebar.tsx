@@ -511,6 +511,11 @@ export default function Sidebar() {
   // BATCH 2.1: Profil (3) sekarang panel biasa di pager, BUKAN overlay.
   function goToTab(i: number) {
     if (i < 0 || i > 3) return;
+    // Haptic feedback halus saat pindah tab — bikin interaksi kerasa "native".
+    // Guard: cuma kalau beda tab & device support Vibration API.
+    if (i !== activeTab && typeof navigator !== "undefined" && "vibrate" in navigator) {
+      try { (navigator as any).vibrate?.(8); } catch { /* noop */ }
+    }
     setActiveTab(i as 0 | 1 | 2 | 3);
     // Sync filter/viewArchived buat label/skeleton di dalam panel (dipakai
     // juga sama desktop).
@@ -645,7 +650,7 @@ export default function Sidebar() {
             toggleSelect(c);
           }
         }}
-        className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition select-none ${
+        className={`group relative flex items-center gap-3 px-4 md:px-3 py-3.5 md:py-2.5 border-b border-slate-100/60 transition-colors select-none ${
           !isAi && selected.has(`${c.type}:${c.id}`)
             ? "bg-[color:var(--brand-50)]"
             : active
@@ -792,7 +797,7 @@ export default function Sidebar() {
               </div>
             )}
             {c.unread_count > 0 && (
-              <span className="bg-[color:var(--brand-600)] text-white text-[11px] font-semibold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[var(--sh-xs)] tabular-nums">
+              <span className="bg-grad-brand text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[0_2px_6px_rgba(13,148,136,0.35)] tabular-nums animate-pulse-badge">
                 {c.unread_count > 99 ? "99+" : c.unread_count}
               </span>
             )}
@@ -880,33 +885,46 @@ export default function Sidebar() {
   };
 
   // Bottom nav (mobile) — dipakai di daftar chat & halaman profil
-   const bottomNavBar = (
+      const bottomNavBar = (
     <div
-      className="md:hidden shrink-0 bg-white border-t border-slate-100 rounded-t-3xl shadow-[0_-8px_28px_rgba(15,23,42,0.08)]"
+      className="md:hidden shrink-0 relative bg-white/95 backdrop-blur-xl border-t border-slate-100/70 rounded-t-[28px] shadow-[var(--sh-nav-top)]"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
+      {/* FLOATING INDICATOR — bar teal 40×3px yang slide antar tab dengan spring.
+          Container 1/4 lebar nav, translateX(activeTab * 100%) = geser per tab. */}
+      <div
+        aria-hidden
+        className="absolute top-0 left-0 w-1/4 h-[3px] pointer-events-none z-10"
+        style={{
+          transform: `translateX(${activeTab * 100}%)`,
+          transition: "transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)",
+          willChange: "transform",
+        }}
+      >
+        <div className="mx-auto w-10 h-full rounded-full bg-grad-brand shadow-[0_2px_6px_rgba(13,148,136,0.45)]" />
+      </div>
       <div className="flex items-stretch px-1 pt-1.5">
         {/* Chat */}
         <button
           type="button"
           onClick={() => goToTab(0)}
-          className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
+         className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
         >
-          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 0 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
+<span className={`flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform ${activeTab === 0 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
             </svg>
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Chat</span>
+          <span className={`text-[11px] transition-all duration-300 ${activeTab === 0 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Chat</span>
         </button>
 
         {/* Grup */}
         <button
           type="button"
           onClick={() => goToTab(1)}
-          className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
+          className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
         >
-          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 1 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
+          <span className={`flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform ${activeTab === 1 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
               <circle cx="9" cy="7" r="4" />
@@ -914,28 +932,28 @@ export default function Sidebar() {
               <path d="M16 3.13a4 4 0 010 7.75" />
             </svg>
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 1 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Grup</span>
+          <span className={`text-[11px] transition-all duration-300 ${activeTab === 1 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Grup</span>
         </button>
 
         {/* Arsip */}
         <button
           type="button"
           onClick={() => goToTab(2)}
-          className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
+          className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
         >
-          <span className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 2 ? "bg-[color:var(--brand-50)] text-[color:var(--brand-600)]" : "text-slate-400"}`}>
+          <span className={`relative flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform ${activeTab === 2 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="21 8 21 21 3 21 3 8" />
               <rect x="1" y="3" width="22" height="5" />
               <line x1="10" y1="12" x2="14" y2="12" />
             </svg>
             {archivedCount > 0 && (
-              <span className="absolute top-0 right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#06b6d4] text-white text-[10px] font-semibold flex items-center justify-center">
+              <span className="absolute -top-0.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-br from-rose-500 to-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-[0_2px_6px_rgba(244,63,94,0.4)] ring-2 ring-white animate-pulse-badge">
                 {archivedCount > 99 ? "99+" : archivedCount}
               </span>
             )}
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 2 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Arsip</span>
+          <span className={`text-[11px] transition-all duration-300 ${activeTab === 2 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Arsip</span>
         </button>
 
         {/* Anda */}
@@ -944,8 +962,8 @@ export default function Sidebar() {
           onClick={() => goToTab(3)}
           className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
         >
-          <span className={`flex items-center justify-center w-14 h-8 rounded-full transition-all duration-300 ${activeTab === 3 ? "bg-[color:var(--brand-50)]" : ""}`}>
-            <span className={`rounded-full transition-all ${activeTab === 3 ? "ring-2 ring-[color:var(--brand-600)]" : ""}`}>
+          <span className={`flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform ${activeTab === 3 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "scale-[0.88]"}`}>
+            <span className={`rounded-full transition-all duration-300 ${activeTab === 3 ? "ring-[2.5px] ring-[color:var(--brand-600)] ring-offset-[1.5px] ring-offset-white scale-110" : ""}`}>
               {me ? (
                 <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={24} />
               ) : (
@@ -953,7 +971,7 @@ export default function Sidebar() {
               )}
             </span>
           </span>
-          <span className={`text-[11px] transition-colors duration-300 ${activeTab === 3 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"}`}>Anda</span>
+          <span className={`text-[11px] transition-all duration-300 ${activeTab === 3 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Anda</span>
         </button>
       </div>
     </div>
@@ -965,7 +983,7 @@ export default function Sidebar() {
     width: "400%",
     touchAction: "pan-y", // horizontal = kita handle (geser tab), vertical = scroll list
     transform: `translateX(calc(${(-activeTab * 100) / 4}% + ${dragX}px))`,
-    transition: dragging ? "none" : "transform 280ms cubic-bezier(0.22, 0.61, 0.36, 1)",
+       transition: dragging ? "none" : "transform 340ms cubic-bezier(0.32, 0.72, 0, 1)",
   };
 
   return (
@@ -1099,9 +1117,9 @@ export default function Sidebar() {
             di tab Profil (3) header disembunyikan supaya nggak nindih
             hero panel Profil. Desktop tetep pakai viewArchived. */}
         {!selectMode && (
-        <div className={`${activeTab === 3 ? "max-md:hidden" : ""} bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]`}>
+        <div className={`${activeTab === 3 ? "max-md:hidden" : ""} md-header-grad md:bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] relative`}>
           <div className="flex-1 min-w-0 flex items-center">
-            <div className="md:hidden text-xl font-bold truncate">
+            <div className="md:hidden text-[20px] font-extrabold truncate tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]">
               {activeTab === 0 ? "Solit Chat" : activeTab === 1 ? "Grup" : activeTab === 2 ? "Arsip" : "Profil"}
             </div>
             <div className="hidden md:block text-lg font-semibold truncate">
@@ -1194,7 +1212,7 @@ export default function Sidebar() {
                   : (viewArchived || activeTab === 2) ? "Cari di arsip..."
                   : "Cari atau mulai chat"
               }
-              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 md:py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"            />
+              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 md:py-2 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all"           />
           </div>
         </div>
 
@@ -1207,10 +1225,10 @@ export default function Sidebar() {
                   key={chip.key}
                   type="button"
                   onClick={() => setFilter(chip.key)}
-                  className={`shrink-0 px-3 py-1 rounded-full text-[13px] font-medium transition-all active:scale-95 ${
+                  className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${
                     activeChip
-                      ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-xs)]"
-                      : "bg-[color:var(--surface-sunken)] text-slate-600 hover:bg-slate-200"
+                      ? "bg-grad-brand text-white shadow-[0_2px_8px_rgba(13,148,136,0.35)]"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 ring-1 ring-slate-200/60"
                   }`}
                 >
                   {chip.label}
@@ -1255,19 +1273,24 @@ export default function Sidebar() {
             {/* Panel 3 — Profil (Anda) — BATCH 2.1 */}
             <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
               {/* Hero gradient + avatar + nama + jabatan */}
-              <div className="relative shrink-0 bg-gradient-to-br from-[#0e7490] via-[#0891b2] to-[#06b6d4] px-2 pt-5 pb-10">
-                <div className="px-3 text-lg font-semibold text-white">Profil</div>
-                <div className="flex flex-col items-center mt-3">
-                  <div className="rounded-full ring-4 ring-white/30 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
-                    {me ? (
-                      <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={112} />
-                    ) : (
-                      <div className="w-[112px] h-[112px] rounded-full bg-white/20" />
-                    )}
+              <div className="relative shrink-0 bg-grad-profile px-2 pt-6 pb-12 overflow-hidden">
+                {/* Decorative soft blobs — kedalaman tanpa ganggu text */}
+                <div aria-hidden className="absolute -top-20 -right-12 w-56 h-56 rounded-full bg-white/10 blur-3xl pointer-events-none" />
+                <div aria-hidden className="absolute -bottom-24 -left-16 w-60 h-60 rounded-full bg-white/[0.08] blur-3xl pointer-events-none" />
+                <div className="relative px-3 text-lg font-bold text-white tracking-tight">Profil</div>
+                <div className="relative flex flex-col items-center mt-3">
+                  <div className="rounded-full p-1 bg-gradient-to-b from-white/40 to-white/5 shadow-[0_12px_28px_rgba(0,0,0,0.22)]">
+                    <div className="rounded-full ring-2 ring-white/70 overflow-hidden">
+                      {me ? (
+                        <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={112} />
+                      ) : (
+                        <div className="w-[112px] h-[112px] rounded-full bg-white/20" />
+                      )}
+                    </div>
                   </div>
-                  <div className="mt-3 text-xl font-bold text-white text-center px-6">{me?.name ?? "..."}</div>
+                  <div className="mt-4 text-[22px] font-bold text-white text-center px-6 tracking-tight drop-shadow-sm">{me?.name ?? "..."}</div>
                   {me?.role && (
-                    <span className="mt-1.5 text-[11px] font-semibold text-white bg-white/20 px-3 py-0.5 rounded-full backdrop-blur-sm">
+                    <span className="mt-2 chip-glass text-[11px] font-bold text-white px-3.5 py-1 rounded-full tracking-wider uppercase">
                       {me.role}
                     </span>
                   )}
@@ -1446,7 +1469,7 @@ export default function Sidebar() {
             onClick={() => setFabOpen((x) => !x)}
             title="Menu"
             aria-label="Menu baru"
-            className="w-14 h-14 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] active:scale-95 text-white shadow-[var(--sh-fab)] ring-2 ring-white/70 flex items-center justify-center transition"
+           className="w-14 h-14 rounded-full bg-grad-brand hover:brightness-110 active:scale-95 text-white shadow-[var(--sh-fab-xl)] ring-2 ring-white/80 flex items-center justify-center transition"
           >
             {fabOpen ? (
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.75" strokeLinecap="round" strokeLinejoin="round">

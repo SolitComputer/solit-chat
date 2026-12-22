@@ -30,8 +30,8 @@ export default function EmptyState({
       {icon && (
         <div
           className={`${
-            isSm ? "w-12 h-12" : "w-16 h-16"
-          } rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center mb-3`}
+            isSm ? "w-14 h-14" : "w-20 h-20"
+          } rounded-2xl bg-gradient-to-br from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center mb-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_14px_rgba(13,148,136,0.10)] ring-1 ring-[color:var(--brand-100)]`}
         >
           {icon}
         </div>
