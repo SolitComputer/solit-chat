@@ -212,15 +212,15 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
     if (files.length === 0) return;
-    // BATCH 3 #5: kalau >1 file & SEMUANYA foto → buka multi-photo preview.
-    // 1 file / ada non-foto → perilaku lama (single preview di composer).
-    const allImages = files.every((f) => f.type.startsWith("image/"));
+    const allImages = files.length > 0 && files.every((f) => f.type.startsWith("image/"));
     if (files.length > 1 && allImages) {
       setMultiPhotos(files);
       return;
     }
     acceptFile(files[0]);
+    focusInput();
   }
 
   function clearFile() {

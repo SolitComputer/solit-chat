@@ -457,15 +457,15 @@ export default function AttachmentView({
 // Lightbox foto fullscreen (ala WA). Dirender via PORTAL ke <body> supaya
 // `fixed inset-0` beneran se-layar — kalau dirender di dalam bubble yang
 // punya CSS transform (swipe-reply), fixed malah kekurung jadi kotak kecil.
-function Lightbox({
+export function Lightbox({
   url,
   name,
   caption,
   senderName,
   sentAt,
-  replyText,
+  replyText = "",
   setReplyText,
-  sendingReply,
+  sendingReply = false,
   onSendReply,
   handleSendReply,
   onForward,
@@ -477,14 +477,14 @@ function Lightbox({
   caption?: string | null;
   senderName?: string | null;
   sentAt?: string | null;
-  replyText: string;
-  setReplyText: (v: string) => void;
-  sendingReply: boolean;
+  replyText?: string;
+  setReplyText?: (v: string) => void;
+  sendingReply?: boolean;
   onSendReply?: (text: string) => void | Promise<void>;
-  handleSendReply: () => void;
+  handleSendReply?: () => void;
   onForward?: () => void;
   onClose: () => void;
-  onDownload: () => void;
+  onDownload?: () => void;
 }) {
   // Tutup pakai tombol back Android / Esc.
   useEffect(() => {
@@ -528,19 +528,21 @@ function Lightbox({
             <div className="text-[11px] text-white/70 truncate">{fmtWhen(sentAt)}</div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onDownload}
-          className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
-          title="Download"
-          aria-label="Download"
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-        </button>
+        {onDownload && (
+          <button
+            type="button"
+            onClick={onDownload}
+            className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+            title="Download"
+            aria-label="Download"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+          </button>
+        )}
         {onForward && (
           <button
             type="button"
@@ -591,13 +593,13 @@ function Lightbox({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleSendReply();
+              handleSendReply?.();
             }}
             className="flex items-center gap-2"
           >
             <input
               value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
+              onChange={(e) => setReplyText?.(e.target.value)}
               placeholder="Balas"
               className="flex-1 min-w-0 bg-white/15 text-white placeholder-white/50 rounded-full px-4 py-2.5 text-sm outline-none focus:bg-white/20"
             />

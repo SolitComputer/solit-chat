@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
+import { Lightbox } from "@/components/AttachmentView";
 import { formatTime, formatDateSeparator } from "@/lib/format";
 import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
 
@@ -210,6 +211,8 @@ export default function MiraRoom() {
     excerpt: string;
   } | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const firstScrollRef = useRef(true);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   function excerptOf(m: MiraMsg): string {
     const text = (m.content ?? "").trim();
@@ -269,7 +272,9 @@ export default function MiraRoom() {
   }, [load]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length === 0) return;
+    bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
+    firstScrollRef.current = false;
   }, [messages.length]);
   // ---- Lampiran: tambah / hapus (multi — gambar/video/dokumen) ----
   async function addFiles(list: FileList | File[]) {
@@ -612,7 +617,7 @@ export default function MiraRoom() {
                               {(m.metadata as any).attachments.map((a: any, ai: number) => {
                                 const kind: AttKind = a.kind ?? "other";
                                 if (kind === "image" && a.url) {
-                                  return <img key={ai} src={a.url} alt="" className="max-w-full max-h-64 rounded-lg object-cover" />;
+                                  return <button key={ai} type="button" onClick={() => setLightboxUrl(a.url)} className="block"><img src={a.url} alt="" className="max-w-full max-h-64 rounded-lg object-cover cursor-pointer" /></button>;
                                 }
                                 if (kind === "video" && a.url) {
                                   return <video key={ai} src={a.url} controls className="max-w-full max-h-64 rounded-lg" />;
@@ -632,11 +637,13 @@ export default function MiraRoom() {
                               })}
                             </div>
                           ) : m.metadata?.image_url ? (
-                            <img
-                              src={m.metadata.image_url}
-                              alt=""
-                              className="mb-1.5 max-w-full max-h-64 rounded-lg object-cover"
-                            />
+                            <button type="button" onClick={() => setLightboxUrl(m.metadata!.image_url)} className="block mb-1.5">
+                              <img
+                                src={m.metadata.image_url}
+                                alt=""
+                                className="max-w-full max-h-64 rounded-lg object-cover cursor-pointer"
+                              />
+                            </button>
                           ) : null}
                           {parsed.text && (
                             <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words">
@@ -783,6 +790,13 @@ export default function MiraRoom() {
           </button>
         </div>
       </div>
+
+      {lightboxUrl && (
+        <Lightbox
+          url={lightboxUrl}
+          onClose={() => setLightboxUrl(null)}
+        />
+      )}
     </div>
   );
 }

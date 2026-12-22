@@ -100,6 +100,7 @@ export default function MelodyRoom() {
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const firstScrollRef = useRef(true);
 
   const load = useCallback(async () => {
     try {
@@ -116,7 +117,9 @@ export default function MelodyRoom() {
   }, [load]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length === 0) return;
+    bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
+    firstScrollRef.current = false;
   }, [messages.length]);
 
   async function send() {
