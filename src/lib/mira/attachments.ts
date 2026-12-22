@@ -13,6 +13,7 @@ import * as XLSX from "xlsx";
 import mammoth from "mammoth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CHAT_BUCKET } from "@/lib/storage";
+import { ocrFile } from "@/lib/mira/solitTools";
 
 if (ffmpegStatic) ffmpeg.setFfmpegPath(ffmpegStatic as unknown as string);
 if (ffprobeStatic?.path) ffmpeg.setFfprobePath(ffprobeStatic.path);
@@ -179,8 +180,19 @@ export async function buildAttachmentBlocks(atts: MiraAttachment[]): Promise<Bui
         }
       } else if (att.kind === "pdf") {
         const t = await extractPdfText(att);
-        if (t && t.trim()) pushText(`Isi PDF "${att.name}"`, t);
-        else notes.push(`PDF "${att.name}" tidak ada teks terbaca (mungkin hasil scan). Kirim sebagai foto kalau perlu dibaca.`);
+        if (t && t.trim()) {
+          pushText(`Isi PDF "${att.name}"`, t);
+        } else {
+          // PDF tanpa teks = kemungkinan hasil scan → baca lewat OCR sendiri.
+          const buf = await downloadBuffer(att.path);
+          const ocr = buf ? await ocrFile(buf, att.name) : null;
+          if (ocr?.text.trim()) {
+            pushText(`Hasil OCR PDF "${att.name}"`, ocr.text);
+            notes.push(`PDF "${att.name}" dibaca lewat OCR (${ocr.pages_read} dari ${ocr.pages_total} halaman). Spasi bisa hilang dan angka bisa salah baca (contoh: 5 jadi S); minta user memastikan angka penting.`);
+          } else {
+            notes.push(`PDF "${att.name}" tidak ada teks terbaca. Kirim foto yang lebih jelas.`);
+          }
+        }
       } else if (att.kind === "sheet") {
         const t = await extractSheet(att);
         if (t) pushText(`Isi spreadsheet "${att.name}"`, t);
