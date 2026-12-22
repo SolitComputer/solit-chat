@@ -4,9 +4,14 @@ import Sidebar from "@/components/Sidebar";
 
 export default function ChatShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  // BATCH 3 FIX: `/groups/new` adalah halaman penuh (step pilih anggota +
+  // bikin grup). Di mobile dia WAJIB nutupin Sidebar — kalau tidak, sidebar
+  // tetep fullscreen dan konten di <main> kesembunyiin (user ngeklik "Grup
+  // Baru" kayak gak nge-trigger apa-apa).
   const hasChatOpen =
     pathname.startsWith("/dm/") ||
     pathname.startsWith("/group/") ||
+    pathname.startsWith("/groups/") ||
     pathname === "/mira" ||
     pathname === "/melody";
 
