@@ -104,14 +104,21 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* ===== BATCH 1: Ukuran teks (Kecil / Sedang / Besar) =====================
-   Skala pakai CSS `zoom` di body supaya semua pixel literal (Tailwind
-   arbitrary `text-[15px]` dsb) ikut membesar. Didukung Chromium (WebView
-   Android + Chrome desktop) & Safari — target kita. Attribute dipasang
-   oleh inline script di layout.tsx sebelum paint (anti flicker). */
-html[data-font-size="small"]  body { zoom: 0.92; }
-html[data-font-size="medium"] body { zoom: 1.00; }
-html[data-font-size="large"]  body { zoom: 1.14; }
+/* ===== BATCH 1 (FIX): Ukuran teks — HANYA konten teks, bukan chrome ======
+   Pendekatan baru: CSS `zoom` di-scope ke elemen `.app-text-scale` yang
+   dipasang MANUAL di wrapper teks konten (nama/preview di daftar chat,
+   teks bubble di ruang chat). Bottom nav, header, FAB, avatar, icon TIDAK
+   terkena karena bukan descendant dari class ini.
+
+   Zoom dipakai (bukan `font-size` murni) karena codebase banyak pakai
+   Tailwind arbitrary `text-[15px]` / `text-[13px]` yang pixel-literal —
+   nggak ikut variable kalau skalanya cuma via em/rem. Zoom di sub-elemen
+   tetap valid di Chromium (WebView Android, Chrome desktop) & Safari —
+   target platform kita. Attribute `data-font-size` di <html> dipasang
+   inline script di layout.tsx SEBELUM paint, biar nggak flicker. */
+html[data-font-size="small"]  .app-text-scale { zoom: 0.90; }
+html[data-font-size="medium"] .app-text-scale { zoom: 1.00; }
+html[data-font-size="large"]  .app-text-scale { zoom: 1.12; }
 
 ::-webkit-scrollbar {
   width: 8px;

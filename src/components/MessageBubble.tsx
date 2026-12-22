@@ -349,7 +349,7 @@ export default function MessageBubble({
             >
               {replyTo.sender_name ?? (replyTo.sender_id ? "Pengguna" : "")}
             </div>
-            <div className={`text-[12px] truncate italic ${mine && !isVideoNote ? "text-white/80" : "text-slate-600"}`}>
+            <div className={`text-[12px] truncate italic app-text-scale ${mine && !isVideoNote ? "text-white/80" : "text-slate-600"}`}>
               {replyTo.is_deleted
                 ? "Pesan ini telah dihapus"
                 : (replyTo.content ||
@@ -373,7 +373,7 @@ export default function MessageBubble({
         )}
 
         {msg.is_deleted ? (
-          <div className="px-1.5 py-0.5">
+          <div className="px-1.5 py-0.5 app-text-scale">
             <i className={mine ? "text-white/70" : "text-slate-500"}>Pesan ini telah dihapus</i>
           </div>
         ) : (
@@ -397,7 +397,7 @@ export default function MessageBubble({
               <PollView poll={msg.poll} tone={mine ? "out" : "in"} onVoted={onPollUpdate} />
             )}
             {msg.content && (
-              <div className="whitespace-pre-wrap break-words px-1.5 py-0.5">
+              <div className="whitespace-pre-wrap break-words px-1.5 py-0.5 app-text-scale">
                 {renderContentWithMentions(msg.content, mentionMembers ?? [], meId ?? null, mine, onOpenMention, !selectMode)}
               </div>
             )}

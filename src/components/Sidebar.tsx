@@ -649,7 +649,7 @@ export default function Sidebar() {
             </span>
           )}
         </div>
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 app-text-scale">
           <div className="flex items-baseline justify-between gap-2">
             <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-bold text-slate-900" : "font-semibold text-slate-900"}`}>
               {!isAi && c.pinned_at && (
