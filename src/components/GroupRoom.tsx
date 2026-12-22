@@ -699,6 +699,30 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             setSelected({});
           }}
         />
+      ) : searchOpen ? (
+        // REVISI BATCH 2: in-chat search MENGGANTIKAN header grup (ala WA).
+        <InRoomSearch
+          value={searchQ}
+          total={searchHits.length}
+          index={searchHits.length === 0 ? 0 : Math.min(searchIdx, searchHits.length - 1)}
+          onPickDate={jumpToDate}
+          onChange={(v) => {
+            setSearchQ(v);
+            setSearchIdx(0);
+          }}
+          onPrev={() =>
+            setSearchIdx((i) =>
+              searchHits.length === 0 ? 0 : (i - 1 + searchHits.length) % searchHits.length
+            )
+          }
+          onNext={() =>
+            setSearchIdx((i) => (searchHits.length === 0 ? 0 : (i + 1) % searchHits.length))
+          }
+          onClose={() => {
+            setSearchOpen(false);
+            setSearchQ("");
+          }}
+        />
       ) : (
         <div className="bg-white text-slate-900 px-3 py-2 flex items-center gap-3 shrink-0 border-b border-[color:var(--border-default)]">
           <Link
@@ -744,31 +768,6 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           </button>
           <HeaderMenu items={headerMenuItems()} />
         </div>
-      )}
-
-      {searchOpen && (
-        <InRoomSearch
-          value={searchQ}
-          total={searchHits.length}
-          index={searchHits.length === 0 ? 0 : Math.min(searchIdx, searchHits.length - 1)}
-          onPickDate={jumpToDate}
-          onChange={(v) => {
-            setSearchQ(v);
-            setSearchIdx(0);
-          }}
-          onPrev={() =>
-            setSearchIdx((i) =>
-              searchHits.length === 0 ? 0 : (i - 1 + searchHits.length) % searchHits.length
-            )
-          }
-          onNext={() =>
-            setSearchIdx((i) => (searchHits.length === 0 ? 0 : (i + 1) % searchHits.length))
-          }
-          onClose={() => {
-            setSearchOpen(false);
-            setSearchQ("");
-          }}
-        />
       )}
 
       <PinnedBanner

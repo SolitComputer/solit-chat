@@ -1022,12 +1022,14 @@ export default function Sidebar() {
           </div>
         )}
 
-        {/* Header */}
+        {/* Header. REVISI BATCH 2: di mobile judul ngikut activeTab;
+            di tab Profil (3) header disembunyikan supaya nggak nindih
+            hero panel Profil. Desktop tetep pakai viewArchived. */}
         {!selectMode && (
-        <div className="bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]">
+        <div className={`${activeTab === 3 ? "max-md:hidden" : ""} bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-sm min-h-[60px]`}>
           <div className="flex-1 min-w-0 flex items-center">
             <div className="md:hidden text-xl font-bold truncate">
-              {viewArchived ? "Arsip" : "Solit Chat"}
+              {activeTab === 0 ? "Solit Chat" : activeTab === 1 ? "Grup" : activeTab === 2 ? "Arsip" : "Profil"}
             </div>
             <div className="hidden md:block text-lg font-semibold truncate">
               {viewArchived ? "Arsip" : "Chats"}
@@ -1101,8 +1103,9 @@ export default function Sidebar() {
         </div>
         )}
 
-        {/* Search — pill + ikon (ala WA) */}
-        <div className="px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70">
+        {/* Search — pill + ikon (ala WA).
+            REVISI BATCH 2: hide di tab Profil (mobile). Placeholder ngikut tab. */}
+        <div className={`${activeTab === 3 ? "max-md:hidden" : ""} px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70`}>
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1113,14 +1116,18 @@ export default function Sidebar() {
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder={viewArchived ? "Cari di arsip..." : "Cari atau mulai chat"}
+              placeholder={
+                activeTab === 1 ? "Cari grup..."
+                  : (viewArchived || activeTab === 2) ? "Cari di arsip..."
+                  : "Cari atau mulai chat"
+              }
               className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 md:py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"            />
           </div>
         </div>
 
-        {/* Chip filter — mobile & desktop, scroll horizontal */}
+        {/* Chip filter — cuma tab Chat (0) di mobile; desktop ngikut !viewArchived. */}
         {!viewArchived && (
-          <div className="flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden">            {chips.map((chip) => {
+          <div className={`${activeTab !== 0 ? "max-md:hidden" : ""} flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden`}>            {chips.map((chip) => {
               const activeChip = filter === chip.key;
               return (
                 <button
@@ -1265,6 +1272,62 @@ export default function Sidebar() {
         <div className={`md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3 ${selectMode ? "hidden" : ""}`}>
           {fabOpen && (
             <div className="flex flex-col items-end gap-3 mb-1">
+              {/* REVISI: Akses cepat AI Mira — di ATAS "Chat Baru"/"Grup Baru"
+                  (ala Meta AI di WhatsApp). Role-gated via canUseMira. */}
+              {me && canUseMira({ role: me.role, roles: me.roles }) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabOpen(false);
+                    router.push("/mira");
+                  }}
+                  className="flex items-center gap-2 active:scale-95 transition"
+                >
+                  <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)] flex items-center gap-1.5">
+                    <span>Mira</span>
+                    <span className="px-1.5 py-0.5 rounded bg-[color:var(--brand-50)] text-[10px] font-semibold text-[color:var(--brand-700)] uppercase tracking-wide">AI</span>
+                  </span>
+                  <img
+                    src="/mira-avatar.png"
+                    alt="Mira"
+                    width={44}
+                    height={44}
+                    style={{ width: 44, height: 44 }}
+                    className="shrink-0 rounded-full object-cover bg-white shadow-[var(--sh-md)] ring-2 ring-white/70"
+                  />
+                </button>
+              )}
+              {/* Akses cepat AI Melody — role-gated via canUseMelody. */}
+              {me && canUseMelody({ role: me.role, roles: me.roles }) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabOpen(false);
+                    router.push("/melody");
+                  }}
+                  className="flex items-center gap-2 active:scale-95 transition"
+                >
+                  <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)] flex items-center gap-1.5">
+                    <span>Melody</span>
+                    <span className="px-1.5 py-0.5 rounded bg-fuchsia-50 text-[10px] font-semibold text-fuchsia-700 uppercase tracking-wide">AI</span>
+                  </span>
+                  <span
+                    className="inline-flex items-center justify-center shrink-0 rounded-full text-white shadow-[var(--sh-md)] ring-2 ring-white/70"
+                    style={{
+                      width: 44,
+                      height: 44,
+                      background: "linear-gradient(135deg, #a855f7 0%, #ec4899 100%)",
+                    }}
+                    aria-label="Melody"
+                  >
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 18V5l12-2v13" />
+                      <circle cx="6" cy="18" r="3" />
+                      <circle cx="18" cy="16" r="3" />
+                    </svg>
+                  </span>
+                </button>
+              )}
               {/* Chat Baru */}
               <button
                 type="button"
