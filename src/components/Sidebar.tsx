@@ -12,6 +12,7 @@ import NewChatModal from "@/components/NewChatModal";
 import NewGroupModal from "@/components/NewGroupModal";
 import NotifSoundModal from "@/components/NotifSoundModal";
 import EmptyState from "@/components/EmptyState";
+import FontSizeSetting from "@/components/FontSizeSetting";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
@@ -30,6 +31,9 @@ type Conv = {
   archived_at?: string | null;
   last_outgoing?: boolean;
   last_status?: "sent" | "delivered" | "read";
+  // BATCH 1: tandai AI row (Mira/Melody) — nggak force-pin lagi, ikut urut
+  // by last_time bareng chat biasa. renderRow bakal gambar avatar khusus.
+  is_ai?: "mira" | "melody";
 };
 
 type Me = { id: string; name: string; role: string; roles?: string[]; profile_photo_url?: string | null };
@@ -52,6 +56,8 @@ export default function Sidebar() {
    const [showNotifSound, setShowNotifSound] = useState(false);
   // Pesan terakhir Mira buat preview di baris daftar chat (ganti teks statis).
   const [miraLast, setMiraLast] = useState<{ text: string; time: string | null } | null>(null);
+  // BATCH 1: pesan terakhir Melody — buat urut row Melody bareng chat lain.
+  const [melodyLast, setMelodyLast] = useState<{ text: string; time: string | null } | null>(null);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -63,7 +69,6 @@ export default function Sidebar() {
   const router = useRouter();
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didSwipe = useRef(false);
-  const aiTapStart = useRef<{ x: number; y: number } | null>(null);
 
   // ===== Pager geser ala WA (mobile) =====
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -143,6 +148,35 @@ export default function Sidebar() {
     };
   }, [me, pathname]);
 
+  // BATCH 1: preview pesan terakhir Melody — buat baris Melody urut bareng
+  // chat biasa (nggak force-pin lagi).
+  useEffect(() => {
+    if (!me || !canUseMelody({ role: me.role, roles: me.roles })) return;
+    let alive = true;
+    (async () => {
+      try {
+        const r = await fetch("/api/melody/messages?limit=1");
+        const d = await r.json();
+        if (!alive || !d?.success || !Array.isArray(d.messages) || d.messages.length === 0) return;
+        const last = d.messages[d.messages.length - 1];
+        const text = String(last.content ?? "")
+          .replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "")
+          .replace(/\*\*/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        setMelodyLast({
+          text: text || "",
+          time: last.created_at ?? null,
+        });
+      } catch {
+        /* role non-Melody / gagal → biarin fallback */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [me, pathname]);
+
   // Draft ala WA — baca draft dari localStorage; refresh tiap draft berubah
   // (event dari Composer), pas balik ke tab, atau pas pindah halaman.
   useEffect(() => {
@@ -172,10 +206,64 @@ export default function Sidebar() {
     [q]
   );
 
-  // Isi tiap panel pager
+  // BATCH 1: Mira & Melody sebagai Conv biasa — nggak force-pin lagi.
+  // Di-urut bareng chat lain (by last_time desc). Kalau belum pernah dipakai,
+  // last_time = null → dilempar ke paling bawah di sort.
+  const aiConvs = useMemo<Conv[]>(() => {
+    if (!me) return [];
+    const rows: Conv[] = [];
+    if (canUseMira({ role: me.role, roles: me.roles })) {
+      rows.push({
+        type: "dm",
+        id: "__mira__",
+        name: "Mira",
+        profile_photo_url: null,
+        last_message: miraLast?.text || "CFO AI · nilai pengajuan dana",
+        last_time: miraLast?.time ?? null,
+        unread_count: 0,
+        pinned_at: null,
+        archived_at: null,
+        is_ai: "mira",
+      });
+    }
+    if (canUseMelody({ role: me.role, roles: me.roles })) {
+      rows.push({
+        type: "dm",
+        id: "__melody__",
+        name: "Melody",
+        profile_photo_url: null,
+        last_message: melodyLast?.text || "AI CEO · analisa stok, sales & absen",
+        last_time: melodyLast?.time ?? null,
+        unread_count: 0,
+        pinned_at: null,
+        archived_at: null,
+        is_ai: "melody",
+      });
+    }
+    return rows;
+  }, [me, miraLast, melodyLast]);
+
+  // Sort Conv seperti server: pinned_at desc dulu, lalu last_time desc.
+  const sortConvs = useCallback((list: Conv[]): Conv[] => {
+    return [...list].sort((a, b) => {
+      const pa = a.pinned_at ? new Date(a.pinned_at).getTime() : 0;
+      const pb = b.pinned_at ? new Date(b.pinned_at).getTime() : 0;
+      if (pa !== pb) return pb - pa;
+      const ta = a.last_time ? new Date(a.last_time).getTime() : 0;
+      const tb = b.last_time ? new Date(b.last_time).getTime() : 0;
+      return tb - ta;
+    });
+  }, []);
+
+  // Isi tiap panel pager. Panel "Chat" (semua) & "Grup" dapet AI row —
+  // kecuali panel "Grup" jelas-jelas skip (AI bukan grup). Arsip juga nggak
+  // kena AI (nggak bisa diarsipkan).
   const panelChat = useMemo(
-    () => convs.filter((c) => matchesQ(c) && (filter === "unread" ? c.unread_count > 0 : true)),
-    [convs, matchesQ, filter]
+    () =>
+      sortConvs([...aiConvs, ...convs]).filter(
+        (c) => matchesQ(c) && (filter === "unread" ? c.unread_count > 0 : true)
+      ),
+    [convs, aiConvs, sortConvs, matchesQ, filter]
   );
   const panelGroup = useMemo(
     () => convs.filter((c) => matchesQ(c) && c.type === "group"),
@@ -410,22 +498,6 @@ export default function Sidebar() {
     }
   }
 
-  // Mira/Melody: di HP, <Link> tanpa handler sentuh sendiri sering nggak dapat
-  // event click dari WebView. Jadi navigasi lewat touchend (tap) langsung.
-  function aiTapTouchStart(e: React.TouchEvent) {
-    const t = e.touches[0];
-    aiTapStart.current = { x: t.clientX, y: t.clientY };
-  }
-  function aiTapTouchEnd(e: React.TouchEvent, href: string) {
-    const s = aiTapStart.current;
-    aiTapStart.current = null;
-    if (!s) return;
-    const t = e.changedTouches[0];
-    const dx = Math.abs(t.clientX - s.x);
-    const dy = Math.abs(t.clientY - s.y);
-    if (dx < 10 && dy < 10 && !didSwipe.current) router.push(href); // tap murni (bukan scroll/geser)
-  }
-
   // ===== Geser overlay Profil ikut jari (geser kanan buat tutup) =====
   function onProfileTouchStart(e: React.TouchEvent) {
     const t = e.touches[0];
@@ -462,19 +534,31 @@ export default function Sidebar() {
 
   // ===== Satu baris chat (dipakai semua panel) =====
   const renderRow = (c: Conv) => {
-    const href = c.type === "dm" ? `/dm/${c.id}` : `/group/${c.id}`;
+    // BATCH 1: Mira & Melody = row AI biasa (nggak force-pin). href/avatar/
+    // badge-nya khusus; pin/arsip/select dimatikan di baris ini.
+    const isAi = c.is_ai;
+    const href = isAi === "mira"
+      ? "/mira"
+      : isAi === "melody"
+      ? "/melody"
+      : c.type === "dm"
+      ? `/dm/${c.id}`
+      : `/group/${c.id}`;
     const active = pathname === href;
     return (
       <Link
         key={`${c.type}:${c.id}`}
         href={href}
-        onContextMenu={(e) => onRowContextMenu(e, c)}
-        onTouchStart={(e) => onRowTouchStart(e, c)}
+        onContextMenu={(e) => {
+          if (isAi) { e.preventDefault(); return; }
+          onRowContextMenu(e, c);
+        }}
+        onTouchStart={(e) => { if (!isAi) onRowTouchStart(e, c); }}
         onTouchEnd={clearLong}
         onTouchMove={clearLong}
         onTouchCancel={clearLong}
         onClick={(e) => {
-          // Buang klik sisa dari long-press / geser (biar nggak ke-toggle balik / navigasi)
+          // Buang klik sisa dari long-press / geser
           if (didSwipe.current) {
             e.preventDefault();
             return;
@@ -484,14 +568,19 @@ export default function Sidebar() {
             longPressedRef.current = false;
             return;
           }
-          // Mode pilih: tap = pilih/batal, bukan buka chat
+          // AI row: biarin Link navigasi normal; tapi mode pilih aktif →
+          // JANGAN ikut toggle (AI nggak bisa dipilih bareng chat biasa).
+          if (isAi) {
+            if (selectMode) e.preventDefault();
+            return;
+          }
           if (selectMode) {
             e.preventDefault();
             toggleSelect(c);
           }
         }}
         className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition select-none ${
-          selected.has(`${c.type}:${c.id}`)
+          !isAi && selected.has(`${c.type}:${c.id}`)
             ? "bg-[color:var(--brand-50)]"
             : active
             ? "bg-cyan-50"
@@ -500,21 +589,48 @@ export default function Sidebar() {
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
       >
         <div className="relative">
-          <Avatar
-            id={c.type === "dm" ? c.id : `group:${c.id}`}
-            name={c.name}
-            photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
-            size={52}
-            shape={c.type === "group" ? "square" : "circle"}
-          />
-          {selected.has(`${c.type}:${c.id}`) && (
+          {isAi === "mira" ? (
+            <img
+              src="/mira-avatar.png"
+              alt="Mira"
+              width={52}
+              height={52}
+              style={{ width: 52, height: 52 }}
+              className="shrink-0 rounded-full object-cover bg-white shadow-[var(--sh-sm)]"
+            />
+          ) : isAi === "melody" ? (
+            <span
+              className="inline-flex items-center justify-center shrink-0 rounded-full text-white shadow-[var(--sh-sm)]"
+              style={{
+                width: 52,
+                height: 52,
+                background: "linear-gradient(135deg, #a855f7 0%, #ec4899 100%)",
+              }}
+              aria-label="Melody"
+            >
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </span>
+          ) : (
+            <Avatar
+              id={c.type === "dm" ? c.id : `group:${c.id}`}
+              name={c.name}
+              photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
+              size={52}
+              shape={c.type === "group" ? "square" : "circle"}
+            />
+          )}
+          {!isAi && selected.has(`${c.type}:${c.id}`) && (
             <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center ring-2 ring-white z-10">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             </span>
           )}
-          {c.type === "group" && (
+          {!isAi && c.type === "group" && (
             <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-[color:var(--brand-600)]">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
@@ -524,17 +640,30 @@ export default function Sidebar() {
               </svg>
             </span>
           )}
+          {/* Badge bintang AI (ganti badge grup) */}
+          {isAi && (
+            <span className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] ${isAi === "melody" ? "text-fuchsia-600" : "text-[color:var(--brand-600)]"}`}>
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
+              </svg>
+            </span>
+          )}
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline justify-between gap-2">
-            <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-semibold text-slate-900" : "font-medium text-slate-800"}`}>
-              {c.pinned_at && (
+            <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-bold text-slate-900" : "font-semibold text-slate-900"}`}>
+              {!isAi && c.pinned_at && (
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-600)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                   <line x1="12" y1="17" x2="12" y2="22" />
                   <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
                 </svg>
               )}
               <span className="truncate">{c.name}</span>
+              {isAi && (
+                <span className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${isAi === "melody" ? "bg-fuchsia-50 text-fuchsia-700" : "bg-[color:var(--brand-50)] text-[color:var(--brand-700)]"}`}>
+                  AI
+                </span>
+              )}
             </div>
             <div className="shrink-0 flex items-center">
               <span
@@ -560,12 +689,12 @@ export default function Sidebar() {
           <div className="flex items-center justify-between gap-2 mt-0.5">
             {drafts[`draft:${c.type}:${c.id}`] ? (
               // Ada draft (ketikan belum dikirim) → tampil "Draft: ..." (ala WA)
-              <div className="flex items-center gap-1 min-w-0 text-[13px] text-slate-500">
-                <span className="shrink-0 text-red-500 font-medium">Draft:</span>
+              <div className="flex items-center gap-1 min-w-0 text-[13px] text-slate-700 font-medium">
+                <span className="shrink-0 text-red-500 font-semibold">Draft:</span>
                 <span className="truncate">{drafts[`draft:${c.type}:${c.id}`]}</span>
               </div>
             ) : (
-              <div className={`flex items-center gap-1 min-w-0 text-[13px] ${c.unread_count > 0 ? "text-slate-700 font-medium" : "text-slate-500"}`}>
+              <div className={`flex items-center gap-1 min-w-0 text-[13px] font-medium ${c.unread_count > 0 ? "text-slate-800 font-semibold" : "text-slate-700"}`}>
                 {c.last_outgoing && (
                   <span className="inline-flex shrink-0">
                     <Ticks state={c.last_status === "read" ? "read" : "delivered"} />
@@ -585,7 +714,9 @@ export default function Sidebar() {
     );
   };
 
-  // ===== Header pinned (Diarsipkan + Mira + Melody) — hanya panel NON-arsip =====
+  // ===== Header pinned (Diarsipkan) — hanya panel NON-arsip.
+  // BATCH 1: Mira & Melody DIHAPUS dari sini — sekarang mereka ikut urut
+  // bareng chat biasa (lihat aiConvs + panelChat).
   const renderPinned = (archivedContext: boolean, withArchivedRow: boolean) => {
     if (archivedContext) return null;
     return (
@@ -609,123 +740,6 @@ export default function Sidebar() {
           </button>
         )}
 
-        {/* ===== Mira · CFO AI — PINNED paling atas (role-gated) ===== */}
-        {!loading && me && canUseMira({ role: me.role, roles: me.roles }) && (
-          <Link
-            href="/mira"
-            onTouchStart={aiTapTouchStart}
-            onTouchEnd={(e) => aiTapTouchEnd(e, "/mira")}
-            onClick={(e) => {
-              // Desktop: klik mouse. HP: udah ditangani touchend di atas.
-              e.preventDefault();
-              if (didSwipe.current) return;
-              router.push("/mira");
-            }}
-            className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
-              pathname === "/mira" ? "bg-[color:var(--brand-soft)]" : ""
-            }`}
-          >
-            <div className="relative">
-              <img
-                src="/mira-avatar.png"
-                alt="Mira"
-                width={52}
-                height={52}
-                style={{ width: 52, height: 52 }}
-                className="shrink-0 rounded-full object-cover bg-white shadow-[var(--sh-sm)]"
-              />
-              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-[color:var(--brand-600)]">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
-                </svg>
-              </span>
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="text-[15px] font-semibold text-slate-900 truncate flex items-center gap-1">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-600)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <line x1="12" y1="17" x2="12" y2="22" />
-                    <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
-                  </svg>
-                  <span className="truncate">Mira</span>
-                  <span className="ml-1 px-1.5 py-0.5 rounded bg-[color:var(--brand-50)] text-[10px] font-semibold text-[color:var(--brand-700)] uppercase tracking-wide">
-                    AI
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2 mt-0.5">
-                <div className="text-[13px] text-slate-500 truncate">
-                  {miraLast?.text || "CFO AI · nilai pengajuan dana"}
-                </div>
-                {miraLast?.time && (
-                  <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">
-                    {formatConvTime(miraLast.time)}
-                  </span>
-                )}
-              </div>
-            </div>
-          </Link>
-        )}
-
-        {/* ===== Melody · AI CEO — PINNED, visible untuk SEMUA karyawan login ===== */}
-        {!loading && me && canUseMelody({ role: me.role, roles: me.roles }) && (
-          <Link
-            href="/melody"
-            onTouchStart={aiTapTouchStart}
-            onTouchEnd={(e) => aiTapTouchEnd(e, "/melody")}
-            onClick={(e) => {
-              e.preventDefault();
-              if (didSwipe.current) return;
-              router.push("/melody");
-            }}
-            className={`group relative flex items-center gap-3 px-4 md:px-3 py-3 md:py-2.5 border-b border-slate-100/70 transition hover:bg-slate-50 ${
-              pathname === "/melody" ? "bg-[color:var(--brand-soft)]" : ""
-            }`}
-          >
-            <div className="relative">
-              <span
-                className="inline-flex items-center justify-center shrink-0 rounded-full text-white shadow-[var(--sh-sm)]"
-                style={{
-                  width: 52,
-                  height: 52,
-                  background: "linear-gradient(135deg, #a855f7 0%, #ec4899 100%)",
-                }}
-                aria-label="Melody"
-              >
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 18V5l12-2v13" />
-                  <circle cx="6" cy="18" r="3" />
-                  <circle cx="18" cy="16" r="3" />
-                </svg>
-              </span>
-              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] text-fuchsia-600">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
-                </svg>
-              </span>
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="text-[15px] font-semibold text-slate-900 truncate flex items-center gap-1">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ec4899" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M9 18V5l12-2v13" />
-                    <circle cx="6" cy="18" r="3" />
-                    <circle cx="18" cy="16" r="3" />
-                  </svg>
-                  <span className="truncate">Melody</span>
-                  <span className="ml-1 px-1.5 py-0.5 rounded bg-fuchsia-50 text-[10px] font-semibold text-fuchsia-700 uppercase tracking-wide">
-                    AI
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2 mt-0.5">
-                <div className="text-[13px] text-slate-500 truncate">
-                  AI CEO · analisa stok, sales & absen
-                </div>
-              </div>
-            </div>
-          </Link>
-        )}
       </>
     );
   };
@@ -1178,9 +1192,9 @@ export default function Sidebar() {
                 }}
                 className="flex items-center gap-2 active:scale-95 transition"
               >
-                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Chat Baru</span>
-                <span className="w-11 h-11 rounded-full bg-white text-[color:var(--brand-600)] shadow-[var(--sh-md)] flex items-center justify-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Chat Baru</span>
+                <span className="w-11 h-11 rounded-full bg-[color:var(--brand-600)] text-white shadow-[var(--sh-md)] ring-2 ring-white/70 flex items-center justify-center">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
                   </svg>
                 </span>
@@ -1194,9 +1208,9 @@ export default function Sidebar() {
                 }}
                 className="flex items-center gap-2 active:scale-95 transition"
               >
-                <span className="bg-white text-slate-700 text-[13px] font-medium px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Grup Baru</span>
-                <span className="w-11 h-11 rounded-full bg-white text-[color:var(--brand-600)] shadow-[var(--sh-md)] flex items-center justify-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Grup Baru</span>
+                <span className="w-11 h-11 rounded-full bg-[color:var(--brand-600)] text-white shadow-[var(--sh-md)] ring-2 ring-white/70 flex items-center justify-center">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
                     <circle cx="9" cy="7" r="4" />
                     <path d="M23 11h-6M20 8v6" />
@@ -1206,21 +1220,23 @@ export default function Sidebar() {
             </div>
           )}
 
-          {/* Tombol FAB utama (pensil → ✕ pas kebuka) */}
+          {/* Tombol FAB utama (pensil → ✕ pas kebuka) — BATCH 1: lingkaran
+              teal solid + icon putih stroke tebal biar kontras jelas di
+              background terang maupun gelap. */}
           <button
             type="button"
             onClick={() => setFabOpen((x) => !x)}
             title="Menu"
             aria-label="Menu baru"
-            className="w-14 h-14 rounded-2xl bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] active:scale-95 text-white shadow-[var(--sh-fab)] flex items-center justify-center transition"
+            className="w-14 h-14 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] active:scale-95 text-white shadow-[var(--sh-fab)] ring-2 ring-white/70 flex items-center justify-center transition"
           >
             {fabOpen ? (
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.75" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
             ) : (
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 20h9" />
                 <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
               </svg>
@@ -1288,6 +1304,11 @@ export default function Sidebar() {
                   <div className="text-xs text-slate-500">Jabatan</div>
                   <div className="text-[15px] text-slate-900 break-words">{me?.role || "—"}</div>
                 </div>
+              </div>
+
+              {/* BATCH 1: Ukuran teks (Kecil/Sedang/Besar) — ala WhatsApp */}
+              <div className="px-4 pt-4">
+                <FontSizeSetting />
               </div>
 
               {/* Keluar */}
@@ -1425,6 +1446,9 @@ export default function Sidebar() {
                   </div>
                 </div>
               </div>
+
+              {/* BATCH 1: Ukuran teks (Kecil/Sedang/Besar) — ala WhatsApp */}
+              <FontSizeSetting />
 
               {/* Keluar */}
               <button

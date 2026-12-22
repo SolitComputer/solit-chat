@@ -12,6 +12,7 @@ import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import UserProfilePanel from "@/components/UserProfilePanel";
+import PresenceLine from "@/components/PresenceLine";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { dmTopic, userTopic } from "@/lib/topics";
@@ -553,9 +554,9 @@ export default function DmRoom({ userId }: { userId: string }) {
             )}
             <div className="flex-1 min-w-0">
               <div className="text-[15px] font-semibold text-slate-900 truncate">{other?.name ?? "..."}</div>
-              <div className="text-[12px] text-slate-500 truncate">
-                {other?.role ? `${other.role} · ketuk untuk info` : "ketuk untuk info"}
-              </div>
+              {/* BATCH 1: subtitle = presence (Online / Terakhir dilihat ...).
+                  Data asli nyusul; untuk sekarang fallback "baru saja". */}
+              <PresenceLine isOnline={null} lastSeenAt={null} />
             </div>
           </button>
           <button

@@ -15,9 +15,17 @@ export const metadata: Metadata = {
   description: "Chat internal Solit 03",
 };
 
+// BATCH 1: inline script — apply pilihan ukuran teks SEBELUM paint, biar
+// nggak kedip waktu halaman pertama ke-render (default "medium" kalau belum
+// ada / rusak).
+const FONT_SIZE_BOOT = `(function(){try{var s=localStorage.getItem('app-font-size');if(!/^(small|medium|large)$/.test(s||''))s='medium';document.documentElement.setAttribute('data-font-size',s);}catch(e){document.documentElement.setAttribute('data-font-size','medium');}})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" className={jakarta.variable}>
+    <html lang="id" className={jakarta.variable} data-font-size="medium">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: FONT_SIZE_BOOT }} />
+      </head>
       <body>
         <AndroidBackHandler />
         {children}
