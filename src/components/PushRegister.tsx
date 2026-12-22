@@ -38,6 +38,29 @@ export default function PushRegister() {
         if (perm.receive !== "granted") return;
         if (cancelled) return;
 
+        // BATCH 4b: bikin notification channel high-importance biar notif
+        // nongol sebagai heads-up (bukan "small/default"). Idempoten — Android
+        // nggak bikin duplikat kalau id sudah ada. ID channel harus sama persis
+        // dengan yang dikirim server di push payload (`src/lib/push.ts` →
+        // android.notification.channelId).
+        //   importance: 5  = IMPORTANCE_HIGH (heads-up + sound + vibrate)
+        //   visibility: 1  = VISIBILITY_PUBLIC (tampil penuh di lockscreen)
+        if (typeof Push.createChannel === "function") {
+          try {
+            await Push.createChannel({
+              id: "solit_chat_messages",
+              name: "Pesan",
+              description: "Notifikasi pesan masuk Solit Chat",
+              importance: 5,
+              visibility: 1,
+              vibration: true,
+              lights: true,
+            });
+          } catch (e) {
+            console.error("[push] createChannel gagal", e);
+          }
+        }
+
         await Push.register();
 
         const reg = await Push.addListener("registration", async (t: { value: string }) => {
