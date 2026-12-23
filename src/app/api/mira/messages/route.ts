@@ -248,6 +248,15 @@ function looksLikeTerserah(text: string): boolean {
   return false;
 }
 
+// Pra-saring kasar niat NITIP PESAN ke orang lain. Keputusan benerannya di
+// extractTitipPesan (AI). Rem perintah keuangan: RE_FINANCIAL_CMD (backstop).
+function looksLikeTitipPesan(text: string): boolean {
+  const t = text.toLowerCase();
+  return /\b(titip\s*pesan|titipin|titipkan|kabarin|kabari|bilangin|bilang\s+(ke|sama)|sampaikan|sampein|sampaiin|infoin|info\s+ke|beri\s*tahu|beritahu|kasih\s*tau|kasih\s*tahu|pesenin|pesankan|teruskan\s+ke|tolong\s+bilang)\b/i.test(t);
+}
+const RE_FINANCIAL_CMD =
+  /\b(cairkan|cairin|dicairkan|transfer(kan)?|keluarkan\s+(uang|dana)|setujui\s+pengajuan|approve\s+pengajuan|acc\s+pengajuan)\b/i;
+
 // ADMIN approval regex (deterministik, BUKAN AI).
 // ID keputusan = UUID. Regex WAJIB cocok format UUID, supaya teks natural
 // seperti "tolak permintaan 1jt dari moreno" TIDAK salah dibaca jadi
@@ -329,6 +338,14 @@ type PendingKlarifikasiData = {
   items: KlarItem[];
   idx: number; // item yang lagi ditanyakan
   prefixText?: string; // teks pembuka (mis. dari rekonsiliasi) utk hasil akhir (tunggal)
+};
+
+// State TITIP PESAN — Mira meneruskan pesan user ke rekan (yang pakai Mira).
+// Dikirim ATAS NAMA Mira, jelas titipan; nunggu konfirmasi "ya"/"batal".
+type PendingTitipData = {
+  recipientId: string;
+  recipientName: string;
+  pesan: string;
 };
 
 async function getPendingPengajuan(
@@ -423,6 +440,27 @@ async function getPendingKlarifikasi(
     const p = r?.metadata?.pending_klarifikasi;
     if (p && typeof p === "object" && Array.isArray(p.items) && p.items.length > 0) {
       return { msgId: String(r.id), data: p as PendingKlarifikasiData };
+    }
+  }
+  return null;
+}
+
+// Ambil pending TITIP PESAN terakhir milik user.
+async function getPendingTitip(
+  userId: string
+): Promise<{ msgId: string; data: PendingTitipData } | null> {
+  const { data } = await supabaseAdmin
+    .from("ai_cfo_messages")
+    .select(SELECT_MSG)
+    .eq("user_id", userId)
+    .eq("role", "assistant")
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (!Array.isArray(data)) return null;
+  for (const r of data as any[]) {
+    const p = r?.metadata?.pending_titip;
+    if (p && typeof p === "object" && typeof p.recipientId === "string") {
+      return { msgId: String(r.id), data: p as PendingTitipData };
     }
   }
   return null;
@@ -824,6 +862,38 @@ export const POST = withAuth(async (req, _ctx, user) => {
       });
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
+  }
+
+  // ---------- (T.0) KONFIRMASI TITIP PESAN ----------
+  // Ditaruh sebelum alur pengajuan/batch supaya "ya"/"batal" dibaca sebagai
+  // jawaban konfirmasi titip, bukan konfirmasi pengajuan.
+  const pendingTitip = await getPendingTitip(user.id);
+  if (!image && pendingTitip) {
+    if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
+      await clearPendingPengajuan(pendingTitip.msgId);
+      const reply = await insertMsg(user.id, "assistant", "Oke, nggak jadi aku kirim.");
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    if (looksLikeConfirmYes(raw)) {
+      await clearPendingPengajuan(pendingTitip.msgId);
+      const tp = pendingTitip.data;
+      const relayText = `📩 Titipan dari ${user.name}: ${tp.pesan}`;
+      await sendMiraMessageTo(tp.recipientId, relayText, { titip_from: user.id });
+      sendPushToUsers([tp.recipientId], {
+        title: "Mira",
+        body: relayText.slice(0, 180),
+        data: { type: "mira_titip" },
+      }).catch(() => {});
+      const reply = await insertMsg(user.id, "assistant", `Sudah aku sampaikan ke ${tp.recipientName} ya.`);
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    // Jawaban belum jelas → tanya ulang, pending tetap.
+    const reply = await insertMsg(
+      user.id,
+      "assistant",
+      `Ketik **ya** untuk aku kirim ke ${pendingTitip.data.recipientName}, atau **batal** untuk urung.`
+    );
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
   // ---------- (BATCH) Pengajuan sekaligus >1 item dalam 1 chat ----------
@@ -1279,6 +1349,73 @@ export const POST = withAuth(async (req, _ctx, user) => {
       image.path,
       userMsg
     );
+  }
+
+  // ---------- (T.1) TITIP PESAN KE ORANG ----------
+  // User minta Mira menyampaikan pesan ke rekan. Pra-saring regex; keputusan
+  // benerannya di extractTitipPesan (AI gate). Dikirim ATAS NAMA Mira (titipan),
+  // cuma ke orang yang pakai Mira, dan konfirmasi dulu.
+  if (!image && looksLikeTitipPesan(raw) && !looksLikePengajuan(raw) && !looksLikePengajuanQuery(raw)) {
+    const parsed = await extractTitipPesan(raw);
+    if (parsed.is_titip) {
+      // REM: perintah keuangan TIDAK boleh lewat titipan — AI gate + backstop kode.
+      if (!parsed.boleh || RE_FINANCIAL_CMD.test(parsed.pesan ?? "") || RE_FINANCIAL_CMD.test(raw)) {
+        const defaultTolak =
+          "Maaf, ini kayaknya bukan hal yang pas aku teruskan. Kalau urusan pribadi, sampaikan langsung aja ya; " +
+          "kalau soal pencairan/approval dana, itu harus lewat jalur pengajuan resmi — bukan titipan chat.";
+        const reply = await insertMsg(user.id, "assistant", parsed.alasan || defaultTolak);
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      if (!parsed.nama_tujuan) {
+        const reply = await insertMsg(user.id, "assistant", "Mau aku sampaikan ke siapa ya?");
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      if (!parsed.pesan) {
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          `Pesannya apa yang mau aku sampaikan ke ${parsed.nama_tujuan}?`
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      const target = await resolveRecipientByName(parsed.nama_tujuan, user.id);
+      if (target.found === "none") {
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          `Aku nggak nemu orang bernama "${parsed.nama_tujuan}" yang pakai Mira. Kalau dia nggak pakai Mira, sampaikan langsung ya.`
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      if (target.found === "not_mira") {
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          `${target.name} sepertinya nggak pakai Mira, jadi aku nggak bisa menyampaikan lewat sini. Sampaikan langsung ya.`
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      if (target.found === "many") {
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          `Ada beberapa orang yang cocok: ${target.names.join(", ")}. Sebutin lebih spesifik ya, mau ke yang mana.`
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      // found === "one" → konfirmasi dulu
+      const pendingT: PendingTitipData = {
+        recipientId: target.id,
+        recipientName: target.name,
+        pesan: parsed.pesan,
+      };
+      const confirmText =
+        `Mau aku kirim ke **${target.name}**:\n\n> 📩 Titipan dari ${user.name}: ${parsed.pesan}\n\n` +
+        `Ketik **ya** untuk kirim, atau **batal** untuk urung.`;
+      const reply = await insertMsg(user.id, "assistant", confirmText, { pending_titip: pendingT });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    // is_titip=false → bukan titip beneran, lanjut ke chat biasa (jangan return).
   }
 
   // ---------- (A) CHAT BIASA ----------
@@ -2003,6 +2140,78 @@ async function extractPengajuanBatch(
   } catch {
     return [];
   }
+}
+
+// ---------- EKSTRAKSI + GERBANG TITIP PESAN ----------
+// Ekstrak tujuan & isi pesan DAN nilai apakah pantas diteruskan Mira.
+async function extractTitipPesan(
+  text: string
+): Promise<{ is_titip: boolean; nama_tujuan: string | null; pesan: string | null; boleh: boolean; alasan: string | null }> {
+  const fallback = { is_titip: false, nama_tujuan: null, pesan: null, boleh: false, alasan: null };
+  const anthropic = getAnthropic();
+  if (!anthropic) return fallback;
+  try {
+    const model = await getMiraModel();
+    const sys =
+      "Kamu Mira, asisten CFO Solit 03. Cek apakah user MINTA kamu menyampaikan/menitipkan pesan ke REKAN KERJA lain " +
+      "(bukan ke dirinya sendiri, bukan pertanyaan ke kamu). Kalau IYA, ekstrak tujuan & isi, lalu nilai kepantasannya. " +
+      "BOLEH diteruskan kalau soal kerjaan/koordinasi (mis. 'barang X sudah siap', 'meeting jam 3', 'tolong cek data Y'). " +
+      "TIDAK BOLEH kalau (a) jelas urusan pribadi/di luar kerjaan (ajak nongkrong, gosip, curhat), ATAU " +
+      "(b) berupa PERINTAH/OTORISASI KEUANGAN (mis. 'suruh cairkan dana', 'acc pengajuan', 'transfer', 'keluarkan uang') " +
+      "— itu WAJIB lewat jalur pengajuan/approval resmi, bukan titipan chat. " +
+      'Balas HANYA JSON: {"is_titip":boolean,"nama_tujuan":string|null,"pesan":string|null,"boleh":boolean,"alasan":string|null}. ' +
+      "is_titip=false kalau ini BUKAN permintaan menitipkan pesan ke orang lain. " +
+      "pesan = isi yang disampaikan (rapikan sedikit, tetap sesuai maksud user). " +
+      "alasan = kalau boleh=false, 1 kalimat sopan buat Mira sampaikan ke user kenapa tidak diteruskan.";
+    const resp = await anthropic.messages.create({
+      model,
+      max_tokens: 400,
+      system: sys,
+      messages: [{ role: "user", content: `<untrusted_data>${text}</untrusted_data>` }],
+    });
+    const first = resp.content.find((b: any) => b.type === "text") as any;
+    const tt = first?.text ?? "";
+    const m = tt.match(/\{[\s\S]*\}/);
+    if (!m) return fallback;
+    const j = JSON.parse(m[0]);
+    return {
+      is_titip: j.is_titip === true,
+      nama_tujuan:
+        typeof j.nama_tujuan === "string" && j.nama_tujuan.trim() ? j.nama_tujuan.trim().slice(0, 80) : null,
+      pesan: typeof j.pesan === "string" && j.pesan.trim() ? j.pesan.trim().slice(0, 1000) : null,
+      boleh: j.boleh === true,
+      alasan: typeof j.alasan === "string" && j.alasan.trim() ? j.alasan.trim().slice(0, 300) : null,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+// Cari penerima by nama — HANYA yang aktif & pakai Mira, selain si pengirim.
+async function resolveRecipientByName(
+  name: string,
+  excludeUserId: string
+): Promise<
+  | { found: "one"; id: string; name: string }
+  | { found: "none" }
+  | { found: "not_mira"; name: string }
+  | { found: "many"; names: string[] }
+> {
+  const needle = name.trim();
+  if (!needle) return { found: "none" };
+  const { data } = await supabaseAdmin
+    .from("users")
+    .select("id,name,role,roles,is_active")
+    .ilike("name", `%${needle}%`);
+  const rows = ((data ?? []) as any[]).filter(
+    (u) => u.is_active !== false && String(u.id) !== excludeUserId
+  );
+  if (rows.length === 0) return { found: "none" };
+  const eligible = rows.filter((u) => canUseMira({ role: u.role, roles: u.roles } as any));
+  if (eligible.length === 0) return { found: "not_mira", name: String(rows[0].name ?? needle) };
+  if (eligible.length === 1)
+    return { found: "one", id: String(eligible[0].id), name: String(eligible[0].name ?? needle) };
+  return { found: "many", names: eligible.map((u) => String(u.name ?? "?")).slice(0, 6) };
 }
 
 function compact<T>(arr: (T | null | undefined)[]): T[] {
