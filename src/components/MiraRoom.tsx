@@ -192,10 +192,13 @@ function getVideoDuration(f: File): Promise<number> {
   });
 }
 
+// Cache pesan Mira di level modul → buka lagi langsung muncul, gak skeleton.
+let miraMsgCache: MiraMsg[] | null = null;
+
 export default function MiraRoom() {
   const router = useRouter();
-  const [messages, setMessages] = useState<MiraMsg[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [messages, setMessages] = useState<MiraMsg[]>(miraMsgCache ?? []);
+  const [loading, setLoading] = useState(miraMsgCache === null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [atts, setAtts] = useState<LocalAtt[]>([]);
@@ -261,7 +264,10 @@ export default function MiraRoom() {
     try {
       const r = await fetch("/api/mira/messages");
       const d = await r.json();
-      if (d.success) setMessages(d.messages);
+      if (d.success) {
+        setMessages(d.messages);
+        miraMsgCache = d.messages; // simpan → buka lagi langsung muncul
+      }
     } finally {
       setLoading(false);
     }
