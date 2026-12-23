@@ -252,7 +252,7 @@ function looksLikeTerserah(text: string): boolean {
 // extractTitipPesan (AI). Rem perintah keuangan: RE_FINANCIAL_CMD (backstop).
 function looksLikeTitipPesan(text: string): boolean {
   const t = text.toLowerCase();
-  return /\b(titip\s*pesan|titipin|titipkan|kabarin|kabari|bilangin|bilang\s+(ke|sama)|sampaikan|sampein|sampaiin|infoin|info\s+ke|beri\s*tahu|beritahu|kasih\s*tau|kasih\s*tahu|pesenin|pesankan|teruskan\s+ke|tolong\s+bilang)\b/i.test(t);
+  return /\b(titip\s*pesan|titipin|titipkan|kabarin|kabari|bilangin|bilang\s+(ke|sama)|sampaikan|sampein|sampaiin|infoin|info\s+ke|beri\s*tahu|beritahu|kasih\s*tau|kasih\s*tahu|pesenin|pesankan|teruskan\s+ke|tolong\s+bilang|balas(in|kan)?\s+ke|bales(in)?\s+ke)\b/i.test(t);
 }
 const RE_FINANCIAL_CMD =
   /\b(cairkan|cairin|dicairkan|transfer(kan)?|keluarkan\s+(uang|dana)|setujui\s+pengajuan|approve\s+pengajuan|acc\s+pengajuan)\b/i;
@@ -1149,7 +1149,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // Niat membatalkan TAPI tidak ada draft pending → pengajuan sudah tersubmit.
   // Mira tidak bisa membatalkan yang sudah masuk → arahkan ke Purchasing.
-  if (!image && !pending && looksLikeCancel(raw) && !looksLikePengajuanQuery(raw)) {
+  if (!image && !pending && looksLikeCancel(raw) && !looksLikePengajuanQuery(raw) && !looksLikeTitipPesan(raw)) {
     const reply = await insertMsg(
       user.id,
       "assistant",
@@ -1360,7 +1360,10 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // User minta Mira menyampaikan pesan ke rekan. Pra-saring regex; keputusan
   // benerannya di extractTitipPesan (AI gate). Dikirim ATAS NAMA Mira (titipan),
   // cuma ke orang yang pakai Mira, dan konfirmasi dulu.
-  if (!image && looksLikeTitipPesan(raw) && !looksLikePengajuan(raw) && !looksLikePengajuanQuery(raw)) {
+  // Sengaja TANPA !looksLikePengajuanQuery: pesan titip wajar memuat kata
+  // "nanya/cek/lihat/apa". Pesan yang cuma nanya ke Mira disaring gate AI
+  // (is_titip=false → lanjut ke chat biasa).
+  if (!image && looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) {
     const parsed = await extractTitipPesan(raw);
     if (parsed.is_titip) {
       // REM: perintah keuangan TIDAK boleh lewat titipan — AI gate + backstop kode.
