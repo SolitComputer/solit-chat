@@ -61,7 +61,7 @@ export const GET = withAuth(async (req) => {
     if (contentLength) headers["Content-Length"] = contentLength;
 
     // Stream body ke client — nggak perlu load whole file ke memory.
-    return new Response(r.body, { status: 200, headers });
+    return new NextResponse(r.body, { status: 200, headers });
   } catch {
     return NextResponse.json(
       { success: false, message: "Gagal menghubungi storage" },
