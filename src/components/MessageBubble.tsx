@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import AttachmentView from "@/components/AttachmentView";
 import Avatar from "@/components/Avatar";
 import PollView from "@/components/PollView";
@@ -152,7 +152,7 @@ function renderContentWithMentions(
   return out;
 }
 
-export default function MessageBubble({
+function MessageBubble({
   msg,
   mine,
   conv,
@@ -469,3 +469,20 @@ export default function MessageBubble({
     </div>
   );
 }
+
+// Parent (DmRoom/GroupRoom) ngasih callback inline → referensi fungsi ganti tiap
+// render. Comparator ini abaikan semua prop yang namanya diawali `on` (callback)
+// dan shallow-compare sisanya. `msg` cukup dibandingkan by-reference karena
+// parent nge-set pesan baru lewat state baru (bukan mutasi).
+function areEqual(prev: Readonly<Props>, next: Readonly<Props>): boolean {
+  const keys = Object.keys(next) as Array<keyof Props>;
+  for (const k of keys) {
+    if (typeof k === "string" && k.startsWith("on")) continue;
+    if ((prev as Record<string, unknown>)[k as string] !== (next as Record<string, unknown>)[k as string]) {
+      return false;
+    }
+  }
+  return Object.keys(prev).length === Object.keys(next).length;
+}
+
+export default memo(MessageBubble, areEqual);
