@@ -511,7 +511,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const busy = disabled || uploading || sending;
 
   return (
-    <div className="bg-white border-t border-[color:var(--border-default)] px-3 py-2 relative">
+<div className="bg-white dark:bg-slate-900 border-t border-[color:var(--border-default)] px-3 py-2 relative">
       {/* Reply preview */}
       {replyTo && !editing && (
         <div className="mb-2 bg-[color:var(--brand-50)] rounded-xl px-3 py-2 flex items-start gap-2 shadow-[var(--sh-xs)] border-l-[3px] border-[color:var(--brand-600)]">
@@ -737,7 +737,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           placeholder={editing ? "Edit pesan..." : file ? "Tambahkan keterangan..." : "Ketik pesan"}
            rows={1}
           disabled={disabled || uploading}
-          className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white transition-all placeholder:text-slate-400"
+className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white dark:focus:bg-slate-800 transition-all text-slate-900 dark:text-slate-100 caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
 
         {!editing && !text.trim() && !file ? (
