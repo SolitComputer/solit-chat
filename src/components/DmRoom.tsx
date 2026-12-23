@@ -21,6 +21,7 @@ import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { dmTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
+import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
 import { useIsTouch } from "@/lib/useIsTouch";
@@ -37,7 +38,7 @@ function dayKey(iso: string): string {
 
 // ── Cache antar-buka chat (biar gak skeleton tiap masuk DM) ──────────────
 // Level modul: bertahan selama app hidup, hilang kalau reload halaman.
-const dmMsgCache = new Map<string, BubbleMsg[]>(); // userId → pesan terakhir
+// pesan DM sekarang di localStorage (@/lib/msgCache) → tahan walau app ditutup
 let meCache: string | null = null;                 // id gw (gak berubah 1 sesi)
 let usersCache: Other[] | null = null;             // daftar user (jarang berubah)
 
@@ -45,8 +46,8 @@ export default function DmRoom({ userId }: { userId: string }) {
   const isTouch = useIsTouch();
   const [me, setMe] = useState<string | null>(meCache);
   const [other, setOther] = useState<Other | null>(() => usersCache?.find((u) => u.id === userId) ?? null);
-  const [messages, setMessages] = useState<BubbleMsg[]>(() => dmMsgCache.get(userId) ?? []);
-  const [loading, setLoading] = useState(() => !dmMsgCache.has(userId));
+   const [messages, setMessages] = useState<BubbleMsg[]>(() => getCachedMessages<BubbleMsg>(`dm:${userId}`) ?? []);
+  const [loading, setLoading] = useState(() => getCachedMessages<BubbleMsg>(`dm:${userId}`) === null);
 
   const [replyTo, setReplyTo] = useState<BubbleMsg | null>(null);
   const [editing, setEditing] = useState<BubbleMsg | null>(null);
@@ -174,7 +175,7 @@ export default function DmRoom({ userId }: { userId: string }) {
     const d = await r.json();
     if (d.success) {
       setMessages(d.messages);
-      dmMsgCache.set(userId, d.messages); // simpan → buka lagi langsung muncul
+         setCachedMessages(`dm:${userId}`, d.messages); // simpan ke localStorage → buka lagi instan
       // Setiap kali GET ini men-mark messages jadi "read" di DB, kita HARUS kabari
       // ruang pengirim biar ticks 1→2 realtime. Kalau nggak, centang cuma update
       // waktu user keluar-masuk chat.
@@ -220,7 +221,7 @@ export default function DmRoom({ userId }: { userId: string }) {
   useEffect(() => {
     // Ada di cache → tampil instan (gak skeleton), fetch terbaru jalan di belakang.
     // Belum ada → baru skeleton.
-    const cached = dmMsgCache.get(userId);
+      const cached = getCachedMessages<BubbleMsg>(`dm:${userId}`);
     if (cached) {
       setMessages(cached);
       setLoading(false);

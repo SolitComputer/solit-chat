@@ -7,6 +7,7 @@ import EmptyState from "@/components/EmptyState";
 import { Lightbox } from "@/components/AttachmentView";
 import { formatTime, formatDateSeparator } from "@/lib/format";
 import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
+import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 
 type MiraMsg = {
   id: string;
@@ -192,13 +193,13 @@ function getVideoDuration(f: File): Promise<number> {
   });
 }
 
-// Cache pesan Mira di level modul → buka lagi langsung muncul, gak skeleton.
-let miraMsgCache: MiraMsg[] | null = null;
+// Cache pesan Mira di localStorage (@/lib/msgCache) → tahan walau app ditutup.
+const MIRA_CACHE_KEY = "mira";
 
 export default function MiraRoom() {
   const router = useRouter();
-  const [messages, setMessages] = useState<MiraMsg[]>(miraMsgCache ?? []);
-  const [loading, setLoading] = useState(miraMsgCache === null);
+  const [messages, setMessages] = useState<MiraMsg[]>(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) ?? []);
+  const [loading, setLoading] = useState(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) === null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [atts, setAtts] = useState<LocalAtt[]>([]);
@@ -266,7 +267,7 @@ export default function MiraRoom() {
       const d = await r.json();
       if (d.success) {
         setMessages(d.messages);
-        miraMsgCache = d.messages; // simpan → buka lagi langsung muncul
+        setCachedMessages(MIRA_CACHE_KEY, d.messages); // simpan ke localStorage
       }
     } finally {
       setLoading(false);
