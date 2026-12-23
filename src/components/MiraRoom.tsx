@@ -10,6 +10,12 @@ import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
+import dynamic from "next/dynamic";
+
+const MiraChart = dynamic(() => import("@/components/MiraChart"), {
+  ssr: false,
+  loading: () => <div className="mt-2 h-[230px] w-[min(520px,72vw)] rounded-lg bg-black/5 animate-pulse" />,
+});
 
 type MiraMsg = {
   id: string;
@@ -218,7 +224,7 @@ export default function MiraRoom() {
   } | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const firstScrollRef = useRef(true);
-   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   // Context menu (long-press / klik-kanan) + forward — biar Mira punya
   // Teruskan/Salin kayak chat biasa.
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: MiraMsg } | null>(null);
@@ -241,7 +247,7 @@ export default function MiraRoom() {
       startReply(m);
     } else if (action === "copy") {
       const t = plainText(m.content);
-      if (t) navigator.clipboard?.writeText(t).catch(() => {});
+      if (t) navigator.clipboard?.writeText(t).catch(() => { });
     } else if (action === "forward") {
       const t = plainText(m.content);
       setForwardPayload([
@@ -311,7 +317,7 @@ export default function MiraRoom() {
       const r = await fetch("/api/mira/messages");
       const d = await r.json();
       if (d.success) {
-        setMessages(d.messages);  
+        setMessages(d.messages);
         setCachedMessages(MIRA_CACHE_KEY, d.messages); // simpan ke localStorage
       }
     } finally {
@@ -619,7 +625,7 @@ export default function MiraRoom() {
                         <div className="mr-2 self-end"><MiraAvatar size={28} /></div>
                       )}
                       {!mine && consecutive && <div className="w-[36px] shrink-0" aria-hidden />}
-                                         <div
+                      <div
                         className="relative max-w-[85%] md:max-w-[70%]"
                         onTouchStart={(e) => handleTouchStart(e, m)}
                         onTouchEnd={cancelLongPress}
@@ -710,6 +716,7 @@ export default function MiraRoom() {
                               {renderContent(parsed.text)}
                             </div>
                           )}
+                          {!mine && m.metadata?.chart ? <MiraChart raw={m.metadata.chart} /> : null}
                           {showOptions && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               {parsed.options.map((opt) => (
