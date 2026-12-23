@@ -45,7 +45,8 @@ export default function Sidebar() {
   const [me, setMe] = useState<Me | null>(null);
   const [convs, setConvs] = useState<Conv[]>([]);            // daftar NON-arsip (Chat/Grup)
   const [archivedConvs, setArchivedConvs] = useState<Conv[]>([]); // daftar ARSIP — selalu di-load (buat pager)
-  const [archivedCount, setArchivedCount] = useState(0);
+    const [archivedCount, setArchivedCount] = useState(0);
+  const [communityPending, setCommunityPending] = useState(0); // total permintaan gabung yang perlu di-ACC
   const [viewArchived, setViewArchived] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -124,6 +125,37 @@ export default function Sidebar() {
   useEffect(() => {
     load();
   }, [load, pathname]);
+
+  // Badge Komunitas: total permintaan gabung yang perlu di-ACC (poll 30 detik).
+  useEffect(() => {
+    if (!me?.id) return;
+    let cancelled = false;
+    async function fetchPending() {
+      try {
+        const r = await fetch("/api/communities");
+        const d = await r.json();
+        if (cancelled || !d?.success) return;
+        const total = (d.communities ?? []).reduce(
+          (s: number, c: any) => s + (c.pending_count ?? 0),
+          0
+        );
+        setCommunityPending(total);
+      } catch {
+        /* diem — poll berikut coba lagi */
+      }
+    }
+    fetchPending();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") fetchPending();
+    }, 30_000);
+    const onVis = () => { if (document.visibilityState === "visible") fetchPending(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [me?.id, pathname]);
 
   // BATCH 2.3: back button handling.
   // app:back → tutup overlay yang lagi kebuka (prioritas tinggi ke rendah).
@@ -993,12 +1025,17 @@ export default function Sidebar() {
           onClick={() => router.push("/communities")}
           className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
         >
-          <span className="flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] text-slate-400 scale-[0.88]">
+          <span className="relative flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] text-slate-400 scale-[0.88]">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="4" width="18" height="16" rx="5" />
               <circle cx="12" cy="10" r="2.3" />
               <path d="M8.5 16.5c0-2 1.8-3 3.5-3s3.5 1 3.5 3" />
             </svg>
+            {communityPending > 0 && (
+              <span className="absolute -top-0.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-br from-rose-500 to-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-[0_2px_6px_rgba(244,63,94,0.4)] ring-2 ring-white">
+                {communityPending > 99 ? "99+" : communityPending}
+              </span>
+            )}
           </span>
           <span className="text-[11px] transition-all duration-300 text-slate-400 font-medium">Komunitas</span>
         </button>

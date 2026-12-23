@@ -15,19 +15,62 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   }
   const rows = (mem ?? []).map((r: any) => ({ ...r.chat_communities, my_role: r.role }));
 
-  // Hitung jumlah grup per komunitas (buat subtitle "X grup").
+  // Jumlah grup + pending join-request per komunitas.
   const ids = rows.map((c: any) => c.id);
   const counts = new Map<string, number>();
+  const groupToComm = new Map<string, string>();
+  const allGroupIds: string[] = [];
   if (ids.length > 0) {
     const { data: grps } = await supabaseAdmin
       .from("chat_groups")
-      .select("community_id")
+      .select("id, community_id")
       .in("community_id", ids);
     (grps ?? []).forEach((g: any) => {
-      if (g.community_id) counts.set(g.community_id, (counts.get(g.community_id) ?? 0) + 1);
+      if (g.community_id) {
+        counts.set(g.community_id, (counts.get(g.community_id) ?? 0) + 1);
+        groupToComm.set(g.id, g.community_id);
+        allGroupIds.push(g.id);
+      }
     });
   }
-  const communities = rows.map((c: any) => ({ ...c, group_count: counts.get(c.id) ?? 0 }));
+
+  // Pending join-request per komunitas — cuma grup yang user bisa kelola
+  // (admin komunitas → semua grup; selain itu → grup yang user owner-nya).
+  const pendingByComm = new Map<string, number>();
+  if (allGroupIds.length > 0) {
+    const adminCommIds = new Set(rows.filter((c: any) => c.my_role === "admin").map((c: any) => c.id));
+    const manageable = new Set<string>();
+    allGroupIds.forEach((gid) => {
+      const cid = groupToComm.get(gid);
+      if (cid && adminCommIds.has(cid)) manageable.add(gid);
+    });
+    const { data: owned } = await supabaseAdmin
+      .from("chat_group_members")
+      .select("group_id")
+      .eq("user_id", user.id)
+      .eq("role", "owner")
+      .in("group_id", allGroupIds);
+    (owned ?? []).forEach((o: any) => manageable.add(o.group_id));
+
+    const manageableIds = Array.from(manageable);
+    if (manageableIds.length > 0) {
+      const { data: pend } = await supabaseAdmin
+        .from("chat_group_join_requests")
+        .select("group_id")
+        .eq("status", "pending")
+        .in("group_id", manageableIds);
+      (pend ?? []).forEach((p: any) => {
+        const cid = groupToComm.get(p.group_id);
+        if (cid) pendingByComm.set(cid, (pendingByComm.get(cid) ?? 0) + 1);
+      });
+    }
+  }
+
+  const communities = rows.map((c: any) => ({
+    ...c,
+    group_count: counts.get(c.id) ?? 0,
+    pending_count: pendingByComm.get(c.id) ?? 0,
+  }));
   return NextResponse.json({ success: true, communities });
 });
 
