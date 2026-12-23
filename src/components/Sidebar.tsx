@@ -611,10 +611,10 @@ export default function Sidebar() {
     const href = isAi === "mira"
       ? "/mira"
       : isAi === "melody"
-      ? "/melody"
-      : c.type === "dm"
-      ? `/dm/${c.id}`
-      : `/group/${c.id}`;
+        ? "/melody"
+        : c.type === "dm"
+          ? `/dm/${c.id}`
+          : `/group/${c.id}`;
     const active = pathname === href;
     return (
       <Link
@@ -650,13 +650,12 @@ export default function Sidebar() {
             toggleSelect(c);
           }
         }}
-        className={`group relative flex items-center gap-3 px-4 md:px-3 py-3.5 md:py-2.5 border-b border-slate-100/60 transition-colors select-none ${
-          !isAi && selected.has(`${c.type}:${c.id}`)
+        className={`group relative flex items-center gap-3 px-4 md:px-3 py-3.5 md:py-2.5 border-b border-slate-100/60 transition-colors select-none ${!isAi && selected.has(`${c.type}:${c.id}`)
             ? "bg-[color:var(--brand-50)]"
             : active
-            ? "bg-cyan-50"
-            : "hover:bg-slate-50 active:bg-slate-100"
-        }`}
+              ? "bg-cyan-50"
+              : "hover:bg-slate-50 active:bg-slate-100"
+          }`}
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
       >
         <div className="relative">
@@ -760,9 +759,8 @@ export default function Sidebar() {
             </div>
             <div className="shrink-0 flex items-center">
               <span
-                className={`text-[11px] tabular-nums ${
-                  c.unread_count > 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"
-                } md:group-hover:hidden`}
+                className={`text-[11px] tabular-nums ${c.unread_count > 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"
+                  } md:group-hover:hidden`}
               >
                 {formatConvTime(c.last_time)}
               </span>
@@ -864,28 +862,28 @@ export default function Sidebar() {
       const title = isArch
         ? "Arsip kosong"
         : kind === "group"
-        ? "Belum ada grup"
-        : filter === "unread"
-        ? "Semua chat sudah dibaca"
-        : q
-        ? "Tidak ada hasil"
-        : "Belum ada percakapan";
+          ? "Belum ada grup"
+          : filter === "unread"
+            ? "Semua chat sudah dibaca"
+            : q
+              ? "Tidak ada hasil"
+              : "Belum ada percakapan";
       const subtitle = q
         ? `Tidak menemukan chat dengan kata "${q}".`
         : isArch
-        ? "Chat yang kamu arsipkan akan muncul di sini."
-        : kind === "group"
-        ? "Buat grup baru untuk mulai berkomunikasi dengan tim."
-        : filter === "unread"
-        ? "Nggak ada pesan belum dibaca. Mantul."
-        : "Mulai chat baru dengan rekan kerjamu.";
+          ? "Chat yang kamu arsipkan akan muncul di sini."
+          : kind === "group"
+            ? "Buat grup baru untuk mulai berkomunikasi dengan tim."
+            : filter === "unread"
+              ? "Nggak ada pesan belum dibaca. Mantul."
+              : "Mulai chat baru dengan rekan kerjamu.";
       return <EmptyState icon={icon} title={title} subtitle={subtitle} size="sm" />;
     }
     return list.map(renderRow);
   };
 
   // Bottom nav (mobile) — dipakai di daftar chat & halaman profil
-      const bottomNavBar = (
+  const bottomNavBar = (
     <div
       className="md:hidden shrink-0 relative bg-white/95 backdrop-blur-xl border-t border-slate-100/70 rounded-t-[28px] shadow-[var(--sh-nav-top)]"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
@@ -908,9 +906,9 @@ export default function Sidebar() {
         <button
           type="button"
           onClick={() => goToTab(0)}
-         className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
+          className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
         >
-<span className={`flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform ${activeTab === 0 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
+          <span className={`flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform ${activeTab === 0 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
             </svg>
@@ -983,7 +981,7 @@ export default function Sidebar() {
     width: "400%",
     touchAction: "pan-y", // horizontal = kita handle (geser tab), vertical = scroll list
     transform: `translateX(calc(${(-activeTab * 100) / 4}% + ${dragX}px))`,
-       transition: dragging ? "none" : "transform 340ms cubic-bezier(0.32, 0.72, 0, 1)",
+    transition: dragging ? "none" : "transform 340ms cubic-bezier(0.32, 0.72, 0, 1)",
   };
 
   return (
@@ -996,11 +994,10 @@ export default function Sidebar() {
           onClick={() => setViewArchived(false)}
           title="Chats"
           aria-label="Chats"
-          className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all ${
-            !viewArchived
+          className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all ${!viewArchived
               ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
               : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-          }`}
+            }`}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
@@ -1013,11 +1010,10 @@ export default function Sidebar() {
           onClick={() => setViewArchived(true)}
           title="Arsip"
           aria-label="Arsip"
-          className={`relative mt-1 w-11 h-11 rounded-xl flex items-center justify-center transition-all ${
-            viewArchived
+          className={`relative mt-1 w-11 h-11 rounded-xl flex items-center justify-center transition-all ${viewArchived
               ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
               : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-          }`}
+            }`}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="21 8 21 21 3 21 3 8" />
@@ -1051,7 +1047,7 @@ export default function Sidebar() {
       <div className="relative flex-1 flex flex-col min-w-0 h-full bg-[color:var(--surface-panel)]">
         {/* Action bar mode-pilih (ala WA) — gantikan header pas ada chat terpilih */}
         {selectMode && (
-          <div className="bg-[#0f172a] text-white px-2 md:px-3 py-2.5 flex items-center gap-1 shadow-sm min-h-[60px]">
+          <div className="bg-[#0f172a] text-white px-2 md:px-3 py-2.5 flex items-center gap-1 shadow-sm min-h-[60px] safe-top">
             <button
               type="button"
               onClick={clearSelection}
@@ -1117,81 +1113,81 @@ export default function Sidebar() {
             di tab Profil (3) header disembunyikan supaya nggak nindih
             hero panel Profil. Desktop tetep pakai viewArchived. */}
         {!selectMode && (
-        <div className={`${activeTab === 3 ? "max-md:hidden" : ""} md-header-grad md:bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] relative`}>
-          <div className="flex-1 min-w-0 flex items-center">
-            <div className="md:hidden text-[20px] font-extrabold truncate tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]">
-              {activeTab === 0 ? "Solit Chat" : activeTab === 1 ? "Grup" : activeTab === 2 ? "Arsip" : "Profil"}
+          <div className={`${activeTab === 3 ? "max-md:hidden" : ""} md-header-grad md:bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] relative safe-top`}>
+            <div className="flex-1 min-w-0 flex items-center">
+              <div className="md:hidden text-[20px] font-extrabold truncate tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]">
+                {activeTab === 0 ? "Solit Chat" : activeTab === 1 ? "Grup" : activeTab === 2 ? "Arsip" : "Profil"}
+              </div>
+              <div className="hidden md:block text-lg font-semibold truncate">
+                {viewArchived ? "Arsip" : "Chats"}
+              </div>
             </div>
-            <div className="hidden md:block text-lg font-semibold truncate">
-              {viewArchived ? "Arsip" : "Chats"}
-            </div>
-          </div>
 
-          {/* Chat Baru — desktop only (mobile lewat FAB) */}
-          <button
-            type="button"
-            onClick={() => setShowNewChat(true)}
-            title="Chat Baru"
-            className="hidden md:flex w-9 h-9 rounded-full hover:bg-slate-100 items-center justify-center text-slate-500 hover:text-slate-900 transition"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-            </svg>
-          </button>
-
-          {/* Menu ⋮ */}
-          <div className="relative">
+            {/* Chat Baru — desktop only (mobile lewat FAB) */}
             <button
               type="button"
-              onClick={() => setMenuOpen((x) => !x)}
-              title="Menu"
-              className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 transition"
+              onClick={() => setShowNewChat(true)}
+              title="Chat Baru"
+              className="hidden md:flex w-9 h-9 rounded-full hover:bg-slate-100 items-center justify-center text-slate-500 hover:text-slate-900 transition"
             >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <circle cx="12" cy="5" r="2" />
-                <circle cx="12" cy="12" r="2" />
-                <circle cx="12" cy="19" r="2" />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
               </svg>
             </button>
-            {menuOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 mt-1 w-44 bg-white rounded-lg shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] z-20 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      router.push("/groups/new");
-                    }}
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
-                  >
-                    Grup Baru
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setShowNotifSound(true);
-                    }}
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
-                  >
-                    Nada Notifikasi
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      logout();
-                    }}
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-red-600"
-                  >
-                    Keluar
-                  </button>
-                </div>
-              </>
-            )}
+
+            {/* Menu ⋮ */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((x) => !x)}
+                title="Menu"
+                className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 transition"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <circle cx="12" cy="5" r="2" />
+                  <circle cx="12" cy="12" r="2" />
+                  <circle cx="12" cy="19" r="2" />
+                </svg>
+              </button>
+              {menuOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                  <div className="absolute right-0 mt-1 w-44 bg-white rounded-lg shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] z-20 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        router.push("/groups/new");
+                      }}
+                      className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
+                    >
+                      Grup Baru
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setShowNotifSound(true);
+                      }}
+                      className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
+                    >
+                      Nada Notifikasi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        logout();
+                      }}
+                      className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-red-600"
+                    >
+                      Keluar
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        </div>
         )}
 
         {/* Search — pill + ikon (ala WA).
@@ -1210,36 +1206,35 @@ export default function Sidebar() {
               placeholder={
                 activeTab === 1 ? "Cari grup..."
                   : (viewArchived || activeTab === 2) ? "Cari di arsip..."
-                  : "Cari atau mulai chat"
+                    : "Cari atau mulai chat"
               }
-              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 md:py-2 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all"           />
+              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 md:py-2 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all" />
           </div>
         </div>
 
         {/* Chip filter — cuma tab Chat (0) di mobile; desktop ngikut !viewArchived. */}
         {!viewArchived && (
           <div className={`${activeTab !== 0 ? "max-md:hidden" : ""} flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden`}>            {chips.map((chip) => {
-              const activeChip = filter === chip.key;
-              return (
-                <button
-                  key={chip.key}
-                  type="button"
-                  onClick={() => setFilter(chip.key)}
-                  className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${
-                    activeChip
-                      ? "bg-grad-brand text-white shadow-[0_2px_8px_rgba(13,148,136,0.35)]"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 ring-1 ring-slate-200/60"
+            const activeChip = filter === chip.key;
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => setFilter(chip.key)}
+                className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${activeChip
+                    ? "bg-grad-brand text-white shadow-[0_2px_8px_rgba(13,148,136,0.35)]"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200 ring-1 ring-slate-200/60"
                   }`}
-                >
-                  {chip.label}
-                  {chip.count ? (
-                    <span className={`ml-1.5 ${activeChip ? "text-teal-100" : "text-[color:var(--brand-600)]"}`}>
-                      {chip.count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
+              >
+                {chip.label}
+                {chip.count ? (
+                  <span className={`ml-1.5 ${activeChip ? "text-teal-100" : "text-[color:var(--brand-600)]"}`}>
+                    {chip.count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
           </div>
         )}
 
@@ -1273,7 +1268,7 @@ export default function Sidebar() {
             {/* Panel 3 — Profil (Anda) — BATCH 2.1 */}
             <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
               {/* Hero gradient + avatar + nama + jabatan */}
-              <div className="relative shrink-0 bg-grad-profile px-2 pt-6 pb-12 overflow-hidden">
+              <div className="relative shrink-0 bg-grad-profile px-2 pt-6 pb-12 overflow-hidden safe-top">
                 {/* Decorative soft blobs — kedalaman tanpa ganggu text */}
                 <div aria-hidden className="absolute -top-20 -right-12 w-56 h-56 rounded-full bg-white/10 blur-3xl pointer-events-none" />
                 <div aria-hidden className="absolute -bottom-24 -left-16 w-60 h-60 rounded-full bg-white/[0.08] blur-3xl pointer-events-none" />
@@ -1469,7 +1464,7 @@ export default function Sidebar() {
             onClick={() => setFabOpen((x) => !x)}
             title="Menu"
             aria-label="Menu baru"
-           className="w-14 h-14 rounded-full bg-grad-brand hover:brightness-110 active:scale-95 text-white shadow-[var(--sh-fab-xl)] ring-2 ring-white/80 flex items-center justify-center transition"
+            className="w-14 h-14 rounded-full bg-grad-brand hover:brightness-110 active:scale-95 text-white shadow-[var(--sh-fab-xl)] ring-2 ring-white/80 flex items-center justify-center transition"
           >
             {fabOpen ? (
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.75" strokeLinecap="round" strokeLinejoin="round">

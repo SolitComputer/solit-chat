@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import AndroidBackHandler from "@/components/AndroidBackHandler";
 import SplashScreen from "@/components/SplashScreen";
@@ -14,6 +14,24 @@ const jakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "Solit Chat",
   description: "Chat internal Solit 03",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,                    // iOS: buka full-screen tanpa chrome Safari
+    title: "Solit Chat",
+    statusBarStyle: "default",        // teks status bar gelap (kebaca di header putih)
+  },
+  icons: {
+    icon: "/icon-192.png",
+    apple: "/apple-touch-icon.png",
+  },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,                    // cegah auto-zoom pas fokus input (rasa native)
+  viewportFit: "cover",              // WAJIB: biar env(safe-area-inset-*) jalan
+  themeColor: "#0d9488",
 };
 
 // BATCH 1: inline script — apply pilihan ukuran teks SEBELUM paint, biar
