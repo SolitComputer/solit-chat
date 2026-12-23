@@ -30,7 +30,6 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,                    // cegah auto-zoom pas fokus input (rasa native)
-  viewportFit: "cover",              // WAJIB: biar env(safe-area-inset-*) jalan
   themeColor: "#0d9488",
 };
 
