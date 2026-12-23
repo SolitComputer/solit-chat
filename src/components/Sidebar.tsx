@@ -885,7 +885,7 @@ export default function Sidebar() {
 
   // ===== Chrome per-panel (mobile): header + search ikut geser bareng panel =====
   const panelHeader = (title: string) => (
-    <div className="md-header-grad text-white px-4 py-2.5 flex items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] shrink-0 relative">
+    <div className="md-header-grad text-white px-4 py-2.5 flex items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] shrink-0 relative safe-top">
       <div className="flex-1 min-w-0 text-[20px] font-extrabold truncate tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]">{title}</div>
       <button
         type="button"
@@ -1152,7 +1152,7 @@ export default function Sidebar() {
             di tab Profil (3) header disembunyikan supaya nggak nindih
             hero panel Profil. Desktop tetep pakai viewArchived. */}
         {!selectMode && (
-          <div className={`${activeTab === 3 ? "max-md:hidden" : ""} md-header-grad md:bg-[#0f172a] text-white px-4 md:px-3 py-2.5 flex items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] relative safe-top`}>
+          <div className="hidden md:flex md-header-grad md:bg-[#0f172a] text-white px-4 md:px-3 py-2.5 items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] relative safe-top">
             <div className="flex-1 min-w-0 flex items-center">
               <div className="md:hidden text-[20px] font-extrabold truncate tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]">
                 {activeTab === 0 ? "Solit Chat" : activeTab === 1 ? "Grup" : activeTab === 2 ? "Arsip" : "Profil"}
@@ -1254,7 +1254,7 @@ export default function Sidebar() {
 
         {/* Chip filter — cuma tab Chat (0) di mobile; desktop ngikut !viewArchived. */}
         {!viewArchived && (
-          <div className={`${activeTab !== 0 ? "max-md:hidden" : ""} flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden`}>
+          <div className="hidden md:flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden">
             {chips.map((chip) => {
             const activeChip = filter === chip.key;
             return (
