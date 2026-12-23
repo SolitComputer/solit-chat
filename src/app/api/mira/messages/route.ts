@@ -670,7 +670,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
         reason = raw.trim();
       }
     }
-    if (shouldExecute) {
+    // GUARD: kalau admin malah BERTANYA (bukan menjawab konfirmasi) — mis.
+    // "kas kita berapa?", "udah ditolak kah?" — JANGAN telan pesannya jadi
+    // "ya"/alasan penolakan. Lewati eksekusi → biarkan jatuh ke chat biasa.
+    // Konfirmasi tetap pending, jadi "ya"/alasan di turn berikutnya tetap jalan.
+    const sepertiPertanyaan = looksLikeStatusOrQuestion(raw) || looksLikePengajuanQuery(raw);
+    if (shouldExecute && !sepertiPertanyaan) {
       await clearPendingApproval(pendingApproval.msgId);
       const result = await executeDecisionAction({
         decisionId: pa.decisionId,
@@ -1257,8 +1262,15 @@ export const POST = withAuth(async (req, _ctx, user) => {
         ringkasan_bisnis: bisnis, // umum untuk semua; bagian sensitif cuma ADMIN/CEO
         cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
         histori_pengajuan: histori.slice(0, 5),
-        // config (angka batas) SENGAJA tidak dikirim: mode chat tidak perlu tahu,
-        // jadi tidak mungkin membocorkannya. Keputusan tetap di decide.ts.
+        // Angka batas internal: HANYA untuk ADMIN/CEO (seeSensitive) — biar Mira
+        // bisa transparan soal dasar keputusannya ke mereka. Role lain tetap null,
+        // jadi tidak mungkin bocor. Keputusan final tetap di decide.ts.
+        aturan_internal: seeSensitive
+          ? {
+              // Pasca-3-pintu: satu-satunya rem keputusan yang masih berlaku.
+              kas_minimum: vars.KAS_MINIMUM,
+            }
+          : null,
         waktu_sekarang: toWIB(new Date().toISOString()),
       });
 
