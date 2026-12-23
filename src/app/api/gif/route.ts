@@ -8,7 +8,8 @@ export const runtime = "nodejs";
 export const GET = withAuth(async (req) => {
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") ?? "").trim();
-  const limit = Math.min(parseInt(searchParams.get("limit") ?? "24"), 50);
+  const limit = Math.min(parseInt(searchParams.get("limit") ?? "50"), 50);
+  const offset = Math.max(parseInt(searchParams.get("offset") ?? "0"), 0);
 
   const key = process.env.GIPHY_API_KEY;
   if (!key) {
@@ -26,7 +27,7 @@ export const GET = withAuth(async (req) => {
     : "https://api.giphy.com/v1/gifs/trending";
   const url =
     `${endpoint}?api_key=${encodeURIComponent(key)}` +
-    `&limit=${limit}&rating=pg-13` +
+    `&limit=${limit}&offset=${offset}&rating=pg-13` +
     (q ? `&q=${encodeURIComponent(q)}` : "");
 
   let data: any;
@@ -63,5 +64,14 @@ export const GET = withAuth(async (req) => {
     height: Number(g.images?.original?.height ?? 0),
   })).filter((g: any) => g.url && g.preview);
 
-  return NextResponse.json({ success: true, gifs });
+  const pagination = data?.pagination ?? {};
+  return NextResponse.json({
+    success: true,
+    gifs,
+    pagination: {
+      total_count: Number(pagination.total_count ?? 0),
+      count: Number(pagination.count ?? gifs.length),
+      offset: Number(pagination.offset ?? offset),
+    },
+  });
 });
