@@ -1240,6 +1240,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   if (
     !image &&
     !looksLikePengajuanQuery(raw) &&
+    !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
     (looksLikePengajuan(raw) || nominalGuess !== null) &&
     countNominals(raw) >= 2
   ) {
@@ -1258,7 +1259,11 @@ export const POST = withAuth(async (req, _ctx, user) => {
     // <2 item valid → lanjut ke alur tunggal di bawah.
   }
 
-  if (!looksLikePengajuanQuery(raw) && (looksLikePengajuan(raw) || nominalGuess !== null)) {
+  if (
+    !looksLikePengajuanQuery(raw) &&
+    !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
+    (looksLikePengajuan(raw) || nominalGuess !== null)
+  ) {
     // Kalau ada image → baca bukti DULU (sebelum gerbang "kurang info").
     // Hasilnya dipakai di dua jalur: fields lengkap (finalize) atau draft
     // (dibawa antar-turn supaya vision nggak dipanggil lagi).
