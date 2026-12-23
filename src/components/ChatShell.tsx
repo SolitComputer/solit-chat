@@ -13,7 +13,8 @@
       pathname.startsWith("/group/") ||
       pathname.startsWith("/groups/") ||
       pathname === "/mira" ||
-      pathname === "/melody";
+      pathname === "/melody" ||
+      pathname === "/pilih-kontak";
 
     return (
       <div className="flex h-screen bg-[color:var(--surface-app)]">

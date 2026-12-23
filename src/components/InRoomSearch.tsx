@@ -45,22 +45,38 @@ export default function InRoomSearch({
           <polyline points="12 19 5 12 12 5" />
         </svg>
       </button>
-      <input
-        ref={inputRef}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            if (e.shiftKey) onPrev();
-            else onNext();
-          } else if (e.key === "Escape") {
-            onClose();
-          }
-        }}
-        placeholder="Cari di percakapan..."
-        className="flex-1 min-w-0 bg-slate-100 rounded-full px-4 py-2 text-[14px] outline-none focus:ring-1 focus:ring-[color:var(--brand-600)]/30"
-      />
+       <div className="relative flex-1 min-w-0">
+        <input
+          ref={inputRef}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (e.shiftKey) onPrev();
+              else onNext();
+            } else if (e.key === "Escape") {
+              onClose();
+            }
+          }}
+          placeholder="Cari di percakapan..."
+          className="w-full bg-slate-100 rounded-full pl-4 pr-10 py-2 text-[14px] outline-none focus:ring-1 focus:ring-[color:var(--brand-600)]/30"
+        />
+        {value.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-300 dark:bg-slate-600 hover:bg-slate-400 dark:hover:bg-slate-500 flex items-center justify-center text-white active:scale-90 transition-all"
+            aria-label="Hapus pencarian"
+            title="Hapus pencarian"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        )}
+      </div>
       <div className="text-[12px] text-slate-500 tabular-nums min-w-[52px] text-center shrink-0">
         {total === 0 ? (value ? "0 hasil" : "") : `${index + 1}/${total}`}
       </div>
