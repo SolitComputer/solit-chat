@@ -35,12 +35,18 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+// ── Cache antar-buka chat (biar gak skeleton tiap masuk DM) ──────────────
+// Level modul: bertahan selama app hidup, hilang kalau reload halaman.
+const dmMsgCache = new Map<string, BubbleMsg[]>(); // userId → pesan terakhir
+let meCache: string | null = null;                 // id gw (gak berubah 1 sesi)
+let usersCache: Other[] | null = null;             // daftar user (jarang berubah)
+
 export default function DmRoom({ userId }: { userId: string }) {
   const isTouch = useIsTouch();
-  const [me, setMe] = useState<string | null>(null);
-  const [other, setOther] = useState<Other | null>(null);
-  const [messages, setMessages] = useState<BubbleMsg[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [me, setMe] = useState<string | null>(meCache);
+  const [other, setOther] = useState<Other | null>(() => usersCache?.find((u) => u.id === userId) ?? null);
+  const [messages, setMessages] = useState<BubbleMsg[]>(() => dmMsgCache.get(userId) ?? []);
+  const [loading, setLoading] = useState(() => !dmMsgCache.has(userId));
 
   const [replyTo, setReplyTo] = useState<BubbleMsg | null>(null);
   const [editing, setEditing] = useState<BubbleMsg | null>(null);
@@ -168,6 +174,7 @@ export default function DmRoom({ userId }: { userId: string }) {
     const d = await r.json();
     if (d.success) {
       setMessages(d.messages);
+      dmMsgCache.set(userId, d.messages); // simpan → buka lagi langsung muncul
       // Setiap kali GET ini men-mark messages jadi "read" di DB, kita HARUS kabari
       // ruang pengirim biar ticks 1→2 realtime. Kalau nggak, centang cuma update
       // waktu user keluar-masuk chat.
@@ -180,23 +187,46 @@ export default function DmRoom({ userId }: { userId: string }) {
   }, [userId, me]);
 
   useEffect(() => {
-    fetch("/api/me")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setMe(d.user.id);
-      });
-    fetch("/api/users")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) {
-          const u = d.users.find((x: Other) => x.id === userId);
-          if (u) setOther(u);
-        }
-      });
+    // /api/me gak pernah berubah 1 sesi → fetch sekali, sisanya dari cache.
+    if (meCache) {
+      setMe(meCache);
+    } else {
+      fetch("/api/me")
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.success) {
+            meCache = d.user.id;
+            setMe(d.user.id);
+          }
+        });
+    }
+    // Daftar user jarang berubah → fetch sekali, cari "other" dari cache.
+    if (usersCache) {
+      const u = usersCache.find((x) => x.id === userId);
+      if (u) setOther(u);
+    } else {
+      fetch("/api/users")
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.success) {
+            usersCache = d.users;
+            const u = d.users.find((x: Other) => x.id === userId);
+            if (u) setOther(u);
+          }
+        });
+    }
   }, [userId]);
 
   useEffect(() => {
-    setLoading(true);
+    // Ada di cache → tampil instan (gak skeleton), fetch terbaru jalan di belakang.
+    // Belum ada → baru skeleton.
+    const cached = dmMsgCache.get(userId);
+    if (cached) {
+      setMessages(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     load().finally(() => setLoading(false));
   }, [load]);
 
