@@ -9,7 +9,7 @@ import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { getSchemaSummary, runReadOnlyQuery } from "@/lib/mira/db-readonly";
 import { buildAttachmentBlocks, detectKind, type MiraAttachment } from "@/lib/mira/attachments";
-import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
+import { decidePengajuan, needKlarifikasi, type DecideInput } from "@/lib/mira/decide";
 import { readBuktiFromImage } from "@/lib/mira/vision";
 import {
   weekRangeWIB,
@@ -310,6 +310,27 @@ type PendingBatchData = {
   stage: "confirm" | "method";
 };
 
+// State NANYA-BALIK (clarify-before-decide). Mira nanya 1 fakta ke pemohon
+// SEBELUM memutuskan. Berlaku buat tunggal (1 item) & borongan (banyak item);
+// item diproses satu-satu. Selama masih tanya-jawab, BELUM ada yang masuk POS.
+const KLAR_CAP = 3; // maks pertanyaan per item; mentok → item itu diputuskan apa adanya
+type KlarItem = {
+  nominal: number;
+  kategori: string;
+  keperluan: string;
+  method: "CASH" | "SALDO";
+  bukti_foto_path: string | null;
+  ada_bukti: boolean;
+  qa: Array<{ tanya: string; jawab: string }>;
+  pendingQ?: string; // pertanyaan yang lagi nunggu dijawab utk item ini
+  settled: boolean; // true = siap diputuskan (cukup info / mentok cap)
+};
+type PendingKlarifikasiData = {
+  items: KlarItem[];
+  idx: number; // item yang lagi ditanyakan
+  prefixText?: string; // teks pembuka (mis. dari rekonsiliasi) utk hasil akhir (tunggal)
+};
+
 async function getPendingPengajuan(
   userId: string
 ): Promise<{ msgId: string; data: PendingPengajuanData } | null> {
@@ -381,6 +402,27 @@ async function getPendingBatch(
     const p = r?.metadata?.pending_batch;
     if (p && typeof p === "object" && Array.isArray(p.items) && p.items.length > 0) {
       return { msgId: String(r.id), data: p as PendingBatchData };
+    }
+  }
+  return null;
+}
+
+// Ambil pending KLARIFIKASI (nanya-balik) terakhir milik user.
+async function getPendingKlarifikasi(
+  userId: string
+): Promise<{ msgId: string; data: PendingKlarifikasiData } | null> {
+  const { data } = await supabaseAdmin
+    .from("ai_cfo_messages")
+    .select(SELECT_MSG)
+    .eq("user_id", userId)
+    .eq("role", "assistant")
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (!Array.isArray(data)) return null;
+  for (const r of data as any[]) {
+    const p = r?.metadata?.pending_klarifikasi;
+    if (p && typeof p === "object" && Array.isArray(p.items) && p.items.length > 0) {
+      return { msgId: String(r.id), data: p as PendingKlarifikasiData };
     }
   }
   return null;
@@ -826,8 +868,45 @@ export const POST = withAuth(async (req, _ctx, user) => {
         return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
       }
       await clearPendingPengajuan(pendingBatch.msgId);
-      return processBatchAndReply(user, pendingBatch.data.items, methods, userMsg);
+      // Masuk tahap NANYA-BALIK dulu (per item) sebelum diputuskan.
+      const klarBatch: PendingKlarifikasiData = {
+        idx: 0,
+        items: pendingBatch.data.items.map((it, i) => ({
+          nominal: it.nominal,
+          kategori: it.kategori,
+          keperluan: it.keperluan,
+          method: methods[i] ?? "CASH",
+          bukti_foto_path: null,
+          ada_bukti: false,
+          qa: [],
+          settled: false,
+        })),
+      };
+      return drivePengajuanKlarifikasi(user, klarBatch, userMsg);
     }
+  }
+  // ---------- (K) PENDING KLARIFIKASI — pemohon jawab pertanyaan Mira ----------
+  // Ditaruh SEBELUM B.2 supaya jawaban klarifikasi tidak ketangkep sebagai
+  // konfirmasi/pengajuan baru. Belum ada yang masuk POS selama tahap ini.
+  const pendingKlar = await getPendingKlarifikasi(user.id);
+  if (!image && pendingKlar) {
+    if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
+      await clearPendingPengajuan(pendingKlar.msgId);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    const kdata = pendingKlar.data;
+    const curItem = kdata.items[kdata.idx];
+    if (curItem && curItem.pendingQ) {
+      curItem.qa.push({ tanya: curItem.pendingQ, jawab: raw.trim().slice(0, 500) });
+      curItem.pendingQ = undefined;
+    }
+    await clearPendingPengajuan(pendingKlar.msgId);
+    return drivePengajuanKlarifikasi(user, kdata, userMsg);
   }
 
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
@@ -856,20 +935,24 @@ export const POST = withAuth(async (req, _ctx, user) => {
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
     await clearPendingPengajuan(pending.msgId);
-    const data: DecideInput = {
-      nominal: pending.data.nominal,
-      kategori: pending.data.kategori ?? "",
-      keperluan: pending.data.keperluan ?? "",
-      ada_bukti: !!pending.data.bukti_foto_path,
+    // Masuk tahap NANYA-BALIK dulu (1 item) sebelum diputuskan.
+    const klarTunggal: PendingKlarifikasiData = {
+      idx: 0,
+      prefixText: pending.data.prefix_text ?? "",
+      items: [
+        {
+          nominal: pending.data.nominal,
+          kategori: pending.data.kategori ?? "",
+          keperluan: pending.data.keperluan ?? "",
+          method,
+          bukti_foto_path: pending.data.bukti_foto_path ?? null,
+          ada_bukti: !!pending.data.bukti_foto_path,
+          qa: [],
+          settled: false,
+        },
+      ],
     };
-    return submitPengajuanAndReply(
-      user,
-      data,
-      pending.data.bukti_foto_path ?? null,
-      method,
-      pending.data.prefix_text ?? "",
-      userMsg
-    );
+    return drivePengajuanKlarifikasi(user, klarTunggal, userMsg);
   }
 
   if (
@@ -1563,7 +1646,8 @@ async function processOnePengajuan(
   user: AuthUser,
   data: DecideInput,
   method: "CASH" | "SALDO",
-  bukti_foto_path: string | null
+  bukti_foto_path: string | null,
+  klarifikasi: Array<{ tanya: string; jawab: string }> = []
 ): Promise<{ res: Awaited<ReturnType<typeof decidePengajuan>>; frId: string | null; frErr: boolean }> {
   const frInsert: Record<string, any> = {
     requester_id: user.id,
@@ -1582,7 +1666,7 @@ async function processOnePengajuan(
   if (frErrObj) console.error("[mira] gagal insert fund_requests:", frErrObj);
   const frId: string | null = fr?.id ?? null;
 
-  const res = await decidePengajuan(user, data);
+  const res = await decidePengajuan(user, data, klarifikasi);
 
   if (res.decisionId) {
     await supabaseAdmin
@@ -1690,9 +1774,10 @@ async function submitPengajuanAndReply(
   bukti_foto_path: string | null,
   method: "CASH" | "SALDO",
   prefixText: string,
-  userMsg: Msg | null
+  userMsg: Msg | null,
+  klarifikasi: Array<{ tanya: string; jawab: string }> = []
 ): Promise<NextResponse> {
-  const { res, frId, frErr } = await processOnePengajuan(user, data, method, bukti_foto_path);
+  const { res, frId, frErr } = await processOnePengajuan(user, data, method, bukti_foto_path, klarifikasi);
   const frFailedNote = frErr
     ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
     : "";
@@ -1715,7 +1800,8 @@ async function processBatchAndReply(
   user: AuthUser,
   items: Array<{ nominal: number; kategori: string; keperluan: string }>,
   methods: ("CASH" | "SALDO")[],
-  userMsg: Msg | null
+  userMsg: Msg | null,
+  qaList: Array<Array<{ tanya: string; jawab: string }>> = []
 ): Promise<NextResponse> {
   const lines: string[] = [];
   for (let i = 0; i < items.length; i++) {
@@ -1727,7 +1813,7 @@ async function processBatchAndReply(
       keperluan: it.keperluan,
       ada_bukti: false,
     };
-    const { res } = await processOnePengajuan(user, data, method, null);
+    const { res } = await processOnePengajuan(user, data, method, null, qaList[i] ?? []);
     const icon =
       res.status === "acc_by_ai" ? "✅" : res.status === "rejected_by_ai" ? "❌" : "🟡";
     const hasil =
@@ -1747,6 +1833,93 @@ async function processBatchAndReply(
   const reply = await insertMsg(user.id, "assistant", replyText);
   return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
 }
+
+// ---------- NANYA-BALIK: driver loop (clarify-before-decide) ----------
+// Jalan item per item. Untuk item yang belum settled: tanya Mira apakah perlu
+// 1 info lagi dari pemohon (needKlarifikasi). Kalau perlu → simpan state &
+// tanya pemohon, selesai turn. Kalau tidak / sudah mentok cap → tandai settled,
+// lanjut item berikutnya. Begitu SEMUA item settled → finalisasi (baru di
+// sinilah pengajuan masuk POS). BELUM ada tulisan ke POS selama tahap ini (1A).
+async function drivePengajuanKlarifikasi(
+  user: AuthUser,
+  data: PendingKlarifikasiData,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  let idx = data.idx;
+  while (idx < data.items.length) {
+    const item = data.items[idx];
+    if (item.settled) {
+      idx++;
+      continue;
+    }
+    if (item.qa.length < KLAR_CAP) {
+      const q = await needKlarifikasi(
+        user,
+        {
+          nominal: item.nominal,
+          kategori: item.kategori,
+          keperluan: item.keperluan,
+          ada_bukti: item.ada_bukti,
+        },
+        item.qa
+      );
+      if (q) {
+        item.pendingQ = q;
+        const next: PendingKlarifikasiData = { ...data, idx };
+        const prefix =
+          data.items.length > 1
+            ? `Soal pengajuan **${item.kategori}** (${rupiah(item.nominal)}) — `
+            : "";
+        const reply = await insertMsg(user.id, "assistant", prefix + q, {
+          pending_klarifikasi: next,
+        });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+    }
+    // Tidak ada pertanyaan (atau sudah mentok cap) → item siap diputuskan.
+    item.settled = true;
+    idx++;
+  }
+  // Semua item settled → finalisasi (baru di sini masuk POS).
+  return finalizeKlarifikasi(user, data.items, data.prefixText ?? "", userMsg);
+}
+
+// Finalisasi setelah tahap nanya-balik selesai. Tunggal → 1 balasan; borongan
+// → 1 ringkasan. Riwayat tanya-jawab tiap item ikut dibawa ke decide (konteks).
+async function finalizeKlarifikasi(
+  user: AuthUser,
+  items: KlarItem[],
+  prefixText: string,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  if (items.length === 1) {
+    const it = items[0];
+    const data: DecideInput = {
+      nominal: it.nominal,
+      kategori: it.kategori,
+      keperluan: it.keperluan,
+      ada_bukti: it.ada_bukti,
+    };
+    return submitPengajuanAndReply(
+      user,
+      data,
+      it.bukti_foto_path,
+      it.method,
+      prefixText,
+      userMsg,
+      it.qa
+    );
+  }
+  const plainItems = items.map((it) => ({
+    nominal: it.nominal,
+    kategori: it.kategori,
+    keperluan: it.keperluan,
+  }));
+  const methods = items.map((it) => it.method);
+  const qaList = items.map((it) => it.qa);
+  return processBatchAndReply(user, plainItems, methods, userMsg, qaList);
+}
+
 async function extractPengajuanFields(
   text: string,
   user: AuthUser

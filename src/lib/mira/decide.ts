@@ -93,7 +93,8 @@ const LEAK_PATTERN = /(auto-?acc|batas|minimum|zona|median)/i;
 
 export async function decidePengajuan(
   user: AuthUser,
-  input: DecideInput
+  input: DecideInput,
+  klarifikasi: Array<{ tanya: string; jawab: string }> = []
 ): Promise<DecideResult> {
   const cfg = await getMiraConfig();
   const vars = defaultVars(cfg);
@@ -145,6 +146,9 @@ export async function decidePengajuan(
         riwayat_kategori_median_nominal: median,
         pengajuan_pemohon_7hari: splitCount,
         pemohon_boleh_lihat_kas: canSeeKas(user),
+        // Tanya-jawab klarifikasi dgn pemohon (kalau ada) — biar verdict final
+        // memperhitungkan jawabannya.
+        klarifikasi_pemohon: klarifikasi,
       };
       const resp = await anthropic.messages.create({
         model,
@@ -280,6 +284,7 @@ export async function decidePengajuan(
     riwayat_kategori_count: riwayat.length,
     riwayat_kategori_median: median,
     pengajuan_7hari: splitCount,
+    klarifikasi_pemohon: klarifikasi,
     ai_raw: aiRaw,
     ai_parsed: aiJson,
     pesan_pemohon: pesanPemohon,
@@ -343,4 +348,60 @@ export async function decidePengajuan(
     requesterIsApprover,
     context: contextSnapshot,
   };
+}
+
+// ---- GATE NANYA-BALIK: cek apakah Mira perlu 1 info lagi dari pemohon SEBELUM
+// memutuskan. Panggilan AI ringan & TERPISAH dari mesin keputusan — TIDAK
+// menulis apa pun ke DB. Return pertanyaan (string) kalau perlu nanya, atau
+// null kalau sudah siap diputuskan. Cap putaran dipegang pemanggil (route).
+export async function needKlarifikasi(
+  user: AuthUser,
+  input: DecideInput,
+  klarifikasi: Array<{ tanya: string; jawab: string }>
+): Promise<string | null> {
+  const anthropic = getAnthropic();
+  if (!anthropic) return null; // tanpa AI → jangan nahan, langsung putuskan
+
+  try {
+    const model = await getMiraModel();
+    const kas = await getKasPosition();
+    const riwayat = await getRiwayatKategori(input.kategori, 10);
+    const context = {
+      pengajuan: input,
+      kas: kas ? { kas: kas.kas } : null,
+      riwayat_kategori: riwayat.slice(0, 5),
+      klarifikasi_sudah_ada: klarifikasi,
+    };
+    const sys =
+      "Kamu Mira, CFO Solit 03, lagi menilai PENGAJUAN DANA. SEBELUM memutuskan, cek: " +
+      "adakah SATU fakta penting yang BELUM kamu tahu, HANYA bisa dijawab oleh PEMOHON, " +
+      "dan kalau tahu bikin keputusanmu jauh lebih tepat? (mis. ini keperluan pribadi atau " +
+      "operasional? barang sekali pakai atau aset? sudah ada stok serupa?). " +
+      "Kalau kategori & keperluannya sudah jelas dan wajar operasional, JANGAN nanya — langsung siap putuskan. " +
+      "Kalau keputusan sudah jelas dari data (mis. kas jelas tidak cukup), JANGAN nanya. " +
+      "JANGAN interogasi, JANGAN nanya hal yang bisa kamu simpulkan sendiri dari data, dan JANGAN mengulang " +
+      "pertanyaan yang sudah dijawab di 'klarifikasi_sudah_ada'. " +
+      'Balas HANYA JSON: {"perlu_tanya":boolean,"pertanyaan":string}. ' +
+      "pertanyaan = 1 kalimat singkat & sopan ke pemohon kalau perlu_tanya true; kalau false, string kosong.";
+    const resp = await anthropic.messages.create({
+      model,
+      max_tokens: 300,
+      system: sys,
+      messages: [{ role: "user", content: "CONTEXT:\n" + JSON.stringify(context) }],
+    });
+    const t = (resp.content as any[])
+      .filter((b) => b.type === "text")
+      .map((b) => b.text ?? "")
+      .join("");
+    const m = t.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const j = JSON.parse(m[0]);
+    if (j && j.perlu_tanya === true && typeof j.pertanyaan === "string" && j.pertanyaan.trim()) {
+      return j.pertanyaan.trim().slice(0, 300);
+    }
+    return null;
+  } catch (e) {
+    console.error("[mira.needKlarifikasi] error:", e);
+    return null; // error → jangan nahan, langsung putuskan
+  }
 }
