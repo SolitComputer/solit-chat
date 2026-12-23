@@ -300,7 +300,7 @@ html[data-font-size="large"] .app-text-scale {
 }
 
 .animate-pulse-badge {
-  animation: pulseBadge 2s ease-out infinite;
+  animation: none;
 }
 
 @keyframes fadeInUp {

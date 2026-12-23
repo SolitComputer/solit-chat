@@ -23,7 +23,7 @@ export default function PinnedBanner({ pinned, onJump, onUnpin }: Props) {
   if (pinned.length === 0) return null;
   const head = pinned[0];
   return (
-    <div className="bg-white/95 backdrop-blur border-b border-[color:var(--border-default)] px-3 py-1.5 flex items-center gap-2">
+    <div className="bg-white border-b border-[color:var(--border-default)] px-3 py-1.5 flex items-center gap-2">
       <div className="text-[color:var(--brand-600)] shrink-0">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <line x1="12" y1="17" x2="12" y2="22" />
