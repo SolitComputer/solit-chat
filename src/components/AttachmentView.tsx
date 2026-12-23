@@ -330,6 +330,61 @@ function VideoNotePlayer({
   );
 }
 
+// Gambar chat: reserve ruang + fade-in + lazy/async decode biar scroll gak
+// nyendat pas lewat foto & bubble gak "loncat" pas foto baru kelar dimuat.
+// Rasio tiap foto di-cache per-URL (level modul) — sekali kebaca, buka chat
+// lagi ruangnya langsung pas tanpa loncat.
+const imgRatioCache = new Map<string, number>(); // url → width/height
+
+function ChatImage({
+  url,
+  name,
+  onOpen,
+}: {
+  url: string;
+  name?: string | null;
+  onOpen: () => void;
+}) {
+  const [ratio, setRatio] = useState<number | null>(() => imgRatioCache.get(url) ?? null);
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10 bg-[color:var(--surface-sunken)]"
+      style={
+        ratio
+          ? { aspectRatio: String(ratio), width: "min(100%, 17rem)", maxHeight: "18rem" }
+          : undefined
+      }
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={name ?? ""}
+        loading="lazy"
+        decoding="async"
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const r = img.naturalWidth / img.naturalHeight;
+            imgRatioCache.set(url, r);
+            if (ratio === null) setRatio(r);
+          }
+          setLoaded(true);
+        }}
+        className={
+          ratio
+            ? "w-full h-full object-cover block transition-opacity duration-200"
+            : "max-h-72 w-auto max-w-full object-cover block transition-opacity duration-200"
+        }
+        style={{ opacity: loaded ? 1 : 0 }}
+      />
+    </button>
+  );
+}
+
 export default function AttachmentView({
   url,
   type,
@@ -390,18 +445,7 @@ export default function AttachmentView({
   if (isImageLike(type, name)) {
     return (
       <>
-        <button
-          type="button"
-          onClick={() => setBig(true)}
-          className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={url}
-            alt={name ?? ""}
-            className="max-h-72 w-auto max-w-full object-cover block bg-slate-100"
-          />
-        </button>
+        <ChatImage url={url} name={name} onOpen={() => setBig(true)} />
         {big && (
           <Lightbox
             url={url}
@@ -568,6 +612,7 @@ export function Lightbox({
         <img
           src={url}
           alt={name ?? ""}
+          decoding="async"
           className="max-h-full max-w-full object-contain"
           onClick={(e) => e.stopPropagation()}
         />
