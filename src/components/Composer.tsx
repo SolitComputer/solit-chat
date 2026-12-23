@@ -214,8 +214,11 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
     if (files.length === 0) return;
-    const allImages = files.length > 0 && files.every((f) => f.type.startsWith("image/"));
-    if (files.length > 1 && allImages) {
+    // BATCH: terima campuran foto + video (dulu cuma image-only)
+    const allMedia = files.length > 0 && files.every(
+      (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
+    );
+    if (files.length > 1 && allMedia) {
       setMultiPhotos(files);
       return;
     }
@@ -853,7 +856,7 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
               }
               const attachment: OutgoingAttachment = {
                 url: d.path,
-                type: "image",
+                type: it.file.type.startsWith("video/") ? "video" : "image",
                 name: d.name,
                 size: d.size,
               };
