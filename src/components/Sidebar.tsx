@@ -13,6 +13,7 @@ import NotifSoundModal from "@/components/NotifSoundModal";
 import EmptyState from "@/components/EmptyState";
 import FontSizeSetting from "@/components/FontSizeSetting";
 import AvatarPopup from "@/components/AvatarPopup";
+import ThemeToggle from "@/components/ThemeToggle";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
@@ -1215,6 +1216,7 @@ export default function Sidebar() {
                   >
                     Nada Notifikasi
                   </button>
+                  <ThemeToggle />
                   <button
                     type="button"
                     onClick={() => {
@@ -1579,6 +1581,7 @@ export default function Sidebar() {
               <button type="button" onClick={() => { setMenuOpen(false); setShowNotifSound(true); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700">
                 Nada Notifikasi
               </button>
+              <ThemeToggle />
               <button type="button" onClick={() => { setMenuOpen(false); logout(); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-red-600">
                 Keluar
               </button>

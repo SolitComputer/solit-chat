@@ -235,3 +235,72 @@ html[data-font-size="large"]  .app-text-scale { zoom: 1.12; }
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(255,255,255,0.28);
 }
+
+
+/* =====================================================================
+   DARK MODE — aktif kalau <html class="dark">. Override token +
+   compatibility layer buat class Tailwind hardcoded. Light mode aman.
+===================================================================== */
+html.dark {
+  /* Neutral dibalik */
+  --n-0:#0b1220; --n-50:#0f1826; --n-100:#151f30; --n-150:#1b2638;
+  --n-200:#273347; --n-300:#3a4a63; --n-400:#7c8aa3; --n-500:#9aa8c0;
+  --n-600:#c3cdde; --n-700:#dde4ee; --n-800:#eef2f7; --n-900:#f6f8fc;
+
+  /* Brand tint di dark biar badge/chip kebaca */
+  --brand-50: rgba(45,212,191,0.14);
+  --brand-100: rgba(45,212,191,0.20);
+  --brand-600: #14b8a6;
+  --brand-700: #5eead4;
+  --brand-tint: rgba(45,212,191,0.20);
+  --brand-soft: rgba(45,212,191,0.10);
+
+  /* Surfaces */
+  --surface-app:#0a0f1a; --surface-panel:#111827; --surface-panel-hover:#1a2234;
+  --surface-sunken:#1e293b; --surface-chat:#0a0f1a; --surface-topbar:#111827;
+
+  /* Text */
+  --text-primary:var(--n-900); --text-secondary:var(--n-700); --text-muted:var(--n-500);
+  --text-on-topbar:var(--n-900); --text-on-topbar-soft:var(--n-700);
+
+  /* Border */
+  --border-subtle:#1b2638; --border-default:#273347; --border-strong:#3a4a63;
+  --ring-brand:rgba(45,212,191,0.40);
+
+  /* Bubble masuk (chat lawan) */
+  --bubble-in-bg:#1e293b; --bubble-in-text:var(--n-900);
+  --bubble-in-meta:var(--n-500); --bubble-in-ring:#273347;
+
+  /* Shadow lebih dalam di dark */
+  --sh-xs:0 1px 1px rgba(0,0,0,.4); --sh-sm:0 1px 2px rgba(0,0,0,.5);
+  --sh-md:0 6px 18px rgba(0,0,0,.55); --sh-lg:0 12px 32px rgba(0,0,0,.6);
+}
+
+/* ---- Compatibility layer: class Tailwind hardcoded → ikut dark ---- */
+html.dark .bg-white { background-color: var(--surface-panel) !important; }
+html.dark .bg-white\/95 { background-color: rgb(17 24 39 / 0.92) !important; }
+html.dark .bg-slate-50 { background-color: var(--surface-panel-hover) !important; }
+html.dark .bg-slate-100 { background-color: var(--surface-sunken) !important; }
+html.dark .bg-slate-200 { background-color: #27364a !important; }
+html.dark .bg-cyan-50 { background-color: rgba(45,212,191,0.16) !important; }
+html.dark .bg-red-50 { background-color: rgba(239,68,68,0.14) !important; }
+
+html.dark .text-slate-900 { color: var(--n-900) !important; }
+html.dark .text-slate-800 { color: var(--n-800) !important; }
+html.dark .text-slate-700 { color: var(--n-700) !important; }
+html.dark .text-slate-600 { color: var(--n-600) !important; }
+html.dark .text-slate-500 { color: var(--n-500) !important; }
+html.dark .text-slate-400,
+html.dark .text-slate-300 { color: var(--n-400) !important; }
+
+html.dark .border-slate-100,
+html.dark .border-slate-200,
+html.dark .border-slate-100\/70,
+html.dark .border-slate-100\/60 { border-color: var(--border-default) !important; }
+
+html.dark .ring-slate-200,
+html.dark .ring-slate-100 { --tw-ring-color: var(--border-strong) !important; }
+
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-100:hover,
+html.dark .active\:bg-slate-100:active { background-color: var(--surface-panel-hover) !important; }
