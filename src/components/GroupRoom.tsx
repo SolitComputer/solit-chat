@@ -34,15 +34,20 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+// Cache antar-buka grup (biar gak skeleton tiap masuk) — level modul.
+const grpMsgCache = new Map<string, BubbleMsg[]>();
+const grpDetailCache = new Map<string, { group: GroupDetail; members: GroupMember[]; memberCount: number }>();
+let meUserCache: AuthUser | null = null;
+
 export default function GroupRoom({ groupId }: { groupId: string }) {
   const router = useRouter();
   const isTouch = useIsTouch();
-  const [meUser, setMeUser] = useState<AuthUser | null>(null);
-  const [group, setGroup] = useState<GroupDetail | null>(null);
-  const [members, setMembers] = useState<GroupMember[]>([]);
-  const [memberCount, setMemberCount] = useState(0);
-  const [messages, setMessages] = useState<BubbleMsg[]>([]);
-  const [loading, setLoading] = useState(true);
+   const [meUser, setMeUser] = useState<AuthUser | null>(meUserCache);
+  const [group, setGroup] = useState<GroupDetail | null>(() => grpDetailCache.get(groupId)?.group ?? null);
+  const [members, setMembers] = useState<GroupMember[]>(() => grpDetailCache.get(groupId)?.members ?? []);
+  const [memberCount, setMemberCount] = useState(() => grpDetailCache.get(groupId)?.memberCount ?? 0);
+  const [messages, setMessages] = useState<BubbleMsg[]>(() => grpMsgCache.get(groupId) ?? []);
+  const [loading, setLoading] = useState(() => !grpMsgCache.has(groupId));
   const [showInfo, setShowInfo] = useState(false);
   const [infoInitialMode, setInfoInitialMode] = useState<"view" | "add">("view");
   const [notMember, setNotMember] = useState(false);
@@ -138,6 +143,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       setGroup(d.group);
       setMembers(d.members);
       setNotMember(false);
+      grpDetailCache.set(groupId, {
+        group: d.group,
+        members: d.members,
+        memberCount: grpDetailCache.get(groupId)?.memberCount ?? 0,
+      });
     } else if (r.status === 403 || r.status === 404) {
       setNotMember(true);
     }
@@ -149,6 +159,9 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     if (d.success) {
       setMessages(d.messages);
       setMemberCount(d.member_count ?? 0);
+      grpMsgCache.set(groupId, d.messages);
+      const _gd = grpDetailCache.get(groupId);
+      if (_gd) _gd.memberCount = d.member_count ?? 0;
     } else if (r.status === 403 || r.status === 404) {
       setNotMember(true);
     }
@@ -182,15 +195,23 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   }, [groupId]);
 
   useEffect(() => {
+    if (meUserCache) {
+      setMeUser(meUserCache);
+      return;
+    }
     fetch("/api/me")
       .then((r) => r.json())
       .then((d) => {
-        if (d.success) setMeUser(d.user);
+        if (d.success) {
+          meUserCache = d.user;
+          setMeUser(d.user);
+        }
       });
   }, []);
 
   useEffect(() => {
-    setLoading(true);
+    // Ada cache → tampil instan (gak skeleton), refresh di belakang. Belum → skeleton.
+    if (!grpMsgCache.has(groupId)) setLoading(true);
     Promise.all([loadDetail(), loadMessages()])
       .then(() => markRead())
       .finally(() => setLoading(false));
