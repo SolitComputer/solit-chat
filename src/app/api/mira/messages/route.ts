@@ -344,11 +344,13 @@ type PendingKlarifikasiData = {
 
 // State TITIP PESAN — Mira meneruskan pesan user ke rekan (yang pakai Mira).
 // Dikirim ATAS NAMA Mira, jelas titipan; nunggu konfirmasi "ya"/"batal".
+// Bisa banyak penerima sekaligus (nama orang dan/atau grup role).
+type TitipRecipient = { id: string; name: string };
 type PendingTitipData = {
-  recipientId: string;
-  recipientName: string;
+  recipients: TitipRecipient[];
   pesan: string;
 };
+const MAX_TITIP_PENERIMA = 20;
 
 async function getPendingPengajuan(
   userId: string
@@ -461,8 +463,16 @@ async function getPendingTitip(
   if (!Array.isArray(data)) return null;
   for (const r of data as any[]) {
     const p = r?.metadata?.pending_titip;
-    if (p && typeof p === "object" && typeof p.recipientId === "string") {
-      return { msgId: String(r.id), data: p as PendingTitipData };
+    if (p && typeof p === "object" && typeof p.pesan === "string") {
+      // Format baru: recipients[]. Format lama (1 penerima): recipientId/recipientName.
+      const recipients: TitipRecipient[] = Array.isArray(p.recipients)
+        ? p.recipients.filter((x: any) => x && typeof x.id === "string")
+        : typeof p.recipientId === "string"
+        ? [{ id: p.recipientId, name: String(p.recipientName ?? "penerima") }]
+        : [];
+      if (recipients.length > 0) {
+        return { msgId: String(r.id), data: { recipients, pesan: p.pesan } };
+      }
     }
   }
   return null;
@@ -886,36 +896,46 @@ export const POST = withAuth(async (req, _ctx, user) => {
       await clearPendingPengajuan(pendingTitip.msgId);
       const tp = pendingTitip.data;
       const relayText = `📩 Titipan dari ${user.name}: ${tp.pesan}`;
-      // SINYAL OUTPUT: "terkirim" HANYA kalau simpan ke thread penerima berhasil.
+      // SINYAL OUTPUT per penerima: "terkirim" HANYA untuk yang simpannya berhasil.
       // Teks balasan ini tercatat di riwayat → jadi sinyal buat otak giliran berikutnya.
-      const ok = await sendMiraMessageTo(tp.recipientId, relayText, { titip_from: user.id });
-      if (!ok) {
-        const reply = await insertMsg(
-          user.id,
-          "assistant",
-          `Maaf, pesan ke ${tp.recipientName} GAGAL terkirim karena kendala sistem — belum ada yang sampai ke dia. Coba kirim ulang sebentar lagi ya.`,
-          { titip_result: { status: "gagal", recipientId: tp.recipientId } }
-        );
-        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      const berhasil: TitipRecipient[] = [];
+      const gagal: TitipRecipient[] = [];
+      for (const rc of tp.recipients) {
+        const ok = await sendMiraMessageTo(rc.id, relayText, { titip_from: user.id });
+        (ok ? berhasil : gagal).push(rc);
       }
-      sendPushToUsers([tp.recipientId], {
-        title: "Mira",
-        body: relayText.slice(0, 180),
-        data: { type: "mira_titip" },
-      }).catch(() => {});
-      const reply = await insertMsg(
-        user.id,
-        "assistant",
-        `Terkirim ✅ — pesanmu sudah masuk ke chat Mira ${tp.recipientName}.`,
-        { titip_result: { status: "terkirim", recipientId: tp.recipientId } }
-      );
+      if (berhasil.length > 0) {
+        sendPushToUsers(berhasil.map((b) => b.id), {
+          title: "Mira",
+          body: relayText.slice(0, 180),
+          data: { type: "mira_titip" },
+        }).catch(() => {});
+      }
+      const daftarNama = (xs: TitipRecipient[]) => xs.map((x) => x.name).join(", ");
+      let hasilText: string;
+      if (gagal.length === 0) {
+        hasilText = `Terkirim ✅ — pesanmu sudah masuk ke chat Mira ${daftarNama(berhasil)}.`;
+      } else if (berhasil.length === 0) {
+        hasilText = `Maaf, pesan GAGAL terkirim ke ${daftarNama(gagal)} karena kendala sistem — belum ada yang sampai. Coba kirim ulang sebentar lagi ya.`;
+      } else {
+        hasilText =
+          `Terkirim ✅ ke: ${daftarNama(berhasil)}.\n` +
+          `❌ GAGAL ke: ${daftarNama(gagal)} (kendala sistem — belum sampai ke mereka). Coba kirim ulang untuk yang gagal ya.`;
+      }
+      const reply = await insertMsg(user.id, "assistant", hasilText, {
+        titip_result: {
+          terkirim: berhasil.map((b) => b.id),
+          gagal: gagal.map((g) => g.id),
+        },
+      });
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
     // Jawaban belum jelas → tanya ulang, pending tetap.
+    const namaPenerima = pendingTitip.data.recipients.map((x) => x.name).join(", ");
     const reply = await insertMsg(
       user.id,
       "assistant",
-      `Ketik **ya** untuk aku kirim ke ${pendingTitip.data.recipientName}, atau **batal** untuk urung.`
+      `Ketik **ya** untuk aku kirim ke ${namaPenerima}, atau **batal** untuk urung.`
     );
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
@@ -1564,16 +1584,26 @@ export const POST = withAuth(async (req, _ctx, user) => {
     tools.push({
       name: "siapkan_titip",
       description:
-        "Siapkan titipan pesan dari pemohon ke rekan kerja yang memakai Mira. Panggil HANYA kalau " +
-        "pemohon jelas minta kamu menyampaikan sesuatu ke orang lain (soal kerjaan). Alat ini TIDAK " +
-        "mengirim — ia menyiapkan kartu konfirmasi; pesan baru terkirim setelah pemohon mengetik 'ya'. " +
-        "Hasil alat adalah SINYAL STATUS NYATA dari sistem: ikuti apa adanya.",
+        "Siapkan titipan pesan dari pemohon ke SATU ATAU BEBERAPA rekan kerja yang memakai Mira — " +
+        "per nama orang dan/atau per grup role (mis. semua admin, semua kepala divisi). Panggil HANYA kalau " +
+        "pemohon jelas minta kamu menyampaikan sesuatu (soal kerjaan). Masukkan SEMUA penerima dalam SATU " +
+        "panggilan. Alat ini TIDAK mengirim — ia menyiapkan satu kartu konfirmasi; pesan baru terkirim setelah " +
+        "pemohon mengetik 'ya'. Hasil alat adalah SINYAL STATUS NYATA dari sistem: ikuti apa adanya.",
       input_schema: {
         type: "object" as const,
         properties: {
           nama_tujuan: {
-            type: "string" as const,
-            description: "Nama orang yang dituju, sesuai yang disebut pemohon.",
+            type: "array" as const,
+            items: { type: "string" as const },
+            description: "Nama orang yang dituju, sesuai yang disebut pemohon. Kosongkan kalau hanya grup.",
+          },
+          grup_role: {
+            type: "array" as const,
+            items: { type: "string" as const },
+            description:
+              "Kode grup kalau pemohon menyebut kelompok: ADMIN, CEO, ACCOUNTING, PURCHASING, " +
+              "KEPALA (= semua kepala/ketua divisi), atau kode role spesifik seperti KEPALA_MARKETING. " +
+              "Kosongkan kalau hanya nama orang.",
           },
           pesan: {
             type: "string" as const,
@@ -1582,7 +1612,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
               "Jangan tambahkan opini, nasihat, atau komentarmu sendiri.",
           },
         },
-        required: ["nama_tujuan", "pesan"],
+        required: ["pesan"],
       },
     });
 
@@ -2154,14 +2184,17 @@ async function extractPengajuanBatch(
 
 // ---------- ALAT OTAK: siapkan_titip ----------
 // Otak (LLM chat) memanggil alat ini kalau paham pemohon mau nitip pesan.
-// Kode menjalankan rem & menyiapkan kartu konfirmasi, lalu mengirim SINYAL
-// HASIL balik ke otak. Alat ini TIDAK mengirim — kirim baru terjadi di (T.0)
-// setelah pemohon ketik "ya".
+// Penerima bisa nama orang dan/atau grup role. Kode menjalankan rem, resolve
+// penerima (HANYA pengguna Mira aktif, selain pengirim), menyiapkan SATU kartu
+// konfirmasi, lalu mengirim SINYAL HASIL balik ke otak. Alat ini TIDAK mengirim —
+// kirim baru terjadi di (T.0) setelah pemohon ketik "ya".
+type TitipTidakIkut = { tujuan: string; alasan: string };
 type TitipSignal =
   | {
       status: "menunggu_konfirmasi";
       terkirim: false;
-      penerima: string;
+      penerima: string[];
+      tidak_ikut: TitipTidakIkut[];
       pesan: string;
       catatan: string;
     }
@@ -2170,25 +2203,71 @@ type TitipSignal =
       terkirim: false;
       alasan: string;
       kandidat?: string[];
+      tidak_ikut?: TitipTidakIkut[];
     };
+type TitipResult = {
+  signal: TitipSignal;
+  card: { pending: PendingTitipData; text: string } | null;
+};
+
+// Normalisasi input alat: terima array atau string tunggal.
+function toStrList(v: any): string[] {
+  const arr = Array.isArray(v) ? v : typeof v === "string" ? [v] : [];
+  return arr
+    .filter((x: any) => typeof x === "string")
+    .map((x: string) => x.trim())
+    .filter(Boolean)
+    .slice(0, 30);
+}
+
+// Semua pengguna Mira (aktif) di satu grup role, selain pengirim.
+// "KEPALA" = semua role yang diawali KEPALA (kepala/ketua divisi).
+async function resolveRecipientsByRoleGroup(
+  group: string,
+  excludeUserId: string
+): Promise<TitipRecipient[]> {
+  const g = group.trim().toUpperCase().replace(/\s+/g, "_");
+  if (!g) return [];
+  const { data } = await supabaseAdmin.from("users").select("id,name,role,roles,is_active");
+  const out: TitipRecipient[] = [];
+  for (const u of (data ?? []) as any[]) {
+    if (u.is_active === false || String(u.id) === excludeUserId) continue;
+    const roles: string[] = [u.role, ...(Array.isArray(u.roles) ? u.roles : [])]
+      .filter((r: any) => typeof r === "string")
+      .map((r: string) => r.toUpperCase());
+    const cocok = g === "KEPALA" ? roles.some((r) => r.startsWith("KEPALA")) : roles.includes(g);
+    if (!cocok) continue;
+    if (!canUseMira({ role: u.role, roles: u.roles } as any)) continue;
+    out.push({ id: String(u.id), name: String(u.name ?? "?") });
+  }
+  return out;
+}
 
 async function handleSiapkanTitip(
   user: AuthUser,
   input: any,
   sudahAdaKartu: boolean
-): Promise<{ signal: TitipSignal; card: { pending: PendingTitipData; text: string } | null }> {
-  const nama = typeof input?.nama_tujuan === "string" ? input.nama_tujuan.trim().slice(0, 80) : "";
+): Promise<TitipResult> {
+  const namaList = toStrList(input?.nama_tujuan);
+  const grupList = toStrList(input?.grup_role);
   const pesan = typeof input?.pesan === "string" ? input.pesan.trim().slice(0, 1000) : "";
-  const tolak = (status: "ditolak" | "gagal", alasan: string, kandidat?: string[]) => ({
-    signal: { status, terkirim: false as const, alasan, ...(kandidat ? { kandidat } : {}) },
+  const tolak = (
+    status: "ditolak" | "gagal",
+    alasan: string,
+    extra?: { kandidat?: string[]; tidak_ikut?: TitipTidakIkut[] }
+  ): TitipResult => ({
+    signal: { status, terkirim: false, alasan, ...(extra ?? {}) },
     card: null,
   });
 
   if (sudahAdaKartu) {
-    return tolak("ditolak", "Satu pesan hanya bisa menyiapkan satu titipan. Minta pemohon kirim titipan berikutnya terpisah.");
+    return tolak("ditolak", "Kartu titipan untuk pesan ini sudah disiapkan. Semua penerima harus dimasukkan dalam SATU panggilan alat.");
   }
-  if (!nama || !pesan) {
-    return tolak("gagal", "Nama tujuan atau isi pesan kosong. Tanyakan dulu ke pemohon.");
+  if (!pesan) {
+    return tolak("gagal", "Isi pesan kosong. Tanyakan dulu ke pemohon.");
+  }
+  if (namaList.length === 0 && grupList.length === 0) {
+    return tolak("gagal", "Penerima belum disebut. Tanyakan dulu ke pemohon mau dikirim ke siapa.");
   }
   // REM KODE: perintah/otorisasi keuangan tidak boleh lewat titipan.
   if (RE_FINANCIAL_CMD.test(pesan)) {
@@ -2197,32 +2276,76 @@ async function handleSiapkanTitip(
       "Isi pesan berupa perintah/otorisasi keuangan. Itu wajib lewat jalur pengajuan/approval resmi, bukan titipan."
     );
   }
-  const target = await resolveRecipientByName(nama, user.id);
-  if (target.found === "none") {
-    return tolak("gagal", `Tidak ada pengguna Mira bernama "${nama}". Kalau dia tidak pakai Mira, pemohon perlu menyampaikan langsung.`);
+
+  const byId = new Map<string, TitipRecipient>(); // dedup: 1 orang = 1 kiriman
+  const tidakIkut: TitipTidakIkut[] = [];
+
+  for (const nama of namaList) {
+    const t = await resolveRecipientByName(nama, user.id);
+    if (t.found === "one") {
+      byId.set(t.id, { id: t.id, name: t.name });
+    } else if (t.found === "many") {
+      // Ambigu → jangan tebak. Kartu belum dibuat; otak harus nanya dulu.
+      return tolak(
+        "gagal",
+        `Nama "${nama}" cocok dengan beberapa orang. Tanyakan ke pemohon yang mana, lalu panggil alat lagi dengan nama yang lebih spesifik.`,
+        { kandidat: t.names }
+      );
+    } else if (t.found === "not_mira") {
+      tidakIkut.push({ tujuan: t.name, alasan: "tidak memakai Mira" });
+    } else {
+      tidakIkut.push({ tujuan: nama, alasan: "tidak ditemukan sebagai pengguna Mira" });
+    }
   }
-  if (target.found === "not_mira") {
-    return tolak("gagal", `${target.name} tidak memakai Mira, jadi titipan tidak bisa dikirim lewat sini. Pemohon perlu menyampaikan langsung.`);
-  }
-  if (target.found === "many") {
-    return tolak("gagal", "Nama cocok dengan beberapa orang. Tanyakan ke pemohon yang mana.", target.names);
+  for (const grup of grupList) {
+    const anggota = await resolveRecipientsByRoleGroup(grup, user.id);
+    if (anggota.length === 0) {
+      tidakIkut.push({ tujuan: `grup ${grup}`, alasan: "tidak ada pengguna Mira di grup ini" });
+    }
+    for (const a of anggota) byId.set(a.id, a);
   }
 
-  const pending: PendingTitipData = { recipientId: target.id, recipientName: target.name, pesan };
+  const recipients = Array.from(byId.values());
+  if (recipients.length === 0) {
+    return tolak(
+      "gagal",
+      "Tidak ada penerima yang bisa dikirimi lewat Mira. Pemohon perlu menyampaikan langsung.",
+      { tidak_ikut: tidakIkut }
+    );
+  }
+  if (recipients.length > MAX_TITIP_PENERIMA) {
+    return tolak(
+      "ditolak",
+      `Penerimanya ${recipients.length} orang, melebihi batas ${MAX_TITIP_PENERIMA} per titipan. Minta pemohon mempersempit penerimanya.`
+    );
+  }
+
+  const namaPenerima = recipients.map((r) => r.name).join(", ");
+  const judul =
+    recipients.length === 1
+      ? `**${recipients[0].name}**`
+      : `**${recipients.length} orang**: ${namaPenerima}`;
+  const catatanTidakIkut =
+    tidakIkut.length > 0
+      ? `\n\n⚠️ Tidak ikut dikirim: ${tidakIkut.map((x) => `${x.tujuan} (${x.alasan})`).join(", ")}.`
+      : "";
   const text =
-    `Mau aku kirim ke **${target.name}**:\n\n> 📩 Titipan dari ${user.name}: ${pesan}\n\n` +
-    `Ketik **ya** untuk kirim, atau **batal** untuk urung.`;
+    `Mau aku kirim ke ${judul}:\n\n> 📩 Titipan dari ${user.name}: ${pesan}` +
+    catatanTidakIkut +
+    `\n\nKetik **ya** untuk kirim, atau **batal** untuk urung.`;
+
   return {
     signal: {
       status: "menunggu_konfirmasi",
       terkirim: false,
-      penerima: target.name,
+      penerima: recipients.map((r) => r.name),
+      tidak_ikut: tidakIkut,
       pesan,
       catatan:
-        "Kartu konfirmasi akan ditampilkan sistem tepat di bawah jawabanmu. Pesan BELUM terkirim. " +
-        "Jangan tulis ulang isi kartu dan jangan bilang sudah terkirim — cukup 1 kalimat pengantar singkat.",
+        "Kartu konfirmasi (berisi daftar penerima & yang tidak ikut) akan ditampilkan sistem tepat di bawah jawabanmu. " +
+        "Pesan BELUM terkirim. Jangan tulis ulang isi kartu dan jangan bilang sudah terkirim — cukup 1 kalimat pengantar singkat.",
     },
-    card: { pending, text },
+    card: { pending: { recipients, pesan }, text },
   };
 }
 
