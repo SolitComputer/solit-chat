@@ -22,11 +22,11 @@ const FONT_SIZE_BOOT = `(function(){try{var s=localStorage.getItem('app-font-siz
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" className={jakarta.variable} data-font-size="medium">
+    <html lang="id" className={jakarta.variable} data-font-size="medium" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: FONT_SIZE_BOOT }} />
       </head>
-      <body>
+      <body suppressHydrationWarning>
         <AndroidBackHandler />
         {children}
       </body>
