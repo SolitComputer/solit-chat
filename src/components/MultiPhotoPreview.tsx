@@ -28,7 +28,7 @@ export default function MultiPhotoPreview({
 }: Props) {
   const [items, setItems] = useState<MultiPhotoItem[]>(() =>
     initialFiles
-      .filter((f) => f.type.startsWith("image/"))
+      .filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
       .map((f) => ({ file: f, previewUrl: URL.createObjectURL(f), caption: "" }))
   );
   const [active, setActive] = useState(0);
@@ -83,7 +83,7 @@ export default function MultiPhotoPreview({
 
   function onAddMore(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []).filter((f) =>
-      f.type.startsWith("image/")
+      f.type.startsWith("image/") || f.type.startsWith("video/")
     );
     if (files.length === 0) return;
     const add: MultiPhotoItem[] = files.map((f) => ({
@@ -111,7 +111,7 @@ export default function MultiPhotoPreview({
   }
 
   const totalLabel = useMemo(
-    () => `${items.length} foto${items.length > 1 ? "" : ""}`,
+    () => `${items.length} media`,
     [items.length]
   );
 
@@ -159,12 +159,22 @@ export default function MultiPhotoPreview({
       {/* Foto besar */}
       <div className="flex-1 min-h-0 flex items-center justify-center p-3">
         {current && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={current.previewUrl}
-            alt={current.file.name}
-            className="max-w-full max-h-full object-contain"
-          />
+          current.file.type.startsWith("video/") ? (
+            <video
+              key={current.previewUrl}
+              src={current.previewUrl}
+              controls
+              playsInline
+              className="max-w-full max-h-full object-contain"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={current.previewUrl}
+              alt={current.file.name}
+              className="max-w-full max-h-full object-contain"
+            />
+          )
         )}
       </div>
 
@@ -182,24 +192,43 @@ export default function MultiPhotoPreview({
       {/* Thumbnail rail + tombol tambah */}
       <div className="px-3 pb-3 flex items-center gap-2">
         <div className="flex-1 overflow-x-auto flex gap-2">
-          {items.map((it, i) => (
-            <button
-              key={it.previewUrl}
-              type="button"
-              onClick={() => setActive(i)}
-              className={`shrink-0 w-14 h-14 rounded-lg overflow-hidden ring-2 transition ${
-                i === safeActive ? "ring-[color:var(--brand-400)]" : "ring-transparent"
-              }`}
-              disabled={sending}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={it.previewUrl}
-                alt=""
-                className="w-full h-full object-cover"
-              />
-            </button>
-          ))}
+          {items.map((it, i) => {
+            const isVideo = it.file.type.startsWith("video/");
+            return (
+              <button
+                key={it.previewUrl}
+                type="button"
+                onClick={() => setActive(i)}
+                className={`relative shrink-0 w-14 h-14 rounded-lg overflow-hidden ring-2 transition ${
+                  i === safeActive ? "ring-[color:var(--brand-400)]" : "ring-transparent"
+                }`}
+                disabled={sending}
+              >
+                {isVideo ? (
+                  <>
+                    <video
+                      src={it.previewUrl}
+                      muted
+                      preload="metadata"
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" className="text-white drop-shadow">
+                        <polygon points="5 3 19 12 5 21 5 3" />
+                      </svg>
+                    </span>
+                  </>
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={it.previewUrl}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                )}
+              </button>
+            );
+          })}
           <button
             type="button"
             onClick={() => addInputRef.current?.click()}
@@ -215,7 +244,7 @@ export default function MultiPhotoPreview({
           <input
             ref={addInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,video/*"
             multiple
             hidden
             onChange={onAddMore}

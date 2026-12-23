@@ -7,6 +7,9 @@ import EmptyState from "@/components/EmptyState";
 import { Lightbox } from "@/components/AttachmentView";
 import { formatTime, formatDateSeparator } from "@/lib/format";
 import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
+import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
+import ForwardModal from "@/components/ForwardModal";
+import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 
 type MiraMsg = {
   id: string;
@@ -192,13 +195,13 @@ function getVideoDuration(f: File): Promise<number> {
   });
 }
 
-// Cache pesan Mira di level modul → buka lagi langsung muncul, gak skeleton.
-let miraMsgCache: MiraMsg[] | null = null;
+// Cache pesan Mira di localStorage (@/lib/msgCache) → tahan walau app ditutup.
+const MIRA_CACHE_KEY = "mira";
 
 export default function MiraRoom() {
   const router = useRouter();
-  const [messages, setMessages] = useState<MiraMsg[]>(miraMsgCache ?? []);
-  const [loading, setLoading] = useState(miraMsgCache === null);
+  const [messages, setMessages] = useState<MiraMsg[]>(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) ?? []);
+  const [loading, setLoading] = useState(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) === null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [atts, setAtts] = useState<LocalAtt[]>([]);
@@ -215,7 +218,45 @@ export default function MiraRoom() {
   } | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const firstScrollRef = useRef(true);
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  // Context menu (long-press / klik-kanan) + forward — biar Mira punya
+  // Teruskan/Salin kayak chat biasa.
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: MiraMsg } | null>(null);
+  const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
+
+  // Teks bersih buat copy/forward — buang tag <pilihan> & penanda bold.
+  function plainText(content: string): string {
+    return (content ?? "").replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "").replace(/\*\*/g, "").trim();
+  }
+  function ctxItems(m: MiraMsg): MenuItem[] {
+    const items: MenuItem[] = [{ key: "reply", label: "Balas" }];
+    if (plainText(m.content)) {
+      items.push({ key: "copy", label: "Salin" });
+      items.push({ key: "forward", label: "Teruskan" });
+    }
+    return items;
+  }
+  function onCtxPick(action: MenuAction, m: MiraMsg) {
+    if (action === "reply") {
+      startReply(m);
+    } else if (action === "copy") {
+      const t = plainText(m.content);
+      if (t) navigator.clipboard?.writeText(t).catch(() => {});
+    } else if (action === "forward") {
+      const t = plainText(m.content);
+      setForwardPayload([
+        {
+          content: t,
+          attachment_url: null,
+          attachment_type: null,
+          attachment_name: null,
+          attachment_size: null,
+          attachment_duration: null,
+          poll_id: null,
+        },
+      ]);
+    }
+  }
 
   function excerptOf(m: MiraMsg): string {
     const text = (m.content ?? "").trim();
@@ -239,12 +280,17 @@ export default function MiraRoom() {
       longPressRef.current = null;
     }
   }
-
-  function handleTouchStart(m: MiraMsg) {
+  function handleTouchStart(e: React.TouchEvent, m: MiraMsg) {
     if (m.id.startsWith("optimistic-")) return;
+    const t = e.touches[0];
+    const x = t?.clientX ?? window.innerWidth / 2;
+    const y = t?.clientY ?? window.innerHeight / 2;
     cancelLongPress();
     longPressRef.current = setTimeout(() => {
-      startReply(m);
+      if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+        try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
+      }
+      setCtxMenu({ x, y, msg: m });
       longPressRef.current = null;
     }, 450);
   }
@@ -265,8 +311,8 @@ export default function MiraRoom() {
       const r = await fetch("/api/mira/messages");
       const d = await r.json();
       if (d.success) {
-        setMessages(d.messages);
-        miraMsgCache = d.messages; // simpan → buka lagi langsung muncul
+        setMessages(d.messages);  
+        setCachedMessages(MIRA_CACHE_KEY, d.messages); // simpan ke localStorage
       }
     } finally {
       setLoading(false);
@@ -573,12 +619,17 @@ export default function MiraRoom() {
                         <div className="mr-2 self-end"><MiraAvatar size={28} /></div>
                       )}
                       {!mine && consecutive && <div className="w-[36px] shrink-0" aria-hidden />}
-                      <div
+                                         <div
                         className="relative max-w-[85%] md:max-w-[70%]"
-                        onTouchStart={() => handleTouchStart(m)}
+                        onTouchStart={(e) => handleTouchStart(e, m)}
                         onTouchEnd={cancelLongPress}
                         onTouchMove={cancelLongPress}
                         onTouchCancel={cancelLongPress}
+                        onContextMenu={(e) => {
+                          if (m.id.startsWith("optimistic-")) return;
+                          e.preventDefault();
+                          setCtxMenu({ x: e.clientX, y: e.clientY, msg: m });
+                        }}
                       >
                         {canReply && (
                           <button
@@ -804,6 +855,24 @@ export default function MiraRoom() {
         <Lightbox
           url={lightboxUrl}
           onClose={() => setLightboxUrl(null)}
+        />
+      )}
+
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxItems(ctxMenu.msg)}
+          onPick={(a) => onCtxPick(a, ctxMenu.msg)}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {forwardPayload && (
+        <ForwardModal
+          payloads={forwardPayload}
+          onClose={() => setForwardPayload(null)}
+          onDone={() => setForwardPayload(null)}
         />
       )}
     </div>

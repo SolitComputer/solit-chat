@@ -91,6 +91,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const captureRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const draftKeyRef = useRef<string | undefined>(undefined);
+  // Tombol kamera: tap = kamera foto, tahan = rekam pesan kamera (video note).
+  const camPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const camLongFiredRef = useRef(false);
 
   // Draft ala WA: pas buka/ganti chat, muat draft chat ini ke kolom ketik.
   // Simpan draft dilakukan di onTextChange/insertEmoji/onPickMention (bukan di effect
@@ -214,8 +217,13 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
     if (files.length === 0) return;
-    const allImages = files.length > 0 && files.every((f) => f.type.startsWith("image/"));
-    if (files.length > 1 && allImages) {
+    // BATCH: terima campuran foto + video (dulu cuma image-only)
+    const allMedia = files.length > 0 && files.every(
+      (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
+    );
+    // Semua media (1+ foto/video) → buka MultiPhotoPreview fullscreen ala WA.
+    // Preview kecil di composer cuma untuk dokumen (PDF/docx/dll).
+    if (allMedia) {
       setMultiPhotos(files);
       return;
     }
@@ -744,11 +752,27 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
           <>
             <button
               type="button"
-              onClick={() => setCameraOpen(true)}
+              onPointerDown={() => {
+                camLongFiredRef.current = false;
+                camPressRef.current = setTimeout(() => {
+                  camLongFiredRef.current = true; // tahan → rekam pesan kamera
+                  if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+                    try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
+                  }
+                  setCameraOpen(true);
+                }, 350);
+              }}
+              onPointerUp={() => { if (camPressRef.current) { clearTimeout(camPressRef.current); camPressRef.current = null; } }}
+              onPointerLeave={() => { if (camPressRef.current) { clearTimeout(camPressRef.current); camPressRef.current = null; } }}
+              onPointerCancel={() => { if (camPressRef.current) { clearTimeout(camPressRef.current); camPressRef.current = null; } }}
+              onClick={() => {
+                if (camLongFiredRef.current) { camLongFiredRef.current = false; return; } // barusan tahan → jangan buka kamera foto
+                pickFileAccept("image/*", "environment"); // tap → kamera foto langsung
+              }}
               disabled={busy}
               className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
-              title="Rekam pesan kamera"
-              aria-label="Rekam pesan kamera"
+              title="Kamera (tahan: pesan kamera)"
+              aria-label="Kamera"
             >
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
@@ -853,7 +877,7 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
               }
               const attachment: OutgoingAttachment = {
                 url: d.path,
-                type: "image",
+                type: it.file.type.startsWith("video/") ? "video" : "image",
                 name: d.name,
                 size: d.size,
               };

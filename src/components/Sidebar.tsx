@@ -45,13 +45,14 @@ export default function Sidebar() {
   const [me, setMe] = useState<Me | null>(null);
   const [convs, setConvs] = useState<Conv[]>([]);            // daftar NON-arsip (Chat/Grup)
   const [archivedConvs, setArchivedConvs] = useState<Conv[]>([]); // daftar ARSIP — selalu di-load (buat pager)
-  const [archivedCount, setArchivedCount] = useState(0);
+    const [archivedCount, setArchivedCount] = useState(0);
+  const [communityPending, setCommunityPending] = useState(0); // total permintaan gabung yang perlu di-ACC
   const [viewArchived, setViewArchived] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [showNewChat, setShowNewChat] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [fabOpen, setFabOpen] = useState(false);
+  // BATCH: fabOpen dihapus — tombol pensil FAB sekarang navigate langsung ke /pilih-kontak
   const [showProfile, setShowProfile] = useState(false); // desktop-only overlay
   const [showNotifSound, setShowNotifSound] = useState(false);
   // BATCH 2.1: pager mobile sekarang 4 panel (Chat/Grup/Arsip/Profil).
@@ -125,13 +126,43 @@ export default function Sidebar() {
     load();
   }, [load, pathname]);
 
+  // Badge Komunitas: total permintaan gabung yang perlu di-ACC (poll 30 detik).
+  useEffect(() => {
+    if (!me?.id) return;
+    let cancelled = false;
+    async function fetchPending() {
+      try {
+        const r = await fetch("/api/communities");
+        const d = await r.json();
+        if (cancelled || !d?.success) return;
+        const total = (d.communities ?? []).reduce(
+          (s: number, c: any) => s + (c.pending_count ?? 0),
+          0
+        );
+        setCommunityPending(total);
+      } catch {
+        /* diem — poll berikut coba lagi */
+      }
+    }
+    fetchPending();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") fetchPending();
+    }, 30_000);
+    const onVis = () => { if (document.visibilityState === "visible") fetchPending(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [me?.id, pathname]);
+
   // BATCH 2.3: back button handling.
   // app:back → tutup overlay yang lagi kebuka (prioritas tinggi ke rendah).
   // app:back-root → pindah ke tab Chat (activeTab 0) kalau belum di situ.
   useEffect(() => {
     function onBack(e: Event) {
       const ev = e as CustomEvent<{ handled: { v: boolean } }>;
-      if (fabOpen) { setFabOpen(false); ev.detail.handled.v = true; return; }
       if (rowMenu) { setRowMenu(null); ev.detail.handled.v = true; return; }
       if (showNewChat) { setShowNewChat(false); ev.detail.handled.v = true; return; }
       if (showNotifSound) { setShowNotifSound(false); ev.detail.handled.v = true; return; }
@@ -152,7 +183,7 @@ export default function Sidebar() {
       window.removeEventListener("app:back", onBack);
       window.removeEventListener("app:back-root", onBackRoot);
     };
-  }, [fabOpen, rowMenu, showNewChat, showNotifSound, menuOpen, showProfile, selected.size, activeTab]);
+    }, [rowMenu, showNewChat, showNotifSound, menuOpen, showProfile, selected.size, activeTab]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -915,8 +946,22 @@ export default function Sidebar() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={placeholder}
-          className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all"
+          className="w-full bg-slate-100 rounded-full pl-9 pr-10 py-2.5 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all"
         />
+        {q.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setQ("")}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-300 dark:bg-slate-600 hover:bg-slate-400 dark:hover:bg-slate-500 flex items-center justify-center text-white active:scale-90 transition-all"
+            aria-label="Hapus pencarian"
+            title="Hapus pencarian"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -931,9 +976,11 @@ export default function Sidebar() {
           Container 1/4 lebar nav, translateX(activeTab * 100%) = geser per tab. */}
       <div
         aria-hidden
-        className="absolute top-0 left-0 w-1/4 h-[3px] pointer-events-none z-10"
+        className="absolute top-0 left-0 w-1/5 h-[3px] pointer-events-none z-10"
         style={{
-          transform: `translateX(${activeTab * 100}%)`,
+          // 5 slot: Chat(0) Grup(1) Komunitas(slot 2, bukan tab) Arsip(3) Anda(4).
+          // Indikator cuma ikut 4 tab asli → map activeTab ke slot nav-nya.
+          transform: `translateX(${[0, 100, 300, 400][activeTab]}%)`,
           transition: "transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)",
           willChange: "transform",
         }}
@@ -970,6 +1017,27 @@ export default function Sidebar() {
             </svg>
           </span>
           <span className={`text-[11px] transition-all duration-300 ${activeTab === 1 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Grup</span>
+        </button>
+
+        {/* Komunitas — navigasi ke /communities (BUKAN tab pager) */}
+        <button
+          type="button"
+          onClick={() => router.push("/communities")}
+          className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
+        >
+          <span className="relative flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] text-slate-400 scale-[0.88]">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="5" />
+              <circle cx="12" cy="10" r="2.3" />
+              <path d="M8.5 16.5c0-2 1.8-3 3.5-3s3.5 1 3.5 3" />
+            </svg>
+            {communityPending > 0 && (
+              <span className="absolute -top-0.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-br from-rose-500 to-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-[0_2px_6px_rgba(244,63,94,0.4)] ring-2 ring-white">
+                {communityPending > 99 ? "99+" : communityPending}
+              </span>
+            )}
+          </span>
+          <span className="text-[11px] transition-all duration-300 text-slate-400 font-medium">Komunitas</span>
         </button>
 
         {/* Arsip */}
@@ -1248,7 +1316,21 @@ export default function Sidebar() {
                   : (viewArchived || activeTab === 2) ? "Cari di arsip..."
                     : "Cari atau mulai chat"
               }
-              className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 md:py-2 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all" />
+              className="w-full bg-slate-100 rounded-full pl-9 pr-10 py-2.5 md:py-2 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all" />
+            {q.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setQ("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-300 dark:bg-slate-600 hover:bg-slate-400 dark:hover:bg-slate-500 flex items-center justify-center text-white active:scale-90 transition-all"
+                aria-label="Hapus pencarian"
+                title="Hapus pencarian"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1430,143 +1512,23 @@ export default function Sidebar() {
           {renderRows(viewArchived ? panelArchived : panelChat, viewArchived ? "archived" : "chat")}
         </nav>
 
-        {/* FAB + menu (Chat Baru / Grup Baru) — mobile only */}
-        {fabOpen && (
-          <div
-            className="md:hidden fixed inset-0 z-20"
-            onClick={() => setFabOpen(false)}
-          />
-        )}
+                {/* FAB pensil — klik langsung buka halaman /pilih-kontak (ala WhatsApp).
+            Sebelumnya tombol ini buka menu popup (Mira/Melody/Chat Baru/Grup Baru);
+            sekarang semua opsi itu hidup di dalam halaman Pilih Kontak. */}
         <div className={`md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3 ${selectMode ? "hidden" : ""}`}>
-          {fabOpen && (
-            <div className="fab-menu flex flex-col items-end gap-3 mb-1">
-              <style>{`
-                @keyframes fabPop{from{opacity:0;transform:translateY(14px) scale(.9)}to{opacity:1;transform:translateY(0) scale(1)}}
-                .fab-menu > button{animation:fabPop .24s cubic-bezier(.2,.9,.3,1.25) backwards}
-                .fab-menu > button:nth-last-child(1){animation-delay:0s}
-                .fab-menu > button:nth-last-child(2){animation-delay:.05s}
-                .fab-menu > button:nth-last-child(3){animation-delay:.1s}
-                .fab-menu > button:nth-last-child(4){animation-delay:.15s}
-                @media (prefers-reduced-motion:reduce){.fab-menu > button{animation:none}}
-              `}</style>
-              {/* REVISI: Akses cepat AI Mira — di ATAS "Chat Baru"/"Grup Baru"
-                  (ala Meta AI di WhatsApp). Role-gated via canUseMira. */}
-              {me && canUseMira({ role: me.role, roles: me.roles }) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFabOpen(false);
-                    router.push("/mira");
-                  }}
-                  className="flex items-center gap-2 active:scale-95 transition"
-                >
-                  <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-lg ring-1 ring-slate-200 flex items-center gap-1.5">
-                    <span>Mira</span>
-                    <span className="px-1.5 py-0.5 rounded bg-[color:var(--brand-50)] text-[10px] font-semibold text-[color:var(--brand-700)] uppercase tracking-wide">AI</span>
-                  </span>
-                  <img
-                    src="/mira-avatar.png"
-                    alt="Mira"
-                    width={44}
-                    height={44}
-                    style={{ width: 44, height: 44 }}
-                    className="shrink-0 rounded-full object-cover bg-white shadow-[var(--sh-md)] ring-2 ring-white/70"
-                  />
-                </button>
-              )}
-              {/* Akses cepat AI Melody — role-gated via canUseMelody. */}
-              {me && canUseMelody({ role: me.role, roles: me.roles }) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFabOpen(false);
-                    router.push("/melody");
-                  }}
-                  className="flex items-center gap-2 active:scale-95 transition"
-                >
-                  <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)] flex items-center gap-1.5">
-                    <span>Melody</span>
-                    <span className="px-1.5 py-0.5 rounded bg-fuchsia-50 text-[10px] font-semibold text-fuchsia-700 uppercase tracking-wide">AI</span>
-                  </span>
-                  <span
-                    className="inline-flex items-center justify-center shrink-0 rounded-full text-white shadow-[var(--sh-md)] ring-2 ring-white/70"
-                    style={{
-                      width: 44,
-                      height: 44,
-                      background: "linear-gradient(135deg, #a855f7 0%, #ec4899 100%)",
-                    }}
-                    aria-label="Melody"
-                  >
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M9 18V5l12-2v13" />
-                      <circle cx="6" cy="18" r="3" />
-                      <circle cx="18" cy="16" r="3" />
-                    </svg>
-                  </span>
-                </button>
-              )}
-              {/* Chat Baru */}
-              <button
-                type="button"
-                onClick={() => {
-                  setFabOpen(false);
-                  setShowNewChat(true);
-                }}
-                className="flex items-center gap-2 active:scale-95 transition"
-              >
-                <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Chat Baru</span>
-                <span className="w-11 h-11 rounded-full bg-[color:var(--brand-600)] text-white shadow-[var(--sh-md)] ring-2 ring-white/70 flex items-center justify-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-                  </svg>
-                </span>
-              </button>
-              {/* Grup Baru — BATCH 3 #1: navigate ke halaman penuh, bukan modal */}
-              <button
-                type="button"
-                onClick={() => {
-                  setFabOpen(false);
-                  router.push("/groups/new");
-                }}
-                className="flex items-center gap-2 active:scale-95 transition"
-              >
-                <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)]">Grup Baru</span>
-                <span className="w-11 h-11 rounded-full bg-[color:var(--brand-600)] text-white shadow-[var(--sh-md)] ring-2 ring-white/70 flex items-center justify-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-                    <circle cx="9" cy="7" r="4" />
-                    <path d="M23 11h-6M20 8v6" />
-                  </svg>
-                </span>
-              </button>
-            </div>
-          )}
-
-          {/* Tombol FAB utama (pensil → ✕ pas kebuka) — BATCH 1: lingkaran
-              teal solid + icon putih stroke tebal biar kontras jelas di
-              background terang maupun gelap. */}
           <button
             type="button"
-            onClick={() => setFabOpen((x) => !x)}
-            title="Menu"
-            aria-label="Menu baru"
+            onClick={() => router.push("/pilih-kontak")}
+            title="Chat Baru"
+            aria-label="Chat Baru"
             className="w-14 h-14 rounded-full bg-grad-brand hover:brightness-110 active:scale-95 text-white shadow-[var(--sh-fab-xl)] ring-2 ring-white/80 flex items-center justify-center transition"
           >
-            {fabOpen ? (
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.75" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            ) : (
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
-              </svg>
-            )}
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
+            </svg>
           </button>
         </div>
-
-        {/* Menu ⋮ (mobile) — dropdown bersama buat semua panel */}
         {menuOpen && (
           <div className="md:hidden">
             <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />

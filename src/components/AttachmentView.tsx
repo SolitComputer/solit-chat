@@ -204,8 +204,8 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
   );
 }
 
-// Video note bulat ala WhatsApp — default diam (paused) + overlay play + badge durasi.
-// Tap → play dgn suara, tap lagi → pause. Pakai signed URL (sama kayak gambar/voice).
+// Pesan kamera (video note) bulat ala WhatsApp — bubble kecil = thumbnail,
+// tap → overlay ZOOM besar yang langsung play + suara + ring progress hijau.
 function VideoNotePlayer({
   url,
   duration,
@@ -213,120 +213,177 @@ function VideoNotePlayer({
   url: string;
   duration?: number | null;
 }) {
-  const [playing, setPlaying] = useState(false);
-  const [cur, setCur] = useState(0);
+  const [big, setBig] = useState(false);
   const [dur, setDur] = useState<number>(duration ?? 0);
-  const [err, setErr] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const thumbRef = useRef<HTMLVideoElement | null>(null);
 
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    setCur(0);
-    setPlaying(false);
-    setErr(null);
-    try {
-      v.pause();
-      v.currentTime = 0;
-      v.load();
-    } catch {
-      /* noop */
-    }
-  }, [url]);
-
-  function togglePlay(e: React.MouseEvent) {
-    e.stopPropagation();
-    const v = videoRef.current;
-    if (!v) return;
-    if (v.paused) {
-      v.play().then(() => setPlaying(true)).catch((e2: any) => {
-        setErr(e2?.message || "Gagal memutar video");
-        setPlaying(false);
-      });
-    } else {
-      v.pause();
-      setPlaying(false);
-    }
-  }
-
-  const onTime = () => {
-    const v = videoRef.current;
-    if (v) setCur(v.currentTime);
-  };
-  const onLoaded = () => {
-    const v = videoRef.current;
+  const onThumbLoaded = () => {
+    const v = thumbRef.current;
     if (v && Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
   };
-  const onEnd = () => {
-    setPlaying(false);
-    setCur(0);
-    const v = videoRef.current;
-    if (v) {
-      try {
-        v.currentTime = 0;
-      } catch {
-        /* noop */
-      }
-    }
-  };
-  const onError = () => {
-    const v = videoRef.current;
-    const code = v?.error?.code;
-    setErr(code === 4 ? "Format video tidak didukung device" : "Gagal memutar video");
-    setPlaying(false);
-  };
-
   const total = dur > 0 ? dur : Math.max(1, duration ?? 1);
-  const remaining = Math.max(0, total - cur);
 
   return (
-    <div className="flex items-center justify-center">
-      <button
-        type="button"
-        onClick={togglePlay}
-        className="relative block overflow-hidden bg-black shadow-[var(--sh-md)]"
-        style={{
-          width: 200,
-          height: 200,
-          borderRadius: "50%",
-        }}
-        aria-label={playing ? "Jeda video" : "Putar video"}
-      >
-        <video
-          ref={videoRef}
-          src={url}
-          playsInline
-          preload="metadata"
-          onTimeUpdate={onTime}
-          onLoadedMetadata={onLoaded}
-          onDurationChange={onLoaded}
-          onEnded={onEnd}
-          onError={onError}
-          className="w-full h-full object-cover"
-        />
-        {!playing && !err && (
+    <>
+      <div className="flex items-center justify-center">
+        <button
+          type="button"
+          onClick={() => setBig(true)}
+          className="relative block overflow-hidden bg-black shadow-[var(--sh-md)]"
+          style={{ width: 200, height: 200, borderRadius: "50%" }}
+          aria-label="Putar pesan kamera"
+        >
+          <video
+            ref={thumbRef}
+            src={url}
+            muted
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={onThumbLoaded}
+            onDurationChange={onThumbLoaded}
+            className="w-full h-full object-cover pointer-events-none"
+          />
           <span className="absolute inset-0 flex items-center justify-center">
             <span className="w-14 h-14 rounded-full bg-black/55 flex items-center justify-center">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="white">
-                <path d="M8 5v14l11-7z" />
-              </svg>
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z" /></svg>
             </span>
           </span>
-        )}
-        {/* Badge durasi — ikon mini kamera + mm:ss. Saat play → sisa waktu. */}
-        <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/55 text-white text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 tabular-nums">
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-            <path d="M17 10.5V7a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h12a1 1 0 001-1v-3.5l4 4v-11l-4 4z" />
-          </svg>
-          {fmtSeconds(playing ? remaining : total)}
-        </span>
-        {err && (
-          <span className="absolute inset-x-0 bottom-2 text-center text-[10px] text-red-200 px-2">
-            {err}
+          <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/55 text-white text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 tabular-nums">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <path d="M17 10.5V7a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h12a1 1 0 001-1v-3.5l4 4v-11l-4 4z" />
+            </svg>
+            {fmtSeconds(total)}
           </span>
-        )}
+        </button>
+      </div>
+      {big && <VideoNoteZoom url={url} onClose={() => setBig(false)} />}
+    </>
+  );
+}
+
+// Overlay zoom pesan kamera — portal fullscreen, auto-play + suara, lingkaran
+// besar + ring progress hijau (ala WA). Tap backdrop / X buat tutup.
+function VideoNoteZoom({ url, onClose }: { url: string; onClose: () => void }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [cur, setCur] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    videoRef.current?.play().catch(() => { /* autoplay bisa ditolak — tap buat play */ });
+  }, []);
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape") onClose(); }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  if (typeof document === "undefined") return null;
+
+  const SIZE = 300;
+  const R = SIZE / 2 - 6;
+  const CIRC = 2 * Math.PI * R;
+  const total = dur > 0 ? dur : 1;
+  const progress = Math.min(1, cur / total);
+
+  const node = (
+    <div className="fixed inset-0 z-[9999] bg-black/92 flex items-center justify-center" onClick={onClose}>
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+        aria-label="Tutup"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
+      <div className="relative" style={{ width: SIZE, height: SIZE }} onClick={(e) => e.stopPropagation()}>
+        <div className="absolute inset-[6px] rounded-full overflow-hidden bg-black">
+          <video
+            ref={videoRef}
+            src={url}
+            playsInline
+            autoPlay
+            onTimeUpdate={() => { const v = videoRef.current; if (v) setCur(v.currentTime); }}
+            onLoadedMetadata={() => { const v = videoRef.current; if (v && Number.isFinite(v.duration)) setDur(v.duration); }}
+            onEnded={onClose}
+            onError={() => setErr("Format video tidak didukung device")}
+            onClick={(e) => { e.stopPropagation(); const v = videoRef.current; if (!v) return; if (v.paused) v.play().catch(() => {}); else v.pause(); }}
+            className="w-full h-full object-cover"
+          />
+          {err && <div className="absolute inset-0 flex items-center justify-center text-center px-6 text-sm text-white/80">{err}</div>}
+        </div>
+        <svg className="absolute inset-0" width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} style={{ transform: "rotate(-90deg)" }} aria-hidden>
+          <circle cx={SIZE / 2} cy={SIZE / 2} r={R} fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth={5} />
+          <circle cx={SIZE / 2} cy={SIZE / 2} r={R} fill="none" stroke="#22c55e" strokeWidth={5} strokeLinecap="round" strokeDasharray={CIRC} strokeDashoffset={CIRC * (1 - progress)} style={{ transition: "stroke-dashoffset 150ms linear" }} />
+        </svg>
+      </div>
     </div>
+  );
+
+  return createPortal(node, document.body);
+}
+
+// Gambar chat: reserve ruang + fade-in + lazy/async decode biar scroll gak
+// nyendat pas lewat foto & bubble gak "loncat" pas foto baru kelar dimuat.
+// Rasio tiap foto di-cache per-URL (level modul) — sekali kebaca, buka chat
+// lagi ruangnya langsung pas tanpa loncat.
+const imgRatioCache = new Map<string, number>(); // url → width/height
+
+function ChatImage({
+  url,
+  name,
+  onOpen,
+}: {
+  url: string;
+  name?: string | null;
+  onOpen: () => void;
+}) {
+  const [ratio, setRatio] = useState<number | null>(() => imgRatioCache.get(url) ?? null);
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10 bg-[color:var(--surface-sunken)]"
+      style={
+        ratio
+          ? {
+              aspectRatio: String(ratio),
+              // width 100% = foto fill bubble → bubble auto-shrink ngepasin foto (ala WA).
+              // minWidth: portrait biar nggak kesempitan. maxWidth/Height: cap biar
+              // landscape nggak kelebaran & portrait nggak ketinggian di desktop.
+              width: "100%",
+              minWidth: "14rem",
+              maxWidth: "26rem",
+              maxHeight: "24rem",
+            }
+          : undefined
+      }
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={name ?? ""}
+        loading="lazy"
+        decoding="async"
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const r = img.naturalWidth / img.naturalHeight;
+            imgRatioCache.set(url, r);
+            if (ratio === null) setRatio(r);
+          }
+          setLoaded(true);
+        }}
+        className={
+          ratio
+            ? "w-full h-full object-cover block transition-opacity duration-200"
+            : "max-h-72 w-auto max-w-full object-cover block transition-opacity duration-200"
+        }
+        style={{ opacity: loaded ? 1 : 0 }}
+      />
+    </button>
   );
 }
 
@@ -362,21 +419,18 @@ export default function AttachmentView({
     }
   }
 
-  async function downloadImage(src: string, filename: string) {
-    try {
-      const res = await fetch(src);
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = filename || "image";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(objUrl);
-    } catch {
-      window.open(src, "_blank"); // fallback kalau fetch/CORS gagal
-    }
+  function downloadImage(src: string, filename: string) {
+    // Pakai backend proxy /api/download → Content-Disposition: attachment
+    // bikin browser pasti DOWNLOAD (bukan preview di tab baru). Same-origin
+    // juga, jadi `download` attribute HTML dihormati browser.
+    // Lihat src/app/api/download/route.ts.
+    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename || "image")}`;
+    const a = document.createElement("a");
+    a.href = proxyUrl;
+    a.download = filename || "image";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   if (type === "voice") {
@@ -390,18 +444,7 @@ export default function AttachmentView({
   if (isImageLike(type, name)) {
     return (
       <>
-        <button
-          type="button"
-          onClick={() => setBig(true)}
-          className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={url}
-            alt={name ?? ""}
-            className="max-h-72 w-auto max-w-full object-cover block bg-slate-100"
-          />
-        </button>
+        <ChatImage url={url} name={name} onOpen={() => setBig(true)} />
         {big && (
           <Lightbox
             url={url}
@@ -434,10 +477,7 @@ export default function AttachmentView({
   const cardBg = tone === "out" ? "bg-white/70" : "bg-slate-100";
   return (
     <a
-      href={url}
-      download={name ?? undefined}
-      target="_blank"
-      rel="noreferrer"
+      href={`/api/download?url=${encodeURIComponent(url)}&name=${encodeURIComponent(name ?? "file")}`}
       className={`flex items-center gap-2 ${cardBg} rounded-lg px-2 py-2 hover:opacity-90`}
     >
       <div className="w-9 h-9 rounded bg-white flex items-center justify-center text-slate-500 shrink-0">
@@ -568,6 +608,7 @@ export function Lightbox({
         <img
           src={url}
           alt={name ?? ""}
+          decoding="async"
           className="max-h-full max-w-full object-contain"
           onClick={(e) => e.stopPropagation()}
         />
