@@ -36,16 +36,45 @@ export const GET = withAuth(async (_req, ctx, user) => {
 
   // Grup mana yang user udah join (buat "Grup Anda" vs "bisa diikuti").
   const gids = (groups ?? []).map((g: any) => g.id);
-  const joined = new Set<string>();
+  const joinedRole = new Map<string, string>();
+  const myPending = new Set<string>();
+  const pendingCount = new Map<string, number>();
   if (gids.length > 0) {
     const { data: mem } = await supabaseAdmin
       .from("chat_group_members")
-      .select("group_id")
+      .select("group_id, role")
       .eq("user_id", user.id)
       .in("group_id", gids);
-    (mem ?? []).forEach((m: any) => joined.add(m.group_id));
+    (mem ?? []).forEach((m: any) => joinedRole.set(m.group_id, m.role));
+
+    // Permintaan pending milik user ini (buat tombol "Menunggu persetujuan").
+    const { data: myReq } = await supabaseAdmin
+      .from("chat_group_join_requests")
+      .select("group_id")
+      .eq("user_id", user.id)
+      .eq("status", "pending")
+      .in("group_id", gids);
+    (myReq ?? []).forEach((r: any) => myPending.add(r.group_id));
+
+    // Jumlah pending per grup (buat badge admin).
+    const { data: allReq } = await supabaseAdmin
+      .from("chat_group_join_requests")
+      .select("group_id")
+      .eq("status", "pending")
+      .in("group_id", gids);
+    (allReq ?? []).forEach((r: any) => pendingCount.set(r.group_id, (pendingCount.get(r.group_id) ?? 0) + 1));
   }
-  const groupList = (groups ?? []).map((g: any) => ({ ...g, joined: joined.has(g.id) }));
+  const isCommAdmin = myRole === "admin";
+  const groupList = (groups ?? []).map((g: any) => {
+    const canManage = isCommAdmin || joinedRole.get(g.id) === "owner";
+    return {
+      ...g,
+      joined: joinedRole.has(g.id),
+      my_request: myPending.has(g.id) ? "pending" : null,
+      can_manage: canManage,
+      pending_count: canManage ? pendingCount.get(g.id) ?? 0 : 0,
+    };
+  });
 
   return NextResponse.json({
     success: true,
