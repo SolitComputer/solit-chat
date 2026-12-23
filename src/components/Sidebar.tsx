@@ -944,9 +944,11 @@ export default function Sidebar() {
           Container 1/4 lebar nav, translateX(activeTab * 100%) = geser per tab. */}
       <div
         aria-hidden
-        className="absolute top-0 left-0 w-1/4 h-[3px] pointer-events-none z-10"
+        className="absolute top-0 left-0 w-1/5 h-[3px] pointer-events-none z-10"
         style={{
-          transform: `translateX(${activeTab * 100}%)`,
+          // 5 slot: Chat(0) Grup(1) Komunitas(slot 2, bukan tab) Arsip(3) Anda(4).
+          // Indikator cuma ikut 4 tab asli → map activeTab ke slot nav-nya.
+          transform: `translateX(${[0, 100, 300, 400][activeTab]}%)`,
           transition: "transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)",
           willChange: "transform",
         }}
@@ -983,6 +985,22 @@ export default function Sidebar() {
             </svg>
           </span>
           <span className={`text-[11px] transition-all duration-300 ${activeTab === 1 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Grup</span>
+        </button>
+
+        {/* Komunitas — navigasi ke /communities (BUKAN tab pager) */}
+        <button
+          type="button"
+          onClick={() => router.push("/communities")}
+          className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
+        >
+          <span className="flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] text-slate-400 scale-[0.88]">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="5" />
+              <circle cx="12" cy="10" r="2.3" />
+              <path d="M8.5 16.5c0-2 1.8-3 3.5-3s3.5 1 3.5 3" />
+            </svg>
+          </span>
+          <span className="text-[11px] transition-all duration-300 text-slate-400 font-medium">Komunitas</span>
         </button>
 
         {/* Arsip */}

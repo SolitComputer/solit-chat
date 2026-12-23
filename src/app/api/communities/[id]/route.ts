@@ -1,0 +1,55 @@
+import { NextResponse } from "next/server";
+import { withAuth } from "@/lib/auth";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { communityRole } from "@/lib/community";
+
+export const runtime = "nodejs";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// GET /api/communities/[id] — detail + daftar grup di dalamnya.
+export const GET = withAuth(async (_req, ctx, user) => {
+  const { id } = (await ctx.params) as { id: string };
+  if (!UUID.test(id)) {
+    return NextResponse.json({ success: false, message: "ID komunitas tidak valid" }, { status: 400 });
+  }
+  const myRole = await communityRole(id, user.id);
+  if (!myRole) {
+    return NextResponse.json({ success: false, message: "Bukan anggota komunitas" }, { status: 403 });
+  }
+
+  const { data: comm, error } = await supabaseAdmin
+    .from("chat_communities")
+    .select("id,name,avatar_url,created_by,created_at")
+    .eq("id", id)
+    .maybeSingle();
+  if (error || !comm) {
+    return NextResponse.json({ success: false, message: "Komunitas tidak ditemukan" }, { status: 404 });
+  }
+
+  // Grup di komunitas ini — Pengumuman paling atas.
+  const { data: groups } = await supabaseAdmin
+    .from("chat_groups")
+    .select("id,name,avatar_url,is_announcement,created_at")
+    .eq("community_id", id)
+    .order("is_announcement", { ascending: false })
+    .order("created_at", { ascending: true });
+
+  // Grup mana yang user udah join (buat "Grup Anda" vs "bisa diikuti").
+  const gids = (groups ?? []).map((g: any) => g.id);
+  const joined = new Set<string>();
+  if (gids.length > 0) {
+    const { data: mem } = await supabaseAdmin
+      .from("chat_group_members")
+      .select("group_id")
+      .eq("user_id", user.id)
+      .in("group_id", gids);
+    (mem ?? []).forEach((m: any) => joined.add(m.group_id));
+  }
+  const groupList = (groups ?? []).map((g: any) => ({ ...g, joined: joined.has(g.id) }));
+
+  return NextResponse.json({
+    success: true,
+    community: { ...comm, my_role: myRole, is_admin: myRole === "admin" },
+    groups: groupList,
+  });
+});

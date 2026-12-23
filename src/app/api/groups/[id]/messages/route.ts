@@ -148,6 +148,27 @@ export const POST = withAuth(async (req, ctx, user) => {
     return NextResponse.json({ success: false, message: "Bukan anggota grup" }, { status: 403 });
   }
 
+  // Grup Pengumuman komunitas: cuma admin komunitas yang boleh posting.
+  const { data: grpFlags } = await supabaseAdmin
+    .from("chat_groups")
+    .select("is_announcement, community_id")
+    .eq("id", id)
+    .maybeSingle();
+  if ((grpFlags as any)?.is_announcement && (grpFlags as any)?.community_id) {
+    const { data: cm } = await supabaseAdmin
+      .from("chat_community_members")
+      .select("role")
+      .eq("community_id", (grpFlags as any).community_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if ((cm as any)?.role !== "admin") {
+      return NextResponse.json(
+        { success: false, message: "Hanya admin komunitas yang bisa kirim pengumuman" },
+        { status: 403 }
+      );
+    }
+  }
+
   let body: any;
   try {
     body = await req.json();

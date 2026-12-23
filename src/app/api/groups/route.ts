@@ -11,7 +11,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   const { data, error } = await supabaseAdmin
     .from("chat_group_members")
     .select(
-      "group_id, role, chat_groups!inner(id,name,description,avatar_url,created_by,created_at,is_default)"
+          "group_id, role, chat_groups!inner(id,name,description,avatar_url,created_by,created_at,is_default,is_announcement)"
     )
     .eq("user_id", user.id);
   if (error) {
@@ -19,7 +19,7 @@ export const GET = withAuth(async (_req, _ctx, user) => {
   }
   const groups = (data ?? [])
     .map((r: any) => ({ ...r.chat_groups, my_role: r.role }))
-    .filter((g: any) => g && !g.is_default);
+    .filter((g: any) => g && !g.is_default && !g.is_announcement);
   return NextResponse.json({ success: true, groups });
 });
 
