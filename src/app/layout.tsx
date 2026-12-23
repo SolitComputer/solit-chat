@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import AndroidBackHandler from "@/components/AndroidBackHandler";
+import SplashScreen from "@/components/SplashScreen";
 import "./globals.css";
 
 const jakarta = Plus_Jakarta_Sans({
@@ -27,6 +28,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: FONT_SIZE_BOOT }} />
       </head>
       <body suppressHydrationWarning>
+        <SplashScreen />
         <AndroidBackHandler />
         {children}
       </body>
