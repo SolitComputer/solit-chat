@@ -1,5 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const PAGE_SIZE = 50; // GIPHY max per request
 
 export type GifItem = {
   id: string;
@@ -19,41 +21,90 @@ export default function GifPicker({ onPick, onClose }: Props) {
   const [q, setQ] = useState("");
   const [items, setItems] = useState<GifItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const debRef = useRef<NodeJS.Timeout | null>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const queryRef = useRef<string>(""); // track current query untuk race protection
 
-  async function run(query: string) {
-    setLoading(true);
+  const load = useCallback(async (query: string, offset: number, append: boolean) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setErr(null);
     try {
-      const r = await fetch(
-        `/api/gif${query ? `?q=${encodeURIComponent(query)}` : ""}`
-      );
+      const params = new URLSearchParams();
+      if (query) params.set("q", query);
+      params.set("limit", String(PAGE_SIZE));
+      params.set("offset", String(offset));
+      const r = await fetch(`/api/gif?${params.toString()}`);
       const d = await r.json();
+      // Race protection: query udah berubah sejak call → drop hasil
+      if (queryRef.current !== query) return;
       if (!d.success) {
         setErr(d.message || "Gagal memuat GIF");
-        setItems([]);
+        if (!append) setItems([]);
+        setHasMore(false);
       } else {
-        setItems(d.gifs);
+        const newGifs = d.gifs as GifItem[];
+        setItems((prev) => (append ? [...prev, ...newGifs] : newGifs));
+        const total = d.pagination?.total_count ?? 0;
+        // Masih ada data lagi? batch penuh (50) DAN belum habis total
+        const nextTotal = (append ? items.length : 0) + newGifs.length;
+        setHasMore(newGifs.length === PAGE_SIZE && (total === 0 || nextTotal < total));
       }
     } catch {
+      if (queryRef.current !== query) return;
       setErr("Gagal memuat GIF");
+      setHasMore(false);
     } finally {
-      setLoading(false);
+      if (queryRef.current !== query) return;
+      if (append) setLoadingMore(false);
+      else setLoading(false);
     }
-  }
+  }, [items.length]);
 
+  // Initial load
   useEffect(() => {
-    run("");
+    queryRef.current = "";
+    load("", 0, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Debounced search → reset list, scroll ke atas
   useEffect(() => {
     if (debRef.current) clearTimeout(debRef.current);
-    debRef.current = setTimeout(() => run(q.trim()), 350);
+    debRef.current = setTimeout(() => {
+      const query = q.trim();
+      queryRef.current = query;
+      setItems([]);
+      setHasMore(true);
+      scrollerRef.current?.scrollTo({ top: 0 });
+      load(query, 0, false);
+    }, 350);
     return () => {
       if (debRef.current) clearTimeout(debRef.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
+
+  // Infinite scroll via IntersectionObserver di sentinel bawah grid
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry.isIntersecting && hasMore && !loading && !loadingMore) {
+          load(queryRef.current, items.length, true);
+        }
+      },
+      { root: scrollerRef.current, rootMargin: "200px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, loading, loadingMore, items.length, load]);
 
   return (
     <div
@@ -79,7 +130,7 @@ export default function GifPicker({ onPick, onClose }: Props) {
             className="w-full bg-slate-100 rounded-lg px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[#0e7490]/30"
           />
         </div>
-        <div className="flex-1 overflow-y-auto p-2">
+        <div ref={scrollerRef} className="flex-1 overflow-y-auto p-2">
           {loading && (
             <div className="p-6 text-sm text-slate-500 text-center">Memuat GIF...</div>
           )}
@@ -111,6 +162,14 @@ export default function GifPicker({ onPick, onClose }: Props) {
               </button>
             ))}
           </div>
+          {/* Sentinel untuk infinite scroll */}
+          <div ref={sentinelRef} className="h-4" />
+          {loadingMore && (
+            <div className="py-3 text-center text-xs text-slate-500">Memuat lebih banyak...</div>
+          )}
+          {!hasMore && !loading && items.length > 0 && (
+            <div className="py-3 text-center text-xs text-slate-400">— Akhir hasil —</div>
+          )}
         </div>
         <div className="px-3 py-1.5 text-[10px] text-slate-400 border-t text-right">
           Powered by GIPHY

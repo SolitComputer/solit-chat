@@ -348,7 +348,16 @@ function ChatImage({
       className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10 bg-[color:var(--surface-sunken)]"
       style={
         ratio
-          ? { aspectRatio: String(ratio), width: "min(100%, 17rem)", maxHeight: "18rem" }
+          ? {
+              aspectRatio: String(ratio),
+              // width 100% = foto fill bubble → bubble auto-shrink ngepasin foto (ala WA).
+              // minWidth: portrait biar nggak kesempitan. maxWidth/Height: cap biar
+              // landscape nggak kelebaran & portrait nggak ketinggian di desktop.
+              width: "100%",
+              minWidth: "14rem",
+              maxWidth: "26rem",
+              maxHeight: "24rem",
+            }
           : undefined
       }
     >
@@ -410,21 +419,18 @@ export default function AttachmentView({
     }
   }
 
-  async function downloadImage(src: string, filename: string) {
-    try {
-      const res = await fetch(src);
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = filename || "image";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(objUrl);
-    } catch {
-      window.open(src, "_blank"); // fallback kalau fetch/CORS gagal
-    }
+  function downloadImage(src: string, filename: string) {
+    // Pakai backend proxy /api/download → Content-Disposition: attachment
+    // bikin browser pasti DOWNLOAD (bukan preview di tab baru). Same-origin
+    // juga, jadi `download` attribute HTML dihormati browser.
+    // Lihat src/app/api/download/route.ts.
+    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename || "image")}`;
+    const a = document.createElement("a");
+    a.href = proxyUrl;
+    a.download = filename || "image";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   if (type === "voice") {
@@ -471,10 +477,7 @@ export default function AttachmentView({
   const cardBg = tone === "out" ? "bg-white/70" : "bg-slate-100";
   return (
     <a
-      href={url}
-      download={name ?? undefined}
-      target="_blank"
-      rel="noreferrer"
+      href={`/api/download?url=${encodeURIComponent(url)}&name=${encodeURIComponent(name ?? "file")}`}
       className={`flex items-center gap-2 ${cardBg} rounded-lg px-2 py-2 hover:opacity-90`}
     >
       <div className="w-9 h-9 rounded bg-white flex items-center justify-center text-slate-500 shrink-0">

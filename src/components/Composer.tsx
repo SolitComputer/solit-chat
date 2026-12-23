@@ -221,7 +221,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const allMedia = files.length > 0 && files.every(
       (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
     );
-    if (files.length > 1 && allMedia) {
+    // Semua media (1+ foto/video) → buka MultiPhotoPreview fullscreen ala WA.
+    // Preview kecil di composer cuma untuk dokumen (PDF/docx/dll).
+    if (allMedia) {
       setMultiPhotos(files);
       return;
     }
