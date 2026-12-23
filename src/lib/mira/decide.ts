@@ -1,11 +1,12 @@
-// Mesin keputusan 3 zona Mira.
-// Panggil Claude untuk DAPAT rekomendasi + alasan, lalu ENFORCEMENT di kode:
-// aturan-aturan hard-stop di bawah selalu MENIMPA output AI.
+// Mesin keputusan 3 PINTU Mira (ACC / TOLAK / ESKALASI).
+// Panggil Claude untuk DAPAT rekomendasi + alasan, lalu ENFORCEMENT di kode.
+// Pasca-3-pintu cuma ADA 2 hard-stop yang menimpa AI: kas belum tersambung
+// (→ eskalasi) dan kas sesudah < minimum (→ tolak/rem). Selebihnya murni
+// pertimbangan Mira — tidak ada plafon auto-ACC & tidak ada aturan median.
 //
-// Catatan arsitektur: Mira belum MENULIS ke fund_requests (integrasi ke
-// sistem Pengajuan Dana + realisasi Purchasing adalah fase berikutnya).
-// Untuk sekarang keputusan dicatat di ai_cfo_decisions + ai_cfo_audit_log,
-// dan notifikasi dikirim via ai_cfo_messages + push FCM.
+// Mira mencatat keputusan di ai_cfo_decisions + ai_cfo_audit_log, dan route
+// menuliskan flag is_approved/is_rejected ke fund_requests + notif via
+// ai_cfo_messages + push FCM.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import type { AuthUser } from "@/lib/auth";
 import {
@@ -96,7 +97,7 @@ export async function decidePengajuan(
 ): Promise<DecideResult> {
   const cfg = await getMiraConfig();
   const vars = defaultVars(cfg);
-  const BATAS = Number(vars.BATAS_AUTO_ACC) || 500000;
+  // BATAS_AUTO_ACC sengaja tidak dipakai lagi (3-pintu: tanpa plafon auto-ACC).
   const MIN = Number(vars.KAS_MINIMUM) || 5000000;
 
   const kas = await getKasPosition();
@@ -131,9 +132,8 @@ export async function decidePengajuan(
         pengajuan: input,
         ada_bukti: input.ada_bukti === true,
         konfig: {
-          BATAS_AUTO_ACC: BATAS,
+          // 3-pintu: cuma kas minimum yang jadi rem keputusan.
           KAS_MINIMUM: MIN,
-          PERSEN_PERINGATAN: Number(vars.PERSEN_PERINGATAN) || 80,
         },
         kas: kas ? { kas: kas.kas, asOf: kas.asOf } : null,
         kas_sesudah_pengajuan: kasSesudah,
@@ -190,15 +190,9 @@ export async function decidePengajuan(
     keputusan = "ESKALASI";
   }
 
-  // --- Hard rule 1: nominal > BATAS → maks kuning (tidak boleh auto-ACC) ---
-  if (input.nominal > BATAS) {
-    if (zona === "hijau") {
-      alasan.push(
-        `Nominal (Rp ${input.nominal.toLocaleString("id-ID")}) melebihi batas auto-ACC (Rp ${BATAS.toLocaleString("id-ID")}).`
-      );
-    }
-    if (zona === "hijau") zona = "kuning";
-  }
+  // --- Hard rule 1: DIHAPUS (3-pintu) — tidak ada lagi plafon auto-ACC. ---
+  // Nominal besar TIDAK lagi otomatis dieskalasi kode; Mira yang menimbang.
+  // Satu-satunya rem angka yang tersisa = kas minimum (hard rule 3 di bawah).
 
   // --- Hard rule 2: kas tidak diketahui → maks kuning ---
   if (kasSebelum === null) {
@@ -223,16 +217,12 @@ export async function decidePengajuan(
   const requesterIsApprover = isConflictRole([user.role, ...(user.roles ?? [])]);
 
   // --- Hard rule 5: DINONAKTIFKAN (kebijakan: pengajuan boleh berkali-kali) ---
-  // Frekuensi pengajuan TIDAK lagi membatasi auto-ACC. Nominal besar tetap kena
-  // hard rule 1 (> BATAS → eskalasi). splitCount tetap dihitung untuk konteks AI.
+  // Frekuensi pengajuan TIDAK membatasi keputusan. splitCount tetap dihitung
+  // untuk konteks AI (Mira yang menilai, bukan hard-stop).
 
-  // --- Hard rule 6: nominal jauh di atas kewajaran riwayat (median) → MERAH ---
-  if (median !== null && input.nominal > median * 3 && zona !== "merah") {
-    alasan.push(
-      `Nominal (Rp ${input.nominal.toLocaleString("id-ID")}) >3× median riwayat kategori (Rp ${median.toLocaleString("id-ID")}) — di atas kewajaran, diteruskan ke Admin.`
-    );
-    zona = "kuning"; // eskalasi, bukan tolak — biar manusia yang nilai
-  }
+  // --- Hard rule 6: DIHAPUS (3-pintu) — kewajaran nominal vs median riwayat
+  // BUKAN lagi aturan kaku kode. Median tetap dikirim ke AI sebagai KONTEKS
+  // (bukan hard-stop) supaya Mira sendiri yang menilai kewajarannya. ---
   
   // Catatan konteks (bukan hard rule): kalau pengajuan menyertakan bukti dan
   // nominalnya sudah dicocokkan ke bukti, tandai di alasan sebagai sinyal
@@ -282,7 +272,7 @@ export async function decidePengajuan(
   const contextSnapshot = {
     pemohon: { id: user.id, nama: user.name, role: user.role, roles: user.roles },
     pengajuan: input,
-    config: { BATAS_AUTO_ACC: BATAS, KAS_MINIMUM: MIN },
+    config: { KAS_MINIMUM: MIN },
     kas: kas ? { kas: kas.kas, asOf: kas.asOf } : null,
     kas_sesudah: kasSesudah,
     cashflow_bulanan: cashflowBulanan,
