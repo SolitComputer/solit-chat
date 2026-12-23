@@ -13,6 +13,7 @@ import NotifSoundModal from "@/components/NotifSoundModal";
 import EmptyState from "@/components/EmptyState";
 import FontSizeSetting from "@/components/FontSizeSetting";
 import AvatarPopup from "@/components/AvatarPopup";
+import ThemeToggle from "@/components/ThemeToggle";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
@@ -882,6 +883,44 @@ export default function Sidebar() {
     return list.map(renderRow);
   };
 
+  // ===== Chrome per-panel (mobile): header + search ikut geser bareng panel =====
+  const panelHeader = (title: string) => (
+    <div className="md-header-grad text-white px-4 py-2.5 flex items-center gap-2 shadow-[0_2px_12px_rgba(15,23,42,0.10)] min-h-[60px] shrink-0 relative">
+      <div className="flex-1 min-w-0 text-[20px] font-extrabold truncate tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]">{title}</div>
+      <button
+        type="button"
+        onClick={() => setMenuOpen((x) => !x)}
+        title="Menu"
+        className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/90 hover:text-white transition shrink-0"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="12" cy="5" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="12" cy="19" r="2" />
+        </svg>
+      </button>
+    </div>
+  );
+
+  const panelSearch = (placeholder: string) => (
+    <div className="px-4 py-2.5 bg-white border-b border-slate-100/70 shrink-0">
+      <div className="relative">
+        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+        </span>
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={placeholder}
+          className="w-full bg-slate-100 rounded-full pl-9 pr-3 py-2.5 text-[13.5px] font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-[color:var(--brand-600)]/25 focus:shadow-[var(--sh-xs)] transition-all"
+        />
+      </div>
+    </div>
+  );
+
   // Bottom nav (mobile) — dipakai di daftar chat & halaman profil
   const bottomNavBar = (
     <div
@@ -1173,6 +1212,7 @@ export default function Sidebar() {
                     >
                       Nada Notifikasi
                     </button>
+                    <ThemeToggle />
                     <button
                       type="button"
                       onClick={() => {
@@ -1192,7 +1232,7 @@ export default function Sidebar() {
 
         {/* Search — pill + ikon (ala WA).
             REVISI BATCH 2: hide di tab Profil (mobile). Placeholder ngikut tab. */}
-        <div className={`${activeTab === 3 ? "max-md:hidden" : ""} px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70`}>
+        <div className="hidden md:block px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70">
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1214,7 +1254,8 @@ export default function Sidebar() {
 
         {/* Chip filter — cuma tab Chat (0) di mobile; desktop ngikut !viewArchived. */}
         {!viewArchived && (
-          <div className={`${activeTab !== 0 ? "max-md:hidden" : ""} flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden`}>            {chips.map((chip) => {
+          <div className={`${activeTab !== 0 ? "max-md:hidden" : ""} flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden`}>
+            {chips.map((chip) => {
             const activeChip = filter === chip.key;
             return (
               <button
@@ -1251,19 +1292,55 @@ export default function Sidebar() {
             onTouchCancel={onPagerTouchEnd}
             onClickCapture={onPagerClickCapture}
           >
-            {/* Panel 0 — Chat */}
-            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-white">
-              {renderPinned(false, true)}
-              {renderRows(panelChat, "chat")}
+            {/* Panel 0 — Chat (header+search+chips ikut geser) */}
+            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+              {!selectMode && panelHeader("Solit Chat")}
+              {panelSearch("Cari atau mulai chat")}
+              <div className="flex items-center gap-2 px-4 py-2.5 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0">
+                {chips.map((chip) => {
+                  const activeChip = filter === chip.key;
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      onClick={() => setFilter(chip.key)}
+                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${
+                        activeChip
+                          ? "bg-grad-brand text-white shadow-[0_2px_8px_rgba(13,148,136,0.35)]"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 ring-1 ring-slate-200/60"
+                      }`}
+                    >
+                      {chip.label}
+                      {chip.count ? (
+                        <span className={`ml-1.5 ${activeChip ? "text-teal-100" : "text-[color:var(--brand-600)]"}`}>
+                          {chip.count}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+                {renderPinned(false, true)}
+                {renderRows(panelChat, "chat")}
+              </div>
             </section>
             {/* Panel 1 — Grup */}
-            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-white">
-              {renderPinned(false, false)}
-              {renderRows(panelGroup, "group")}
+            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+              {!selectMode && panelHeader("Grup")}
+              {panelSearch("Cari grup...")}
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+                {renderPinned(false, false)}
+                {renderRows(panelGroup, "group")}
+              </div>
             </section>
             {/* Panel 2 — Arsip */}
-            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-white">
-              {renderRows(panelArchived, "archived")}
+            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+              {!selectMode && panelHeader("Arsip")}
+              {panelSearch("Cari di arsip...")}
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+                {renderRows(panelArchived, "archived")}
+              </div>
             </section>
             {/* Panel 3 — Profil (Anda) — BATCH 2.1 */}
             <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
@@ -1362,7 +1439,16 @@ export default function Sidebar() {
         )}
         <div className={`md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3 ${selectMode ? "hidden" : ""}`}>
           {fabOpen && (
-            <div className="flex flex-col items-end gap-3 mb-1">
+            <div className="fab-menu flex flex-col items-end gap-3 mb-1">
+              <style>{`
+                @keyframes fabPop{from{opacity:0;transform:translateY(14px) scale(.9)}to{opacity:1;transform:translateY(0) scale(1)}}
+                .fab-menu > button{animation:fabPop .24s cubic-bezier(.2,.9,.3,1.25) backwards}
+                .fab-menu > button:nth-last-child(1){animation-delay:0s}
+                .fab-menu > button:nth-last-child(2){animation-delay:.05s}
+                .fab-menu > button:nth-last-child(3){animation-delay:.1s}
+                .fab-menu > button:nth-last-child(4){animation-delay:.15s}
+                @media (prefers-reduced-motion:reduce){.fab-menu > button{animation:none}}
+              `}</style>
               {/* REVISI: Akses cepat AI Mira — di ATAS "Chat Baru"/"Grup Baru"
                   (ala Meta AI di WhatsApp). Role-gated via canUseMira. */}
               {me && canUseMira({ role: me.role, roles: me.roles }) && (
@@ -1374,7 +1460,7 @@ export default function Sidebar() {
                   }}
                   className="flex items-center gap-2 active:scale-95 transition"
                 >
-                  <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-[var(--sh-sm)] flex items-center gap-1.5">
+                  <span className="bg-white text-slate-700 text-[13px] font-semibold px-3 py-1 rounded-lg shadow-lg ring-1 ring-slate-200 flex items-center gap-1.5">
                     <span>Mira</span>
                     <span className="px-1.5 py-0.5 rounded bg-[color:var(--brand-50)] text-[10px] font-semibold text-[color:var(--brand-700)] uppercase tracking-wide">AI</span>
                   </span>
@@ -1479,6 +1565,25 @@ export default function Sidebar() {
             )}
           </button>
         </div>
+
+        {/* Menu ⋮ (mobile) — dropdown bersama buat semua panel */}
+        {menuOpen && (
+          <div className="md:hidden">
+            <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
+            <div className="absolute right-3 top-[58px] w-44 bg-white rounded-lg shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] z-40 overflow-hidden">
+              <button type="button" onClick={() => { setMenuOpen(false); router.push("/groups/new"); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700">
+                Grup Baru
+              </button>
+              <button type="button" onClick={() => { setMenuOpen(false); setShowNotifSound(true); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700">
+                Nada Notifikasi
+              </button>
+              <ThemeToggle />
+              <button type="button" onClick={() => { setMenuOpen(false); logout(); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-red-600">
+                Keluar
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Bottom nav (mobile) — daftar chat */}
         {bottomNavBar}

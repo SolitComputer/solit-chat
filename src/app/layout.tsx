@@ -38,11 +38,15 @@ export const viewport: Viewport = {
 // ada / rusak).
 const FONT_SIZE_BOOT = `(function(){try{var s=localStorage.getItem('app-font-size');if(!/^(small|medium|large)$/.test(s||''))s='medium';document.documentElement.setAttribute('data-font-size',s);}catch(e){document.documentElement.setAttribute('data-font-size','medium');}})();`;
 
+// Dark mode — apply SEBELUM paint biar nggak kedip putih.
+const THEME_BOOT = `(function(){try{var t=localStorage.getItem('app-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="id" className={jakarta.variable} data-font-size="medium" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: FONT_SIZE_BOOT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
       </head>
       <body suppressHydrationWarning>
         <SplashScreen />
