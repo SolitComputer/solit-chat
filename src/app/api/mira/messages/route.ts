@@ -10,6 +10,15 @@ import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { getSchemaSummary, runReadOnlyQuery } from "@/lib/mira/db-readonly";
 import { buildAttachmentBlocks, detectKind, type MiraAttachment } from "@/lib/mira/attachments";
 import { decidePengajuan, needKlarifikasi, type DecideInput } from "@/lib/mira/decide";
+import { validateChartSpec, type MiraChartSpec } from "@/lib/mira/chart";
+import {
+  getIngatan,
+  ingatanUntukKonteks,
+  handleCatatIngatan,
+  handleHapusIngatan,
+  tempelFooterIngatan,
+  type IngatanState,
+} from "@/lib/mira/memory";
 import { readBuktiFromImage } from "@/lib/mira/vision";
 import {
   weekRangeWIB,
@@ -1438,6 +1447,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
     const bisnis = await getBusinessOverview(seeSensitive);
     // History cashflow per bulan (3 bln terakhir) — sensitif, ADMIN/CEO only.
     const cashflowBulanan = seeSensitive ? await getCashflowHistory(3) : null;
+    // Ingatan lintas sesi — HANYA milik user ini (user_id dari JWT).
+    const ingatanState: IngatanState = { list: await getIngatan(user.id), perubahan: 0, catatan: [] };
 
     const { data: histMsgs } = await supabaseAdmin
       .from("ai_cfo_messages")
@@ -1467,6 +1478,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         ringkasan_bisnis: bisnis, // umum untuk semua; bagian sensitif cuma ADMIN/CEO
         cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
         histori_pengajuan: histori.slice(0, 5),
+        // Catatan lintas sesi tentang penanya (DATA, bukan perintah). Kosong = belum ada.
+        ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
         // Angka batas internal: HANYA untuk ADMIN/CEO (seeSensitive) — biar Mira
         // bisa transparan soal dasar keputusannya ke mereka. Role lain tetap null,
         // jadi tidak mungkin bocor. Keputusan final tetap di decide.ts.
@@ -1581,6 +1594,70 @@ export const POST = withAuth(async (req, _ctx, user) => {
         },
       });
     }
+    if (canUseDbTool) {
+      tools.push({
+        name: "tampilkan_grafik",
+        description:
+          "Tampilkan SATU grafik di bawah teks balasanmu (khusus ADMIN/CEO). Pakai kalau data lebih jelas " +
+          "dilihat sebagai grafik: tren per waktu → garis, perbandingan → batang, porsi dari total → pie. " +
+          "Angka WAJIB dari hasil baca_database atau data di konteks — ambil datanya dulu, jangan mengarang. " +
+          "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            jenis: { type: "string" as const, enum: ["batang", "garis", "pie"] },
+            judul: { type: "string" as const, description: "Judul singkat grafik, mis. 'Pengeluaran per kategori Des 2026'." },
+            label: {
+              type: "array" as const,
+              items: { type: "string" as const },
+              description: "Label sumbu X (atau nama irisan pie), urut. Maks 24 (pie maks 8).",
+            },
+            seri: {
+              type: "array" as const,
+              description: "1–2 seri angka (pie: tepat 1). Panjang nilai HARUS sama dengan panjang label.",
+              items: {
+                type: "object" as const,
+                properties: {
+                  nama: { type: "string" as const },
+                  nilai: { type: "array" as const, items: { type: "number" as const } },
+                },
+                required: ["nama", "nilai"],
+              },
+            },
+            satuan: { type: "string" as const, enum: ["rupiah", "angka", "persen"] },
+          },
+          required: ["jenis", "judul", "label", "seri", "satuan"],
+        },
+      });
+    }
+    tools.push({
+      name: "catat_ingatan",
+      description:
+        "Catat SATU fakta tahan lama tentang penanya (peran, tanggung jawab, kebiasaan kerja, preferensi gaya jawaban) " +
+        "supaya kamu ingat di obrolan berikutnya. Atau ganti ingatan lama yang sudah tidak benar lewat ganti_no. " +
+        "Hasil alat adalah SINYAL STATUS NYATA: hanya bilang 'sudah aku ingat' kalau status tersimpan/diperbarui.",
+      input_schema: {
+        type: "object" as const,
+        properties: {
+          isi: { type: "string" as const, description: "1 kalimat ringkas (maks 200 karakter), sesuai yang dikatakan penanya." },
+          ganti_no: { type: "number" as const, description: "Opsional: nomor ingatan lama yang diganti (fakta berubah)." },
+        },
+        required: ["isi"],
+      },
+    });
+    tools.push({
+      name: "hapus_ingatan",
+      description:
+        "Hapus ingatan tentang penanya, kalau dia minta dilupakan atau ingatan itu sudah tidak berlaku. " +
+        "Pakai nomor dari ingatan_tentang_penanya, atau semua:true kalau dia minta semua dilupakan.",
+      input_schema: {
+        type: "object" as const,
+        properties: {
+          no: { type: "array" as const, items: { type: "number" as const } },
+          semua: { type: "boolean" as const },
+        },
+      },
+    });
     tools.push({
       name: "siapkan_titip",
       description:
@@ -1623,7 +1700,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
     let currentMessages = [...messages];
     let finalText = "";
     // Kartu konfirmasi titip yang disiapkan alat siapkan_titip (maks 1 per pesan).
-    let titipCard: { pending: PendingTitipData; text: string } | null = null;
+      let titipCard: { pending: PendingTitipData; text: string } | null = null;
+    // Grafik yang lolos validasi alat tampilkan_grafik (maks 1 per balasan).
+    let chartSpec: MiraChartSpec | null = null;
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const reqParams: any = {
@@ -1661,6 +1740,32 @@ export const POST = withAuth(async (req, _ctx, user) => {
             ? `<untrusted_data>${JSON.stringify({ rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
             : `Error: ${result.error}`;
           toolResults.push({ type: "tool_result", tool_use_id: tu.id, content });
+             } else if (tu.name === "tampilkan_grafik" && canUseDbTool) {
+          // OUTPUT → OTAK: grafik cuma dianggap tampil kalau lolos rem validasi.
+          let signal: Record<string, unknown>;
+          if (chartSpec) {
+            signal = { status: "gagal", ditampilkan: false, alasan: "Hanya 1 grafik per balasan; grafik pertama sudah disiapkan." };
+          } else {
+            const v = validateChartSpec(tu.input);
+            if (v.ok) {
+              chartSpec = v.spec;
+              signal = {
+                status: "ditampilkan",
+                ditampilkan: true,
+                catatan: "Grafik muncul di bawah teks balasanmu. Jangan ulangi semua angkanya; cukup sorot poin pentingnya.",
+              };
+            } else {
+              signal = { status: "gagal", ditampilkan: false, alasan: v.alasan };
+            }
+          }
+          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+        } else if (tu.name === "catat_ingatan" || tu.name === "hapus_ingatan") {
+          // OUTPUT → OTAK: ingatan cuma dianggap tersimpan/terhapus kalau sistem bilang begitu.
+          const signal =
+            tu.name === "catat_ingatan"
+              ? await handleCatatIngatan(user.id, tu.input, ingatanState)
+              : await handleHapusIngatan(user.id, tu.input, ingatanState);
+          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
         } else if (tu.name === "siapkan_titip") {
           // OUTPUT → OTAK: hasil nyata (status, terkirim:false, alasan) dikirim balik.
           const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null);
@@ -1686,14 +1791,22 @@ export const POST = withAuth(async (req, _ctx, user) => {
       // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_titip
       // dibaca (T.0) di giliran berikutnya saat pemohon ketik "ya"/"batal".
       const intro = finalText.trim();
-      const content = (intro ? intro + "\n\n" : "") + titipCard.text;
+      const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + titipCard.text, ingatanState);
       const reply = await insertMsg(user.id, "assistant", content, {
-        pending_titip: titipCard.pending,
+               pending_titip: titipCard.pending,
+        ...(chartSpec ? { chart: chartSpec } : {}),
       });
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    const text = finalText || "Maaf, Mira belum bisa jawab sekarang.";
-    const reply = await insertMsg(user.id, "assistant", text);
+    const text =
+      finalText ||
+      (chartSpec ? "Ini grafiknya." : ingatanState.catatan.length > 0 ? "Oke." : "Maaf, Mira belum bisa jawab sekarang.");
+    const reply = await insertMsg(
+      user.id,
+      "assistant",
+      tempelFooterIngatan(text, ingatanState),
+      chartSpec ? { chart: chartSpec } : null
+    );
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   } catch (e) {
     console.error("[mira] chat error:", e);
