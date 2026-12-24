@@ -188,11 +188,13 @@ export const POST = withAuth(async (req, _ctx, user) => {
       : hasPoll
       ? "📊 Polling"
       : "Pesan baru");
-  sendPushToUsers([receiver_id], {
-    title: user.name,
-    body: pushBody,
-    data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
-  }).catch(() => {});
-
+  // Jangan push kalau chat ke diri sendiri (Pesan Anda / catatan pribadi).
+  if (receiver_id !== user.id) {
+    sendPushToUsers([receiver_id], {
+      title: user.name,
+      body: pushBody,
+      data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
+    }).catch(() => {});
+  }
   return NextResponse.json({ success: true, message: withPoll });
 });

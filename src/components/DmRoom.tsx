@@ -129,6 +129,9 @@ export default function DmRoom({ userId }: { userId: string }) {
     return diff >= 0 && diff <= 60_000;
   }, [otherLastSeen]);
 
+  // Self-chat "Pesan Anda" (catatan pribadi) — lawan chat = diri sendiri.
+  const isSelf = me === userId;
+
   // BATCH 2.3: tutup overlay (profil user, search, select mode, forward,
   // context menu) via back button Android — sebelum navigasi balik.
   useEffect(() => {
@@ -232,6 +235,26 @@ export default function DmRoom({ userId }: { userId: string }) {
         });
     }
   }, [userId]);
+
+  // Self-chat: /api/users exclude diri sendiri, jadi ambil profil sendiri
+  // dari /api/me biar header (nama + avatar) tetap keisi.
+  useEffect(() => {
+    if (me !== userId) return; // bukan self-chat
+    if (other) return; // udah keisi
+    fetch("/api/me")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && d.user?.id === userId) {
+          setOther({
+            id: d.user.id,
+            name: d.user.name,
+            role: d.user.role,
+            profile_photo_url: d.user.profile_photo_url ?? null,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [me, userId, other]);
 
   useEffect(() => {
     // Ada di cache → tampil instan (gak skeleton), fetch terbaru jalan di belakang.
@@ -733,7 +756,7 @@ export default function DmRoom({ userId }: { userId: string }) {
                   photoUrl={other.profile_photo_url ?? null}
                   size={40}
                   // BATCH 4a: titik hijau pas lawan online.
-                  onlineDot={otherOnline}
+                                onlineDot={isSelf ? false : otherOnline}
                 />
               </button>
             ) : (
@@ -744,9 +767,16 @@ export default function DmRoom({ userId }: { userId: string }) {
               onClick={() => other && setShowProfile(true)}
               className="flex-1 min-w-0 text-left hover:opacity-90"
             >
-              <div className="text-[15px] font-semibold text-slate-900 truncate">{other?.name ?? "..."}</div>
-              {/* BATCH 4a: subtitle presence pakai data asli. */}
-              <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
+                         <div className="text-[15px] font-semibold text-slate-900 truncate">
+                {other?.name ?? "..."}
+                {isSelf && <span className="text-slate-500 font-normal"> (Anda)</span>}
+              </div>
+              {isSelf ? (
+                <div className="text-[12px] text-slate-500 truncate">Catatan pribadi</div>
+              ) : (
+                /* BATCH 4a: subtitle presence pakai data asli. */
+                <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
+              )}
             </button>
           </div>
           <button
