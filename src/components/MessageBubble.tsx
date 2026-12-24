@@ -372,17 +372,8 @@ function MessageBubble({
           transition: dragX === 0 ? "transform 160ms ease-out" : "none",
         }}
       >
-        {msg.pinned_at && !msg.is_deleted && (
-          <div
-            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center shadow-[var(--sh-sm)] ring-2 ring-white"
-            title="Dipin"
-          >
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="17" x2="12" y2="22" />
-              <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
-            </svg>
-          </div>
-        )}
+        {/* Badge pin pojok (lama) di-REMOVE — digantikan icon pin inline di meta row (lihat bawah).
+            Pattern WA Web: pin ditandai subtle di dekat timestamp, bukan badge brand-color besar. */}
         {conv === "group" && !mine && showSender && (
           <button
             type="button"
@@ -515,6 +506,24 @@ function MessageBubble({
         >
           {msg.edited_at && !msg.is_deleted && (
             <span className="italic opacity-80">diedit</span>
+          )}
+          {/* Pin icon INLINE ala WA Web — muncul kalau pesan ter-pin.
+              - fill="currentColor" → auto-inherit warna meta row (putih/80 di bubble sendiri,
+                slate-500 di bubble lawan, slate-600 di video note).
+              - opacity-80 → sedikit lebih subtle dari timestamp, nggak bersaing sama ticks.
+              - 11px → selaras sama font-size meta row (text-[10px]).
+              - shrink-0 → nggak ikut collapse kalau bubble sempit. */}
+          {msg.pinned_at && !msg.is_deleted && (
+            <svg
+              width="11"
+              height="11"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              className="opacity-80 shrink-0"
+              aria-label="Dipin"
+            >
+              <path d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z" />
+            </svg>
           )}
           <span className="tabular-nums">{formatTime(msg.created_at)}</span>
           {tickState && <Ticks state={tickState} inverted={!isVideoNote && mine} />}

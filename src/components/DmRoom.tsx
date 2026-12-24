@@ -802,6 +802,15 @@ export default function DmRoom({ userId }: { userId: string }) {
           const m = messageMap.get(id);
           if (m) doPinToggle(m);
         }}
+        // BARU: supplier nama sender buat banner (ala WA Web).
+        // DM cuma 2 pihak: pesan gw → "Anda" (handled by myId); pesan lawan → nama other.
+        // Self-chat (me === userId): isMine selalu true → label "Anda" (konsisten "Catatan Pribadi").
+        myId={me}
+        getSenderName={(sid) => {
+          if (sid === me) return null; // pesan sendiri → biar banner render "Anda" dari myId handler
+          if (sid === other?.id) return other?.name ?? null;
+          return null;
+        }}
       />
 
       {/* Select toolbar — desktop only (di HP sudah digantikan MobileSelectBar) */}
