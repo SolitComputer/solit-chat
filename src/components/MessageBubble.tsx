@@ -205,11 +205,10 @@ function MessageBubble({
         if (typeof navigator !== "undefined" && "vibrate" in navigator) {
           try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
         }
-        if (isTouch && onLongPressSelect) {
-          onLongPressSelect();
-        } else {
-          onOpenMenu(startX.current, startY.current);
-        }
+        // Long press (mobile) & right-click (desktop) sama: buka context menu
+        // dengan reaction row + menu items (ala WA mobile & WA Web).
+        // Masuk multi-select mode sekarang via menu item "Pilih" di dalamnya.
+        onOpenMenu(startX.current, startY.current);
       }
     }, 450);
   }
