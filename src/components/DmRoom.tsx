@@ -279,10 +279,12 @@ export default function DmRoom({ userId }: { userId: string }) {
       deleted: () => load(),
       pinned: () => load(),
       voted: () => load(),
+      // BARU: event "reaction" di-broadcast tiap doReact() berhasil (sisi gw atau lawan).
+      // Reload messages supaya chip reaction + count sinkron di dua sisi tanpa refresh.
+      reaction: () => load(),
     });
     return () => release();
-  }, [me, userId, load]);
-
+  }, [me, userId, load]); 
   // Auto-scroll: pertama buka chat LANGSUNG ke bawah (tanpa animasi),
   // pesan baru berikutnya baru smooth.
   const firstScrollRef = useRef(true);
@@ -434,6 +436,30 @@ export default function DmRoom({ userId }: { userId: string }) {
     });
     await load();
     roomBroadcast("pinned");
+  }
+
+  // BARU: toggle reaction emoji ala WA Web (mirror pattern GroupRoom.doReact).
+  // - Sama user + sama emoji = toggle off (hapus reaksi).
+  // - Sama user + beda emoji = ganti ke emoji baru (unique constraint di DB).
+  // - Dipanggil dari 2 entry point:
+  //     1. ContextMenu reaction row → klik emoji di popup menu
+  //     2. Chip reaction di bubble → klik chip buat remove/toggle
+  async function doReact(messageId: string, emoji: string) {
+    const r = await fetch(`/api/dm/${messageId}/reactions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ emoji }),
+    });
+    const d = await r.json();
+    if (!d.success) {
+      console.warn("Gagal react:", d.message);
+      return;
+    }
+    await load();
+    // Broadcast ke sisi lawan → chip reaction + count mereka sync realtime.
+    roomBroadcast("reaction");
+    // Kasih tau sidebar biar preview "You reacted X to: ..." muncul (per [[solit-chat-reactions]] Phase 3B).
+    inboxPing();
   }
 
   // Bersihkan Obrolan (poin 11) — sembunyikan semua pesan lama di sisi user ini saja.
@@ -929,6 +955,9 @@ export default function DmRoom({ userId }: { userId: string }) {
                   onForward={() => openForward([m])}
                   onSendReply={(text) => sendReplyTo(m, text)}
                   onPollUpdate={(p) => onPollUpdate(p, m.id)}
+                  // BARU: wire chip reaction di bubble — klik chip = toggle react
+                  // (hapus/tambah/ganti emoji) ala WA Web.
+                  onReactMessage={doReact}
                 />
               );
             })}
@@ -970,6 +999,15 @@ export default function DmRoom({ userId }: { userId: string }) {
           items={menuItemsFor(ctxMenu.msg)}
           onPick={(a) => onMenuPick(a, ctxMenu.msg)}
           onClose={() => setCtxMenu(null)}
+          // BARU ⭐ CORE FIX: wire reaction row ala WA Web (👍❤️😂😮😳🙏 +).
+          // ContextMenu akan conditionally render reaction row di atas menu items
+          // KALAU prop onReact di-pass (kalau undefined, row di-hide — itu kenapa DM
+          // sebelumnya nggak punya baris emoji padahal grup punya).
+          // Klik emoji → langsung react + auto-close menu (konsisten sama WA).
+          onReact={(emoji) => {
+            doReact(ctxMenu.msg.id, emoji);
+            setCtxMenu(null);
+          }}
         />
       )}
 
