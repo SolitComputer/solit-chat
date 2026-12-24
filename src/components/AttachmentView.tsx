@@ -395,8 +395,231 @@ type AlbumGridItem = {
   caption?: string | null;
 };
 
+// BATCH ALBUM: viewer foto album fullscreen yang BISA DI-SWIPE kiri/kanan
+// (ala WhatsApp). Semua foto di-render dalam 1 track horizontal; geser jari →
+// ikut gerak + snap ke foto berikut/sebelumnya. Panah = buat desktop.
+function AlbumLightbox({
+  items,
+  startIndex,
+  senderName,
+  sentAt,
+  onSendReply,
+  onClose,
+}: {
+  items: AlbumGridItem[];
+  startIndex: number;
+  senderName?: string | null;
+  sentAt?: string | null;
+  onSendReply?: (text: string) => void | Promise<void>;
+  onClose: () => void;
+}) {
+  const [idx, setIdx] = useState(startIndex);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const startTRef = useRef(0);
+  const lockRef = useRef<null | "x" | "y">(null);
+  const widthRef = useRef(1);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  const count = items.length;
+  const current = items[idx];
+
+  // Esc + panah keyboard (desktop).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft") setIdx((i) => Math.max(0, i - 1));
+      else if (e.key === "ArrowRight") setIdx((i) => Math.min(count - 1, i + 1));
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, count]);
+
+  // Tombol back Android → tutup viewer.
+  useEffect(() => {
+    function onBack(e: Event) {
+      const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      onClose();
+      ev.detail.handled.v = true;
+    }
+    window.addEventListener("app:back", onBack as EventListener);
+    return () => window.removeEventListener("app:back", onBack as EventListener);
+  }, [onClose]);
+
+  function onTouchStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    startXRef.current = t.clientX;
+    startYRef.current = t.clientY;
+    startTRef.current = Date.now();
+    lockRef.current = null;
+    widthRef.current = boxRef.current?.clientWidth || window.innerWidth || 1;
+    setDragging(true);
+  }
+  function onTouchMove(e: React.TouchEvent) {
+    const t = e.touches[0];
+    const dx = t.clientX - startXRef.current;
+    const dy = t.clientY - startYRef.current;
+    if (lockRef.current === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      lockRef.current = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    }
+    if (lockRef.current !== "x") return;
+    // Rubber-band di ujung (foto pertama/terakhir).
+    let d = dx;
+    if ((idx === 0 && d > 0) || (idx === count - 1 && d < 0)) d = d * 0.35;
+    setDragX(d);
+  }
+  function onTouchEnd() {
+    const w = widthRef.current || 1;
+    const dt = Date.now() - startTRef.current;
+    const velocity = dragX / Math.max(1, dt); // px/ms
+    const threshold = w * 0.2;
+    let next = idx;
+    if (lockRef.current === "x") {
+      if ((dragX < -threshold || velocity < -0.4) && idx < count - 1) next = idx + 1;
+      else if ((dragX > threshold || velocity > 0.4) && idx > 0) next = idx - 1;
+    }
+    setIdx(next);
+    setDragX(0);
+    setDragging(false);
+    lockRef.current = null;
+  }
+
+  async function handleSendReply() {
+    const txt = replyText.trim();
+    if (!txt || !onSendReply) return;
+    setSendingReply(true);
+    try {
+      await onSendReply(txt);
+      setReplyText("");
+    } catch {
+      /* noop — teks dibiarin biar bisa coba lagi */
+    } finally {
+      setSendingReply(false);
+    }
+  }
+
+  function downloadCurrent() {
+    const src = current?.url;
+    if (!src) return;
+    const filename = current?.name || "foto";
+    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename)}`;
+    const a = document.createElement("a");
+    a.href = proxyUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  if (typeof document === "undefined") return null;
+
+  const node = (
+    <div className="fixed inset-0 z-[9999] bg-black flex flex-col" onClick={onClose}>
+      {/* Top bar */}
+      <div className="flex items-center gap-1 px-2 py-2 text-white bg-black/30" onClick={(e) => e.stopPropagation()}>
+        <button type="button" onClick={onClose} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0" aria-label="Kembali" title="Kembali">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></svg>
+        </button>
+        <div className="flex-1 min-w-0 leading-tight">
+          <div className="text-sm font-semibold truncate">{senderName || "Foto"}</div>
+          <div className="text-[11px] text-white/70 truncate">
+            {idx + 1} dari {count}{fmtWhen(sentAt) ? ` · ${fmtWhen(sentAt)}` : ""}
+          </div>
+        </div>
+        <button type="button" onClick={downloadCurrent} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0" aria-label="Download" title="Download">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+        </button>
+      </div>
+
+      {/* Track foto — swipe kiri/kanan */}
+      <div
+        ref={boxRef}
+        className="flex-1 overflow-hidden relative"
+        style={{ touchAction: "pan-y" }}
+        onClick={(e) => e.stopPropagation()}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+      >
+        <div
+          className="flex h-full"
+          style={{
+            width: `${count * 100}%`,
+            transform: `translateX(calc(${(-idx * 100) / count}% + ${dragX}px))`,
+            transition: dragging ? "none" : "transform 260ms cubic-bezier(0.22,0.61,0.36,1)",
+          }}
+        >
+          {items.map((it, i) => {
+            const url = it.url ?? "";
+            const isVideo = it.type === "video";
+            return (
+              <div key={`${url}-${i}`} className="h-full flex items-center justify-center" style={{ width: `${100 / count}%` }}>
+                {isVideo ? (
+                  <video src={url} controls playsInline className="max-h-full max-w-full object-contain" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={url} alt={it.name ?? ""} decoding="async" draggable={false} className="max-h-full max-w-full object-contain select-none" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Panah (desktop) */}
+        {idx > 0 && (
+          <button type="button" onClick={(e) => { e.stopPropagation(); setIdx((i) => Math.max(0, i - 1)); }}
+            className="hidden md:flex absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center" aria-label="Sebelumnya">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+          </button>
+        )}
+        {idx < count - 1 && (
+          <button type="button" onClick={(e) => { e.stopPropagation(); setIdx((i) => Math.min(count - 1, i + 1)); }}
+            className="hidden md:flex absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center" aria-label="Berikutnya">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+          </button>
+        )}
+      </div>
+
+      {/* Caption foto aktif */}
+      {current?.caption && current.caption.trim() && (
+        <div className="px-4 py-3 text-white text-sm bg-black/40 whitespace-pre-wrap break-words max-h-32 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+          {current.caption}
+        </div>
+      )}
+
+      {/* Dot indikator */}
+      {count > 1 && (
+        <div className="flex items-center justify-center gap-1.5 py-2 bg-black/20" onClick={(e) => e.stopPropagation()}>
+          {items.map((_, i) => (
+            <span key={i} className={`h-1.5 rounded-full transition-all ${i === idx ? "w-4 bg-white" : "w-1.5 bg-white/40"}`} />
+          ))}
+        </div>
+      )}
+
+      {/* Bar balas */}
+      {onSendReply && (
+        <div className="px-3 py-2 bg-black/40" style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }} onClick={(e) => e.stopPropagation()}>
+          <form onSubmit={(e) => { e.preventDefault(); handleSendReply(); }} className="flex items-center gap-2">
+            <input value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Balas" className="flex-1 min-w-0 bg-white/15 text-white placeholder-white/50 rounded-full px-4 py-2.5 text-sm outline-none focus:bg-white/20" />
+            <button type="submit" disabled={!replyText.trim() || sendingReply} className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] text-white flex items-center justify-center disabled:opacity-40" aria-label="Kirim balasan" title="Kirim">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+
+  return createPortal(node, document.body);
+}
+
 // BATCH ALBUM: grid foto ala WhatsApp (banyak foto dalam 1 pesan).
-// Tap foto → Lightbox foto itu, bisa geser ◀▶ ke foto lain di album yg sama.
+// Tap foto mana pun → buka AlbumLightbox (bisa di-swipe antar foto).
 export function AlbumGrid({
   items,
   senderName,
@@ -409,40 +632,10 @@ export function AlbumGrid({
   onSendReply?: (text: string) => void | Promise<void>;
 }) {
   const [openIdx, setOpenIdx] = useState<number | null>(null);
-  const [replyText, setReplyText] = useState("");
-  const [sendingReply, setSendingReply] = useState(false);
 
   const shown = items.slice(0, 4);
   const extra = items.length - shown.length;
   const n = shown.length;
-
-  async function handleSendReply() {
-    const t = replyText.trim();
-    if (!t || !onSendReply) return;
-    setSendingReply(true);
-    try {
-      await onSendReply(t);
-      setReplyText("");
-    } catch {
-      /* noop — teks dibiarin biar bisa coba lagi */
-    } finally {
-      setSendingReply(false);
-    }
-  }
-
-  function dl(src: string, filename: string) {
-    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename || "foto")}`;
-    const a = document.createElement("a");
-    a.href = proxyUrl;
-    a.download = filename || "foto";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
-  const openItem = openIdx !== null ? items[openIdx] : null;
-  const canPrev = openIdx !== null && openIdx > 0;
-  const canNext = openIdx !== null && openIdx < items.length - 1;
 
   return (
     <>
@@ -483,22 +676,14 @@ export function AlbumGrid({
         })}
       </div>
 
-      {openItem && openItem.url && (
-        <Lightbox
-          url={openItem.url}
-          name={openItem.name}
-          caption={openItem.caption ?? null}
+      {openIdx !== null && (
+        <AlbumLightbox
+          items={items}
+          startIndex={openIdx}
           senderName={senderName}
           sentAt={sentAt}
-          replyText={replyText}
-          setReplyText={setReplyText}
-          sendingReply={sendingReply}
           onSendReply={onSendReply}
-          handleSendReply={handleSendReply}
           onClose={() => setOpenIdx(null)}
-          onDownload={() => dl(openItem.url as string, openItem.name ?? "foto")}
-          onPrev={canPrev ? () => setOpenIdx((i) => (i === null ? i : i - 1)) : undefined}
-          onNext={canNext ? () => setOpenIdx((i) => (i === null ? i : i + 1)) : undefined}
         />
       )}
     </>
