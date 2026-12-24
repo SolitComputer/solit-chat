@@ -1,6 +1,6 @@
 "use client";
 import { memo, useRef, useState } from "react";
-import AttachmentView from "@/components/AttachmentView";
+import AttachmentView, { AlbumGrid } from "@/components/AttachmentView";
 import Avatar from "@/components/Avatar";
 import PollView from "@/components/PollView";
 import Ticks from "@/components/Ticks";
@@ -426,7 +426,14 @@ function MessageBubble({
           </div>
         ) : (
           <>
-            {msg.attachment_url && (
+            {Array.isArray(msg.attachments_signed) && msg.attachments_signed.length > 0 ? (
+              <AlbumGrid
+                items={msg.attachments_signed}
+                senderName={mine ? "Anda" : (msg.sender_name ?? "")}
+                sentAt={msg.created_at}
+                onSendReply={onSendReply}
+              />
+            ) : msg.attachment_url ? (
               <AttachmentView
                 url={msg.attachment_signed_url ?? null}
                 type={msg.attachment_type}
@@ -440,7 +447,7 @@ function MessageBubble({
                 onForward={onForward}
                 onSendReply={onSendReply}
               />
-            )}
+            ) : null}
             {msg.poll && (
               <PollView poll={msg.poll} tone={mine ? "out" : "in"} onVoted={onPollUpdate} />
             )}

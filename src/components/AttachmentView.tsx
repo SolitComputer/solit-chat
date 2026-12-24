@@ -387,6 +387,124 @@ function ChatImage({
   );
 }
 
+// Item album yang udah di-sign (dari msg.attachments_signed).
+type AlbumGridItem = {
+  url?: string | null;
+  type?: string | null;
+  name?: string | null;
+  caption?: string | null;
+};
+
+// BATCH ALBUM: grid foto ala WhatsApp (banyak foto dalam 1 pesan).
+// Tap foto → Lightbox foto itu, bisa geser ◀▶ ke foto lain di album yg sama.
+export function AlbumGrid({
+  items,
+  senderName,
+  sentAt,
+  onSendReply,
+}: {
+  items: AlbumGridItem[];
+  senderName?: string | null;
+  sentAt?: string | null;
+  onSendReply?: (text: string) => void | Promise<void>;
+}) {
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+
+  const shown = items.slice(0, 4);
+  const extra = items.length - shown.length;
+  const n = shown.length;
+
+  async function handleSendReply() {
+    const t = replyText.trim();
+    if (!t || !onSendReply) return;
+    setSendingReply(true);
+    try {
+      await onSendReply(t);
+      setReplyText("");
+    } catch {
+      /* noop — teks dibiarin biar bisa coba lagi */
+    } finally {
+      setSendingReply(false);
+    }
+  }
+
+  function dl(src: string, filename: string) {
+    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename || "foto")}`;
+    const a = document.createElement("a");
+    a.href = proxyUrl;
+    a.download = filename || "foto";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  const openItem = openIdx !== null ? items[openIdx] : null;
+  const canPrev = openIdx !== null && openIdx > 0;
+  const canNext = openIdx !== null && openIdx < items.length - 1;
+
+  return (
+    <>
+      <div
+        className={`grid ${n === 1 ? "grid-cols-1" : "grid-cols-2"} gap-0.5 -mx-1 -mt-1 mb-1 rounded-lg overflow-hidden ring-1 ring-black/10 bg-[color:var(--surface-sunken)]`}
+        style={{ width: "100%", minWidth: "14rem", maxWidth: "20rem" }}
+      >
+        {shown.map((it, i) => {
+          const url = it.url ?? "";
+          const isVideo = it.type === "video";
+          const wide = n === 3 && i === 0; // 3 foto → foto pertama lebar penuh
+          const last = i === shown.length - 1;
+          return (
+            <button
+              key={`${url}-${i}`}
+              type="button"
+              onClick={() => setOpenIdx(i)}
+              className={`relative block overflow-hidden bg-black/5 ${wide ? "col-span-2 aspect-[2/1]" : "aspect-square"}`}
+            >
+              {isVideo ? (
+                <video src={url} muted preload="metadata" className="w-full h-full object-cover" />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={url} alt={it.name ?? ""} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+              )}
+              {isVideo && (
+                <span className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z" /></svg>
+                </span>
+              )}
+              {last && extra > 0 && (
+                <span className="absolute inset-0 bg-black/55 text-white flex items-center justify-center text-2xl font-semibold pointer-events-none">
+                  +{extra}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {openItem && openItem.url && (
+        <Lightbox
+          url={openItem.url}
+          name={openItem.name}
+          caption={openItem.caption ?? null}
+          senderName={senderName}
+          sentAt={sentAt}
+          replyText={replyText}
+          setReplyText={setReplyText}
+          sendingReply={sendingReply}
+          onSendReply={onSendReply}
+          handleSendReply={handleSendReply}
+          onClose={() => setOpenIdx(null)}
+          onDownload={() => dl(openItem.url as string, openItem.name ?? "foto")}
+          onPrev={canPrev ? () => setOpenIdx((i) => (i === null ? i : i - 1)) : undefined}
+          onNext={canNext ? () => setOpenIdx((i) => (i === null ? i : i + 1)) : undefined}
+        />
+      )}
+    </>
+  );
+}
+
 export default function AttachmentView({
   url,
   type,
@@ -511,6 +629,8 @@ export function Lightbox({
   onForward,
   onClose,
   onDownload,
+  onPrev,
+  onNext,
 }: {
   url: string;
   name?: string | null;
@@ -525,15 +645,19 @@ export function Lightbox({
   onForward?: () => void;
   onClose: () => void;
   onDownload?: () => void;
+  onPrev?: () => void; // album: ke foto sebelumnya
+  onNext?: () => void; // album: ke foto berikutnya
 }) {
   // Tutup pakai tombol back Android / Esc.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft") onPrev?.();
+      else if (e.key === "ArrowRight") onNext?.();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onPrev, onNext]);
 
   if (typeof document === "undefined") return null;
 
@@ -613,6 +737,28 @@ export function Lightbox({
           onClick={(e) => e.stopPropagation()}
         />
       </div>
+
+      {/* Album: panah navigasi antar foto */}
+      {onPrev && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onPrev(); }}
+          className="absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+          aria-label="Foto sebelumnya"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+        </button>
+      )}
+      {onNext && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onNext(); }}
+          className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+          aria-label="Foto berikutnya"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+        </button>
+      )}
 
       {/* Caption (lihat keterangan foto) */}
       {caption && caption.trim() && (

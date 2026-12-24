@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
-import Composer, { ComposerHandle, OutgoingAttachment } from "@/components/Composer";
+import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from "@/components/Composer";
 import MessageBubble from "@/components/MessageBubble";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
@@ -388,7 +388,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   async function send(
     text: string,
     attachment: OutgoingAttachment | null,
-    pollId: string | null
+    pollId: string | null,
+    attachments?: OutgoingAlbumItem[] | null
   ) {
     const body: Record<string, any> = { content: text };
     if (attachment) {
@@ -397,6 +398,16 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       body.attachment_name = attachment.name;
       body.attachment_size = attachment.size;
       if (typeof attachment.duration === "number") body.attachment_duration = attachment.duration;
+    }
+    // BATCH ALBUM: banyak foto → kirim array attachments (1 pesan = album grid).
+    if (attachments && attachments.length > 0) {
+      body.attachments = attachments.map((a) => ({
+        url: a.url,
+        type: a.type,
+        name: a.name,
+        size: a.size,
+        caption: a.caption ?? null,
+      }));
     }
     if (pollId) body.poll_id = pollId;
     if (replyTo) body.reply_to_id = replyTo.id;

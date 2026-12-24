@@ -25,6 +25,10 @@ export type OutgoingAttachment = {
   duration?: number; // detik — voice note & video note
 };
 
+// BATCH ALBUM: 1 item di dalam album (banyak foto/video jadi 1 pesan grid).
+// Sama seperti OutgoingAttachment + caption per-foto (opsional).
+export type OutgoingAlbumItem = OutgoingAttachment & { caption?: string };
+
 export type ComposerHandle = {
   focus: () => void;
   addFile: (file: File) => void;
@@ -40,7 +44,9 @@ type Props = {
   onSend: (
     text: string,
     attachment: OutgoingAttachment | null,
-    pollId: string | null
+    pollId: string | null,
+    // BATCH ALBUM: kalau diisi (banyak foto), kirim sebagai 1 pesan album.
+    attachments?: OutgoingAlbumItem[] | null
   ) => Promise<void>;
   // Opsional — kalau ada (mode grup), aktifin autocomplete @mention.
   mentionMembers?: GroupMember[];
@@ -866,7 +872,8 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
           initialFiles={multiPhotos}
           onClose={() => setMultiPhotos(null)}
           onSendAll={async (items: MultiPhotoItem[]) => {
-            // Kirim satu-per-satu berurutan supaya urutan di chat terjaga.
+            // Upload SEMUA dulu, kumpulin jadi 1 array.
+            const album: OutgoingAlbumItem[] = [];
             for (const it of items) {
               const fd = new FormData();
               fd.append("file", it.file);
@@ -875,14 +882,26 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
               if (!d.success) {
                 throw new Error(d.message || "Upload gagal");
               }
-              const attachment: OutgoingAttachment = {
+              album.push({
                 url: d.path,
                 type: it.file.type.startsWith("video/") ? "video" : "image",
                 name: d.name,
                 size: d.size,
-              };
-              await onSend(it.caption.trim(), attachment, null);
+                caption: it.caption.trim() || undefined,
+              });
             }
+            // 1 media → kirim sebagai attachment tunggal biasa (bukan album isi 1).
+            if (album.length === 1) {
+              const only = album[0];
+              await onSend(
+                only.caption ?? "",
+                { url: only.url, type: only.type, name: only.name, size: only.size },
+                null
+              );
+              return;
+            }
+            // >1 media → KIRIM SEKALI sebagai 1 pesan album (grid ala WA).
+            await onSend("", null, null, album);
           }}
         />
       )}
