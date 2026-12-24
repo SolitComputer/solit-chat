@@ -314,7 +314,7 @@ export default function MiraRoom() {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch("/api/mira/messages");
+      const r = await fetch("/api/mira/messages?limit=300");
       const d = await r.json();
       if (d.success) {
         setMessages(d.messages);
