@@ -340,7 +340,6 @@ export async function generateWeeklyReportNarration(agg: WeeklyReportAggregate):
     const res = await anthropic.messages.create({
       model,
       max_tokens: 1500,
-      temperature: 0.4,
       system: WEEKLY_REPORT_PROMPT,
       messages: [{ role: "user", content: userBlock }],
     });

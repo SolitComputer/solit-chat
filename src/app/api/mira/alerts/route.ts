@@ -563,7 +563,6 @@ async function handle(req: Request) {
     const resp = await anthropic.messages.create({
       model,
       max_tokens: 1200,
-      temperature: 0.2,
       system: ALERT_PROMPT,
       messages: [{ role: "user", content: "POTRET DATA:\n" + JSON.stringify(potret) }],
     });
