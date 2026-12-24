@@ -129,6 +129,20 @@ export default function Page() {
           }
         />
 
+        {/* Catatan Pribadi — chat ke diri sendiri (ala WA "Message yourself") */}
+        {me && (
+          <QuickAction
+            label="Catatan Pribadi"
+            color="amber"
+            onClick={() => router.push(`/dm/${me.id}`)}
+            icon={
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z" />
+              </svg>
+            }
+          />
+        )}
+
         {/* Tanya Mira (role-gated) */}
         {showMira && (
           <QuickAction
@@ -193,7 +207,7 @@ function QuickAction({
 }: {
   label: string;
   icon: React.ReactNode;
-  color: "brand" | "emerald" | "fuchsia";
+  color: "brand" | "emerald" | "fuchsia" | "amber";
   onClick: () => void;
 }) {
   const colorMap = {
@@ -203,6 +217,8 @@ function QuickAction({
       "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300 dark:hover:bg-emerald-900/50",
     fuchsia:
       "bg-fuchsia-50 text-fuchsia-700 hover:bg-fuchsia-100 dark:bg-fuchsia-900/30 dark:text-fuchsia-300 dark:hover:bg-fuchsia-900/50",
+    amber:
+      "bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50",
   };
   return (
     <button
