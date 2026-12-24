@@ -5,6 +5,18 @@ import { CHAT_BUCKET } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
+// Phase 3B: Reaction terbaru per conversation. Kalau lebih baru dari last_message,
+// UI sidebar tampilin "You/Nama reacted X to: ..." ala WA Web.
+type LastReaction = {
+  emoji: string;
+  reactor_id: string;
+  reactor_name: string;
+  is_mine: boolean;              // react dari current user?
+  target_msg_content: string;    // preview content pesan yang di-react
+  target_msg_sender_id: string;  // buat deteksi "to your message"
+  created_at: string;
+};
+
 type ConvItem = {
   type: "dm" | "group";
   id: string;
@@ -18,6 +30,7 @@ type ConvItem = {
   archived_at?: string | null;
   last_outgoing?: boolean;
   last_status?: "sent" | "delivered" | "read";
+  last_reaction?: LastReaction | null;
 };
 
 function previewFrom(m: {
@@ -37,6 +50,111 @@ function previewFrom(m: {
   if (m.attachment_type === "voice") return "🎙️ Pesan Suara";
   if (m.attachment_type) return `📎 ${m.attachment_name ?? "Lampiran"}`;
   return "";
+}
+
+// Phase 3B: Helper — ambil reaction terbaru per peer DM → attach ke items.
+async function attachLastReactionToDM(
+  items: ConvItem[],
+  dmMsgs: any[],
+  userId: string
+) {
+  if (items.length === 0 || dmMsgs.length === 0) return;
+  const ids = dmMsgs.map((m) => m.id);
+  const { data: reactions } = await supabaseAdmin
+    .from("dm_message_reactions")
+    .select("message_id, user_id, emoji, created_at")
+    .in("message_id", ids)
+    .order("created_at", { ascending: false });
+  if (!reactions || reactions.length === 0) return;
+
+  const msgMap = new Map<string, any>();
+  dmMsgs.forEach((m) => msgMap.set(m.id, m));
+  const reactorIds = Array.from(new Set(reactions.map((r: any) => r.user_id)));
+  const { data: reactors } = await supabaseAdmin
+    .from("users")
+    .select("id, name")
+    .in("id", reactorIds);
+  const reactorNames = new Map<string, string>();
+  (reactors ?? []).forEach((u: any) => reactorNames.set(u.id, u.name ?? ""));
+
+  // Terbaru per peer (karena sudah di-order desc)
+  const peerReaction = new Map<string, LastReaction>();
+  for (const r of reactions as any[]) {
+    const msg = msgMap.get(r.message_id);
+    if (!msg) continue;
+    const other = msg.sender_id === userId ? msg.receiver_id : msg.sender_id;
+    if (!other || peerReaction.has(other)) continue;
+    peerReaction.set(other, {
+      emoji: r.emoji,
+      reactor_id: r.user_id,
+      reactor_name: reactorNames.get(r.user_id) ?? "",
+      is_mine: r.user_id === userId,
+      target_msg_content: previewFrom(msg),
+      target_msg_sender_id: msg.sender_id,
+      created_at: r.created_at,
+    });
+  }
+
+  for (const item of items) {
+    const reaction = peerReaction.get(item.id);
+    if (!reaction) continue;
+    item.last_reaction = reaction;
+    // Update last_time kalau reaction lebih baru dari pesan terakhir
+    if (!item.last_time || reaction.created_at > item.last_time) {
+      item.last_time = reaction.created_at;
+    }
+  }
+}
+
+// Phase 3B: Helper — ambil reaction terbaru per group → attach ke items.
+async function attachLastReactionToGroups(
+  items: ConvItem[],
+  gMsgs: any[],
+  userId: string
+) {
+  if (items.length === 0 || gMsgs.length === 0) return;
+  const ids = gMsgs.map((m) => m.id);
+  const { data: reactions } = await supabaseAdmin
+    .from("group_message_reactions")
+    .select("message_id, user_id, emoji, created_at")
+    .in("message_id", ids)
+    .order("created_at", { ascending: false });
+  if (!reactions || reactions.length === 0) return;
+
+  const msgMap = new Map<string, any>();
+  gMsgs.forEach((m) => msgMap.set(m.id, m));
+  const reactorIds = Array.from(new Set(reactions.map((r: any) => r.user_id)));
+  const { data: reactors } = await supabaseAdmin
+    .from("users")
+    .select("id, name")
+    .in("id", reactorIds);
+  const reactorNames = new Map<string, string>();
+  (reactors ?? []).forEach((u: any) => reactorNames.set(u.id, u.name ?? ""));
+
+  const groupReaction = new Map<string, LastReaction>();
+  for (const r of reactions as any[]) {
+    const msg = msgMap.get(r.message_id);
+    if (!msg) continue;
+    if (groupReaction.has(msg.group_id)) continue;
+    groupReaction.set(msg.group_id, {
+      emoji: r.emoji,
+      reactor_id: r.user_id,
+      reactor_name: reactorNames.get(r.user_id) ?? "",
+      is_mine: r.user_id === userId,
+      target_msg_content: previewFrom(msg),
+      target_msg_sender_id: msg.sender_id,
+      created_at: r.created_at,
+    });
+  }
+
+  for (const item of items) {
+    const reaction = groupReaction.get(item.id);
+    if (!reaction) continue;
+    item.last_reaction = reaction;
+    if (!item.last_time || reaction.created_at > item.last_time) {
+      item.last_time = reaction.created_at;
+    }
+  }
 }
 
 export const GET = withAuth(async (req, _ctx, user) => {
@@ -133,6 +251,9 @@ export const GET = withAuth(async (req, _ctx, user) => {
     });
   });
 
+  // Phase 3B: attach reaction terbaru per DM
+  await attachLastReactionToDM(dmItems, dmRows ?? [], user.id);
+
   // Group
   const { data: gmRows, error: gmErr } = await supabaseAdmin
     .from("chat_group_members")
@@ -224,6 +345,9 @@ export const GET = withAuth(async (req, _ctx, user) => {
         last_status: last && last.sender_id === user.id ? "delivered" : undefined,
       });
     }
+
+    // Phase 3B: attach reaction terbaru per group
+    await attachLastReactionToGroups(groupItems, allMsgs ?? [], user.id);
   }
 
   // Filter berdasarkan arsip/tidak

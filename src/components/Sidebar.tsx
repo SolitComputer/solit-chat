@@ -36,11 +36,51 @@ type Conv = {
   // BATCH 1: tandai AI row (Mira/Melody) — nggak force-pin lagi, ikut urut
   // by last_time bareng chat biasa. renderRow bakal gambar avatar khusus.
   is_ai?: "mira" | "melody";
+  // Phase 3B: reaction terbaru di conversation (kalau ada, UI tampilin
+  // "You reacted X to: ..." ala WA Web menggantikan last_message)
+  last_reaction?: {
+    emoji: string;
+    reactor_id: string;
+    reactor_name: string;
+    is_mine: boolean;
+    target_msg_content: string;
+    target_msg_sender_id: string;
+    created_at: string;
+  } | null;
 };
 
 type Me = { id: string; name: string; role: string; roles?: string[]; profile_photo_url?: string | null };
 
 type Filter = "all" | "unread" | "group";
+
+
+// Phase 3B: Format text preview reaction untuk sidebar — ala WA Web.
+// - react sendiri: "You reacted X to: '...'"
+// - orang lain react ke pesan saya: "Nama reacted X to your message"
+// - orang lain react ke pesan orang lain (grup): "Nama reacted X to: '...'"
+function renderReactionPreview(
+  reaction: NonNullable<Conv["last_reaction"]>,
+  meId: string | null
+): string {
+  const emoji = reaction.emoji;
+  const targetIsMine = !!meId && reaction.target_msg_sender_id === meId;
+  const preview = reaction.target_msg_content
+    ? `"${truncateText(reaction.target_msg_content, 24)}"`
+    : "pesan";
+
+  if (reaction.is_mine) {
+    return `Kamu reaksi ${emoji} ke: ${preview}`;
+  }
+  if (targetIsMine) {
+    return `${reaction.reactor_name} reaksi ${emoji} ke pesanmu`;
+  }
+  return `${reaction.reactor_name} reaksi ${emoji} ke: ${preview}`;
+}
+
+function truncateText(s: string, max: number): string {
+  if (s.length <= max) return s;
+  return s.slice(0, max) + "...";
+}
 
 export default function Sidebar() {
   const [me, setMe] = useState<Me | null>(null);
@@ -812,11 +852,19 @@ export default function Sidebar() {
             </div>
           </div>
           <div className="flex items-center justify-between gap-2 mt-0.5">
-            {drafts[`draft:${c.type}:${c.id}`] ? (
+             {drafts[`draft:${c.type}:${c.id}`] ? (
               // Ada draft (ketikan belum dikirim) → tampil "Draft: ..." (ala WA)
               <div className="flex items-center gap-1 min-w-0 text-[13px] text-slate-700 font-medium">
                 <span className="shrink-0 text-red-500 font-semibold">Draft:</span>
                 <span className="truncate">{drafts[`draft:${c.type}:${c.id}`]}</span>
+              </div>
+            ) : c.last_reaction ? (
+              // Phase 3B: reaction preview ala WA Web — "Kamu reaksi X ke: ..."
+              // Muncul kalau last_reaction lebih baru dari last_message (udah di-handle backend)
+              <div className="flex items-center gap-1 min-w-0 text-[13px] text-slate-500 italic font-medium">
+                <span className="truncate">
+                  {renderReactionPreview(c.last_reaction, me?.id ?? null)}
+                </span>
               </div>
             ) : (
               <div className={`flex items-center gap-1 min-w-0 text-[13px] font-medium ${c.unread_count > 0 ? "text-slate-800 font-semibold" : "text-slate-700"}`}>
