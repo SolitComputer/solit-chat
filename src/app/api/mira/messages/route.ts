@@ -529,15 +529,24 @@ export const GET = withAuth(async (req, _ctx, user) => {
   }
   const { searchParams } = new URL(req.url);
   const limit = Math.min(parseInt(searchParams.get("limit") ?? "100"), 300);
-  const { data, error } = await supabaseAdmin
+  // Pagination "muat pesan lebih lama": kalau ada ?before=<ISO>, ambil pesan
+  // yang LEBIH LAMA dari waktu itu (buat scroll-ke-atas). Tanpa before =
+  // ambil batch TERBARU (behaviour lama, nggak berubah).
+  const beforeRaw = searchParams.get("before");
+  const before =
+    beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
+  let q = supabaseAdmin
     .from("ai_cfo_messages")
     .select(SELECT_MSG)
     .eq("user_id", user.id)
-    .order("created_at", { ascending: false }) // ambil yang TERBARU dulu
-    .limit(limit);
+    .order("created_at", { ascending: false }); // ambil yang TERBARU dulu
+  if (before) q = q.lt("created_at", before);
+  const { data, error } = await q.limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
+  // Masih ada pesan lebih lama? kalau batch ini penuh (== limit), anggap ada.
+  const hasMore = (data?.length ?? 0) === limit;
   // Balik ke urutan kronologis (lama → baru) buat ditampilkan. Sebelumnya
   // ascending+limit malah ngambil 100 pesan TERLAMA, jadi pesan baru (ke-101+)
   // kepotong & "hilang" dari chat.
@@ -570,7 +579,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
       m.metadata = { ...meta };
     }
   }
-  return NextResponse.json({ success: true, messages: msgs });
+  return NextResponse.json({ success: true, messages: msgs, has_more: hasMore });
 });
 
 // ---------- POST ----------

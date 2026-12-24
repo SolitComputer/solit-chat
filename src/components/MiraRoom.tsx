@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MessageListSkeleton } from "@/components/Skeleton";
@@ -224,6 +224,11 @@ export default function MiraRoom() {
   } | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const firstScrollRef = useRef(true);
+  // Pagination "muat pesan lebih lama" (scroll ke atas → load pesan lama).
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const prependRef = useRef<{ h: number; t: number } | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   // Context menu (long-press / klik-kanan) + forward — biar Mira punya
   // Teruskan/Salin kayak chat biasa.
@@ -318,6 +323,7 @@ export default function MiraRoom() {
       const d = await r.json();
       if (d.success) {
         setMessages(d.messages);
+        setHasMore(!!d.has_more);
         setCachedMessages(MIRA_CACHE_KEY, d.messages); // simpan ke localStorage
       }
     } finally {
@@ -325,12 +331,56 @@ export default function MiraRoom() {
     }
   }, []);
 
+  // Muat batch pesan yang LEBIH LAMA dari pesan paling atas (pagination).
+  // Dipicu: scroll ke paling atas ATAU klik tombol "Muat pesan lebih lama".
+  const loadOlder = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    const oldest = messages[0];
+    if (!oldest || oldest.id.startsWith("optimistic-")) return;
+    setLoadingMore(true);
+    const scroller = scrollerRef.current;
+    const prevH = scroller ? scroller.scrollHeight : 0;
+    const prevT = scroller ? scroller.scrollTop : 0;
+    try {
+      const r = await fetch(
+        `/api/mira/messages?limit=100&before=${encodeURIComponent(oldest.created_at)}`
+      );
+      const d = await r.json();
+      if (d.success && Array.isArray(d.messages)) {
+        setHasMore(!!d.has_more);
+        if (d.messages.length > 0) {
+          setMessages((prev) => {
+            const seen = new Set(prev.map((m) => m.id));
+            const older = (d.messages as MiraMsg[]).filter((m) => !seen.has(m.id));
+            if (older.length === 0) return prev;
+            // Tandai update ini = PREPEND → posisi scroll dipertahankan (bukan ke bawah).
+            prependRef.current = { h: prevH, t: prevT };
+            return [...older, ...prev];
+          });
+        }
+      }
+    } catch {
+      /* jaringan mati — biarin, bisa dicoba lagi */
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, messages]);
+
   useEffect(() => {
     load();
   }, [load]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (messages.length === 0) return;
+    const scroller = scrollerRef.current;
+    // Habis prepend pesan lama → pertahankan posisi scroll (jangan loncat ke bawah).
+    if (prependRef.current && scroller) {
+      const { h, t } = prependRef.current;
+      prependRef.current = null;
+      scroller.scrollTop = scroller.scrollHeight - h + t;
+      return;
+    }
+    // Pesan baru / pertama kali buka → scroll ke bawah.
     bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
     firstScrollRef.current = false;
   }, [messages.length]);
@@ -577,7 +627,13 @@ export default function MiraRoom() {
       </div>
 
       {/* Chat area */}
-      <div className="flex-1 overflow-y-auto chat-wallpaper px-3 md:px-6 py-3">
+      <div
+        ref={scrollerRef}
+        onScroll={(e) => {
+          if (e.currentTarget.scrollTop < 80) loadOlder();
+        }}
+        className="flex-1 overflow-y-auto chat-wallpaper px-3 md:px-6 py-3"
+      >
         {loading ? (
           <MessageListSkeleton rows={6} />
         ) : messages.length === 0 ? (
@@ -596,6 +652,18 @@ export default function MiraRoom() {
           </div>
         ) : (
           <>
+            {hasMore && (
+              <div className="flex justify-center py-2">
+                <button
+                  type="button"
+                  onClick={loadOlder}
+                  disabled={loadingMore}
+                  className="text-[12.5px] font-medium text-[color:var(--brand-700)] bg-white ring-1 ring-[color:var(--border-default)] rounded-full px-3 py-1 hover:bg-slate-50 disabled:opacity-50 transition"
+                >
+                  {loadingMore ? "Memuat…" : "Muat pesan lebih lama"}
+                </button>
+              </div>
+            )}
             {grouped.map((g) => (
               <div key={g.key}>
                 <div className="flex justify-center my-3">
