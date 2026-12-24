@@ -15,7 +15,7 @@ import UserProfilePanel from "@/components/UserProfilePanel";
 import AvatarPopup from "@/components/AvatarPopup";
 import ChatThemePicker from "@/components/ChatThemePicker";
 import { getThemeId, getPreset, presetToStyle } from "@/lib/chatTheme";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import PresenceLine from "@/components/PresenceLine";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
@@ -43,6 +43,7 @@ let meCache: string | null = null;                 // id gw (gak berubah 1 sesi)
 let usersCache: Other[] | null = null;             // daftar user (jarang berubah)
 
 export default function DmRoom({ userId }: { userId: string }) {
+  const router = useRouter();
   const isTouch = useIsTouch();
   const [me, setMe] = useState<string | null>(meCache);
   const [other, setOther] = useState<Other | null>(() => usersCache?.find((u) => u.id === userId) ?? null);
@@ -55,6 +56,8 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg } | null>(null);
+  // DESKTOP: menu dari right-click / 2-finger tap di area wallpaper chat
+  const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -145,9 +148,21 @@ export default function DmRoom({ userId }: { userId: string }) {
       if (replyTo) { setReplyTo(null); ev.detail.handled.v = true; return; }
       if (editing) { setEditing(null); ev.detail.handled.v = true; return; }
     }
+    // DESKTOP: Escape = tutup chat (kalo nggak lagi ada overlay / search)
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      // Jangan intercept kalo lagi ada overlay / search / select — biarin
+      // handler masing-masing yang handle Escape-nya.
+      if (forwardPayload || ctxMenu || showProfile || searchOpen || selectMode || replyTo || editing || showThemePicker) return;
+      router.push("/");
+    }
     window.addEventListener("app:back", onBack);
-    return () => window.removeEventListener("app:back", onBack);
-  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("app:back", onBack);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -493,6 +508,12 @@ export default function DmRoom({ userId }: { userId: string }) {
         label: "Bersihkan Obrolan",
         onClick: doClearChat,
       },
+      // DESKTOP: shortcut cepat tutup chat (mobile pake back arrow di kiri)
+      {
+        key: "close",
+        label: "Tutup Chat",
+        onClick: () => router.push("/"),
+      },
     ];
   }
 
@@ -793,6 +814,13 @@ export default function DmRoom({ userId }: { userId: string }) {
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
+        onContextMenu={(e) => {
+          // Cuma trigger kalo klik di area kosong wallpaper (bukan di bubble pesan).
+          // Bubble punya onContextMenu sendiri → biarin itu yang handle.
+          if ((e.target as HTMLElement).closest('[id^="msg-"]')) return;
+          e.preventDefault();
+          setWallMenu({ x: e.clientX, y: e.clientY });
+        }}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
         style={wpStyle}
       >
@@ -893,6 +921,47 @@ export default function DmRoom({ userId }: { userId: string }) {
           onPick={(a) => onMenuPick(a, ctxMenu.msg)}
           onClose={() => setCtxMenu(null)}
         />
+      )}
+
+      {/* Menu context dari right-click wallpaper chat (ala WA Web) */}
+      {wallMenu && (
+        <>
+          <div className="fixed inset-0 z-[60]" onClick={() => setWallMenu(null)} />
+          <div
+            className="fixed z-[61] bg-white rounded-xl shadow-[var(--sh-md)] ring-1 ring-black/10 overflow-hidden min-w-[200px] py-1 animate-fade-in-up"
+            style={{ top: wallMenu.y, left: wallMenu.x }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                setSelectMode(true);
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <polyline points="9 12 11 14 15 10" />
+              </svg>
+              Pilih Pesan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                router.push("/");
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+              </svg>
+              Tutup Chat
+            </button>
+          </div>
+        </>
       )}
 
       {forwardPayload && (

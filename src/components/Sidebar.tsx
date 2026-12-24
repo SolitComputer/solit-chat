@@ -18,6 +18,7 @@ import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
 import { getAllDrafts } from "@/lib/drafts";
+import CommunityList from "@/components/CommunityList";
 // a
 type Conv = {
   type: "dm" | "group";
@@ -45,7 +46,7 @@ export default function Sidebar() {
   const [me, setMe] = useState<Me | null>(null);
   const [convs, setConvs] = useState<Conv[]>([]);            // daftar NON-arsip (Chat/Grup)
   const [archivedConvs, setArchivedConvs] = useState<Conv[]>([]); // daftar ARSIP — selalu di-load (buat pager)
-    const [archivedCount, setArchivedCount] = useState(0);
+  const [archivedCount, setArchivedCount] = useState(0);
   const [communityPending, setCommunityPending] = useState(0); // total permintaan gabung yang perlu di-ACC
   const [viewArchived, setViewArchived] = useState(false);
   const [q, setQ] = useState("");
@@ -58,7 +59,7 @@ export default function Sidebar() {
   // BATCH 2.1: pager mobile sekarang 4 panel (Chat/Grup/Arsip/Profil).
   // activeTab = index 0..3, dipakai cuma di mobile. Desktop tetap pakai
   // viewArchived + filter + showProfile (overlay slide-right lama).
-  const [activeTab, setActiveTab] = useState<0 | 1 | 2 | 3>(0);
+  const [activeTab, setActiveTab] = useState<0 | 1 | 2 | 3 | 4>(0);
   // Pesan terakhir Mira buat preview di baris daftar chat (ganti teks statis).
   const [miraLast, setMiraLast] = useState<{ text: string; time: string | null } | null>(null);
   // BATCH 1: pesan terakhir Melody — buat urut row Melody bareng chat lain.
@@ -183,7 +184,7 @@ export default function Sidebar() {
       window.removeEventListener("app:back", onBack);
       window.removeEventListener("app:back-root", onBackRoot);
     };
-    }, [rowMenu, showNewChat, showNotifSound, menuOpen, showProfile, selected.size, activeTab]);
+  }, [rowMenu, showNewChat, showNotifSound, menuOpen, showProfile, selected.size, activeTab]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -542,18 +543,17 @@ export default function Sidebar() {
   // Pindah tab via index (dipakai bottom nav + geser pager). 0..3.
   // BATCH 2.1: Profil (3) sekarang panel biasa di pager, BUKAN overlay.
   function goToTab(i: number) {
-    if (i < 0 || i > 3) return;
+    if (i < 0 || i > 4) return;
     // Haptic feedback halus saat pindah tab — bikin interaksi kerasa "native".
     // Guard: cuma kalau beda tab & device support Vibration API.
     if (i !== activeTab && typeof navigator !== "undefined" && "vibrate" in navigator) {
       try { (navigator as any).vibrate?.(8); } catch { /* noop */ }
     }
-    setActiveTab(i as 0 | 1 | 2 | 3);
-    // Sync filter/viewArchived buat label/skeleton di dalam panel (dipakai
-    // juga sama desktop).
-    if (i === 2) {
+    setActiveTab(i as 0 | 1 | 2 | 3 | 4);
+    // Sync filter/viewArchived. Index: 0=Chat 1=Grup 2=Komunitas 3=Arsip 4=Anda.
+    if (i === 3) {
       setViewArchived(true);
-    } else if (i !== 3) {
+    } else if (i !== 4 && i !== 2) {
       setViewArchived(false);
       setFilter(i === 1 ? "group" : "all");
     }
@@ -566,7 +566,7 @@ export default function Sidebar() {
     if (selectMode) { dragRef.current = null; return; } // jangan geser pas lagi milih
     const t = e.touches[0];
     const w = trackRef.current
-      ? trackRef.current.offsetWidth / 4 // 4 panel sekarang
+      ? trackRef.current.offsetWidth / 5 // 5 panel sekarang
       : (typeof window !== "undefined" ? window.innerWidth : 360);
     dragRef.current = {
       x: t.clientX, y: t.clientY, decided: null, width: w, lastDx: 0,
@@ -599,7 +599,7 @@ export default function Sidebar() {
     // Efek "karet" di ujung: mentok di panel pertama (0) geser kanan atau
     // panel terakhir (3) geser kiri — cuma visual.
     if (activeTab === 0 && d > 0) d = d / 3;
-    if (activeTab === 3 && d < 0) d = d / 3;
+    if (activeTab === 4 && d < 0) d = d / 3;
     setDragX(d);
   }
   function onPagerTouchEnd() {
@@ -618,7 +618,7 @@ export default function Sidebar() {
     if (passedDist || passedFlick) {
       const dir = (s.lastDx || s.velocity) < 0 ? 1 : -1; // kiri→next, kanan→prev
       const next = activeTab + dir;
-      if (next >= 0 && next <= 3) {
+      if (next >= 0 && next <= 4) {
         didSwipe.current = true;
         goToTab(next);
         return;
@@ -683,10 +683,10 @@ export default function Sidebar() {
           }
         }}
         className={`group relative flex items-center gap-3 px-4 md:px-3 py-3.5 md:py-2.5 border-b border-slate-100/60 transition-colors select-none ${!isAi && selected.has(`${c.type}:${c.id}`)
-            ? "bg-[color:var(--brand-50)]"
-            : active
-              ? "bg-cyan-50"
-              : "hover:bg-slate-50 active:bg-slate-100"
+          ? "bg-[color:var(--brand-50)]"
+          : active
+            ? "bg-cyan-50"
+            : "hover:bg-slate-50 active:bg-slate-100"
           }`}
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
       >
@@ -978,9 +978,8 @@ export default function Sidebar() {
         aria-hidden
         className="absolute top-0 left-0 w-1/5 h-[3px] pointer-events-none z-10"
         style={{
-          // 5 slot: Chat(0) Grup(1) Komunitas(slot 2, bukan tab) Arsip(3) Anda(4).
-          // Indikator cuma ikut 4 tab asli → map activeTab ke slot nav-nya.
-          transform: `translateX(${[0, 100, 300, 400][activeTab]}%)`,
+          // 5 slot & 5 tab: Chat(0) Grup(1) Komunitas(2) Arsip(3) Anda(4).
+          transform: `translateX(${[0, 100, 200, 300, 400][activeTab]}%)`,
           transition: "transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)",
           willChange: "transform",
         }}
@@ -1019,13 +1018,13 @@ export default function Sidebar() {
           <span className={`text-[11px] transition-all duration-300 ${activeTab === 1 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Grup</span>
         </button>
 
-        {/* Komunitas — navigasi ke /communities (BUKAN tab pager) */}
+        {/* Komunitas — BATCH: sekarang tab pager ke-3 (index 2), bukan route */}
         <button
           type="button"
-          onClick={() => router.push("/communities")}
+          onClick={() => goToTab(2)}
           className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
         >
-          <span className="relative flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] text-slate-400 scale-[0.88]">
+          <span className={`relative flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${activeTab === 2 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="4" width="18" height="16" rx="5" />
               <circle cx="12" cy="10" r="2.3" />
@@ -1037,16 +1036,16 @@ export default function Sidebar() {
               </span>
             )}
           </span>
-          <span className="text-[11px] transition-all duration-300 text-slate-400 font-medium">Komunitas</span>
+          <span className={`text-[11px] transition-all duration-300 ${activeTab === 2 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Komunitas</span>
         </button>
 
         {/* Arsip */}
         <button
           type="button"
-          onClick={() => goToTab(2)}
+          onClick={() => goToTab(3)}
           className="relative flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-[0.92] transition-transform duration-150 ease-out"
         >
-          <span className={`relative flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${activeTab === 2 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
+          <span className={`relative flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${activeTab === 3 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] text-[color:var(--brand-700)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "text-slate-400 scale-[0.88]"}`}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="21 8 21 21 3 21 3 8" />
               <rect x="1" y="3" width="22" height="5" />
@@ -1058,17 +1057,17 @@ export default function Sidebar() {
               </span>
             )}
           </span>
-          <span className={`text-[11px] transition-all duration-300 ${activeTab === 2 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Arsip</span>
+          <span className={`text-[11px] transition-all duration-300 ${activeTab === 3 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Arsip</span>
         </button>
 
         {/* Anda */}
         <button
           type="button"
-          onClick={() => goToTab(3)}
+          onClick={() => goToTab(4)}
           className="flex-1 flex flex-col items-center gap-1 py-1.5 active:scale-90 transition-transform"
         >
-          <span className={`flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${activeTab === 3 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "scale-[0.88]"}`}>
-            <span className={`rounded-full transition-all duration-300 ${activeTab === 3 ? "ring-[2.5px] ring-[color:var(--brand-600)] ring-offset-[1.5px] ring-offset-white scale-110" : ""}`}>
+          <span className={`flex items-center justify-center w-16 h-9 rounded-full transition-all duration-[380ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${activeTab === 4 ? "bg-gradient-to-b from-[color:var(--brand-100)] to-[color:var(--brand-50)] shadow-[0_3px_10px_rgba(13,148,136,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] scale-100" : "scale-[0.88]"}`}>
+            <span className={`rounded-full transition-all duration-300 ${activeTab === 4 ? "ring-[2.5px] ring-[color:var(--brand-600)] ring-offset-[1.5px] ring-offset-white scale-110" : ""}`}>
               {me ? (
                 <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={24} />
               ) : (
@@ -1076,7 +1075,7 @@ export default function Sidebar() {
               )}
             </span>
           </span>
-          <span className={`text-[11px] transition-all duration-300 ${activeTab === 3 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Anda</span>
+          <span className={`text-[11px] transition-all duration-300 ${activeTab === 4 ? "text-[color:var(--brand-700)] font-bold scale-105" : "text-slate-400 font-medium"}`}>Anda</span>
         </button>
       </div>
     </div>
@@ -1085,9 +1084,9 @@ export default function Sidebar() {
   // Transform track pager: geser ke index aktif + geseran jari (dragX).
   // BATCH 2.1: 4 panel sekarang (Chat/Grup/Arsip/Profil).
   const trackStyle: React.CSSProperties = {
-    width: "400%",
+    width: "500%",
     touchAction: "pan-y", // horizontal = kita handle (geser tab), vertical = scroll list
-    transform: `translateX(calc(${(-activeTab * 100) / 4}% + ${dragX}px))`,
+    transform: `translateX(calc(${(-activeTab * 100) / 5}% + ${dragX}px))`,
     transition: dragging ? "none" : "transform 340ms cubic-bezier(0.32, 0.72, 0, 1)",
   };
 
@@ -1102,8 +1101,8 @@ export default function Sidebar() {
           title="Chats"
           aria-label="Chats"
           className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all ${!viewArchived
-              ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
-              : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
+            : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
             }`}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1118,8 +1117,8 @@ export default function Sidebar() {
           title="Arsip"
           aria-label="Arsip"
           className={`relative mt-1 w-11 h-11 rounded-xl flex items-center justify-center transition-all ${viewArchived
-              ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
-              : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
+            : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
             }`}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1338,26 +1337,26 @@ export default function Sidebar() {
         {!viewArchived && (
           <div className="hidden md:flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden">
             {chips.map((chip) => {
-            const activeChip = filter === chip.key;
-            return (
-              <button
-                key={chip.key}
-                type="button"
-                onClick={() => setFilter(chip.key)}
-                className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${activeChip
+              const activeChip = filter === chip.key;
+              return (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={() => setFilter(chip.key)}
+                  className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${activeChip
                     ? "bg-grad-brand text-white shadow-[0_2px_8px_rgba(13,148,136,0.35)]"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200 ring-1 ring-slate-200/60"
-                  }`}
-              >
-                {chip.label}
-                {chip.count ? (
-                  <span className={`ml-1.5 ${activeChip ? "text-teal-100" : "text-[color:var(--brand-600)]"}`}>
-                    {chip.count}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+                    }`}
+                >
+                  {chip.label}
+                  {chip.count ? (
+                    <span className={`ml-1.5 ${activeChip ? "text-teal-100" : "text-[color:var(--brand-600)]"}`}>
+                      {chip.count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -1375,7 +1374,7 @@ export default function Sidebar() {
             onClickCapture={onPagerClickCapture}
           >
             {/* Panel 0 — Chat (header+search+chips ikut geser) */}
-            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+            <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Solit Chat")}
               {panelSearch("Cari atau mulai chat")}
               <div className="flex items-center gap-2 px-4 py-2.5 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0">
@@ -1386,11 +1385,10 @@ export default function Sidebar() {
                       key={chip.key}
                       type="button"
                       onClick={() => setFilter(chip.key)}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${
-                        activeChip
+                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${activeChip
                           ? "bg-grad-brand text-white shadow-[0_2px_8px_rgba(13,148,136,0.35)]"
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200 ring-1 ring-slate-200/60"
-                      }`}
+                        }`}
                     >
                       {chip.label}
                       {chip.count ? (
@@ -1408,7 +1406,7 @@ export default function Sidebar() {
               </div>
             </section>
             {/* Panel 1 — Grup */}
-            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+            <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Grup")}
               {panelSearch("Cari grup...")}
               <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
@@ -1416,8 +1414,15 @@ export default function Sidebar() {
                 {renderRows(panelGroup, "group")}
               </div>
             </section>
+            {/* Panel 2 — Komunitas (BATCH: panel swipe, bukan route) */}
+            <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
+              {!selectMode && panelHeader("Komunitas")}
+              <div className="flex-1 min-h-0 overflow-hidden">
+                <CommunityList embedded />
+              </div>
+            </section>
             {/* Panel 2 — Arsip */}
-            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+            <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Arsip")}
               {panelSearch("Cari di arsip...")}
               <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
@@ -1425,7 +1430,7 @@ export default function Sidebar() {
               </div>
             </section>
             {/* Panel 3 — Profil (Anda) — BATCH 2.1 */}
-            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
+            <section className="w-1/5 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
               {/* Hero gradient + avatar + nama + jabatan */}
               <div className="relative shrink-0 bg-grad-profile px-2 pt-6 pb-12 overflow-hidden safe-top">
                 {/* Decorative soft blobs — kedalaman tanpa ganggu text */}
@@ -1512,7 +1517,7 @@ export default function Sidebar() {
           {renderRows(viewArchived ? panelArchived : panelChat, viewArchived ? "archived" : "chat")}
         </nav>
 
-                {/* FAB pensil — klik langsung buka halaman /pilih-kontak (ala WhatsApp).
+        {/* FAB pensil — klik langsung buka halaman /pilih-kontak (ala WhatsApp).
             Sebelumnya tombol ini buka menu popup (Mira/Melody/Chat Baru/Grup Baru);
             sekarang semua opsi itu hidup di dalam halaman Pilih Kontak. */}
         <div className={`md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3 ${selectMode ? "hidden" : ""}`}>
@@ -1687,7 +1692,7 @@ export default function Sidebar() {
       )}
 
       {/* BATCH 2.1: overlay Profil mobile DIHAPUS. Profil sekarang panel
-          ke-4 di dalam pager (lihat section w-1/4 bg-slate-50 di atas). */}
+          ke-4 di dalam pager (lihat section w-1/5 bg-slate-50 di atas). */}
     </div>
   );
 }

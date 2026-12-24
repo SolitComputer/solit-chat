@@ -63,6 +63,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg } | null>(null);
+  // DESKTOP: menu dari right-click / 2-finger tap di area wallpaper chat
+  const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
   const [infoMsg, setInfoMsg] = useState<BubbleMsg | null>(null);
 
@@ -103,9 +105,19 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       if (replyTo) { setReplyTo(null); ev.detail.handled.v = true; return; }
       if (editing) { setEditing(null); ev.detail.handled.v = true; return; }
     }
+    // DESKTOP: Escape = tutup chat kalo nggak ada overlay / search aktif
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (showThemePicker || forwardPayload || infoMsg || ctxMenu || showInfo || searchOpen || selectMode || replyTo || editing) return;
+      router.push("/");
+    }
     window.addEventListener("app:back", onBack);
-    return () => window.removeEventListener("app:back", onBack);
-  }, [forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("app:back", onBack);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -357,6 +369,12 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       key: "clear",
       label: "Bersihkan Obrolan",
       onClick: doClearChat,
+    });
+    // DESKTOP: shortcut cepat tutup chat (mobile pake back arrow di kiri)
+    items.push({
+      key: "close",
+      label: "Tutup Chat",
+      onClick: () => router.push("/"),
     });
     items.push({
       key: "leave",
@@ -880,6 +898,14 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
+        onContextMenu={(e) => {
+          // SELALU preventDefault dulu — biar native menu Chrome NGGAK pernah muncul,
+          // apapun posisi klik di dalam area wallpaper (bubble, margin, dll).
+          e.preventDefault();
+          // Kalau klik di bubble pesan, biarin bubble's own handler yang show menu.
+          if ((e.target as HTMLElement).closest('[id^="msg-"]')) return;
+          setWallMenu({ x: e.clientX, y: e.clientY });
+        }}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
         style={wpStyle}
       >
@@ -988,6 +1014,47 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           onPick={(a) => onMenuPick(a, ctxMenu.msg)}
           onClose={() => setCtxMenu(null)}
         />
+      )}
+
+      {/* Menu context dari right-click wallpaper chat (ala WA Web) */}
+      {wallMenu && (
+        <>
+          <div className="fixed inset-0 z-[60]" onClick={() => setWallMenu(null)} />
+          <div
+            className="fixed z-[61] bg-white rounded-xl shadow-[var(--sh-md)] ring-1 ring-black/10 overflow-hidden min-w-[200px] py-1 animate-fade-in-up"
+            style={{ top: wallMenu.y, left: wallMenu.x }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                setSelectMode(true);
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <polyline points="9 12 11 14 15 10" />
+              </svg>
+              Pilih Pesan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                router.push("/");
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+              </svg>
+              Tutup Chat
+            </button>
+          </div>
+        </>
       )}
 
       {forwardPayload && (

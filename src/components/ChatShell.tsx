@@ -8,7 +8,7 @@ export default function ChatShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   // BATCH 3 FIX: `/groups/new` adalah halaman penuh (step pilih anggota +
   // bikin grup). Di mobile dia WAJIB nutupin Sidebar — kalau tidak, sidebar
-  // tetep fullscreen dan konten di <main> kesembunyiin (user ngeklik "Grup
+  // tetep fullscreen dan konten di <main> kesembunyiin (user ngeklik "Grupp
   // Baru" kayak gak nge-trigger apa-apa).
   const hasChatOpen =
     pathname.startsWith("/dm/") ||
