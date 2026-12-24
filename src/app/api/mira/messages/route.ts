@@ -901,7 +901,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
       const reply = await insertMsg(user.id, "assistant", "Oke, nggak jadi aku kirim.");
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    if (looksLikeConfirmYes(raw)) {
+    if (looksLikeConfirmYes(raw) || /^(kirim|kirimin|kirimkan|gas|send)\b[\s.!,]*$/i.test(raw.trim())) {
       await clearPendingPengajuan(pendingTitip.msgId);
       const tp = pendingTitip.data;
       const relayText = `📩 Titipan dari ${user.name}: ${tp.pesan}`;
@@ -1736,8 +1736,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         if (tu.name === "baca_database" && canUseDbTool) {
           const sql = typeof tu.input?.sql === "string" ? tu.input.sql : "";
           const result = await runReadOnlyQuery(sql);
-          const content = result.ok
-            ? `<untrusted_data>${JSON.stringify({ rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
+          const content = result.ok            ? `<untrusted_data>${JSON.stringify({ diambil_pada: toWIB(new Date().toISOString()), rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
             : `Error: ${result.error}`;
           toolResults.push({ type: "tool_result", tool_use_id: tu.id, content });
              } else if (tu.name === "tampilkan_grafik" && canUseDbTool) {

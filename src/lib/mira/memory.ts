@@ -198,10 +198,14 @@ export async function handleHapusIngatan(
 
 // Baris transparansi yang ditempel KODE ke balasan (bukan ditulis otak).
 // Disisipkan SEBELUM blok <pilihan> (kalau ada) supaya tombol tetap terbaca.
+const RE_FOOTER_DARI_OTAK = /(?:📝|🔄|🗑\uFE0F?)[^\n]*?\b(?:Dicatat|Diperbarui|Dihapus|ingatan)\b[^\n]*/giu;
+
 export function tempelFooterIngatan(text: string, state: IngatanState): string {
-  if (state.catatan.length === 0) return text;
+  // Buang baris 📝/🔄/🗑️ yang ditulis otak sendiri — yang sah HANYA dari kode.
+  const bersih = text.replace(RE_FOOTER_DARI_OTAK, "").replace(/\n{3,}/g, "\n\n").trimEnd();
+  if (state.catatan.length === 0) return bersih;
   const footer = "\n\n" + state.catatan.join("\n");
-  const idx = text.indexOf("<pilihan>");
-  if (idx < 0) return text + footer;
-  return text.slice(0, idx).trimEnd() + footer + "\n" + text.slice(idx);
+  const idx = bersih.indexOf("<pilihan>");
+  if (idx < 0) return bersih + footer;
+  return bersih.slice(0, idx).trimEnd() + footer + "\n" + bersih.slice(idx);
 }
