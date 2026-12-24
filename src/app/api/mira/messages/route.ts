@@ -41,7 +41,6 @@ import {
   looksLikeApprovalAction,
   looksLikeApprovalActionLoose,
   resolveTargetDecision,
-  extractApprovalHints,
   type ResolveResult,
 } from "@/lib/mira/approval";
 
@@ -277,6 +276,20 @@ const UUID_PAT =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const RE_SETUJU = new RegExp(`^SETUJU\\s+(${UUID_PAT})\\s*$`, "i");
 const RE_TOLAK = new RegExp(`^TOLAK\\s+(${UUID_PAT})(?:\\s+(.+))?\\s*$`, "i");
+const RE_UUID_ONLY = new RegExp(`^${UUID_PAT}$`, "i");
+
+// Jawaban SINGKAT yang jelas mengiyakan kartu approval ("acc", "oke setujui",
+// "tolak aja"). Kalimat lain TIDAK dianggap jawaban → diteruskan ke otak.
+function looksLikeApprovalYes(text: string, action: "approve" | "reject"): boolean {
+  const t = text.trim().toLowerCase();
+  if (t.length === 0 || t.length > 40) return false;
+  const kata =
+    action === "approve" ? "(acc|setuju(i|in)?|approve|gas|lanjut)" : "(tolak|tolakin|reject|gas|lanjut)";
+  return new RegExp(`^((ok(e|ey)?|ya|iya|yaudah|sip)[\\s,]+)?${kata}\\b(\\s+(aja|saja|deh|dong))?[\\s.!,]*$`).test(t);
+}
+// Alasan penolakan harus ditandai ("alasan: ...", "karena ...") atau dikirim
+// sebagai balasan (reply) ke kartu — supaya pesan lain tidak jadi alasan tolak.
+const RE_AWALAN_ALASAN = /^(alasan(nya)?|karena|krn|soalnya|sebab)\s*[:\-]?\s*/i;
 
 async function insertMsg(
   userId: string,
@@ -765,23 +778,19 @@ export const POST = withAuth(async (req, _ctx, user) => {
       const reply = await insertMsg(user.id, "assistant", "Oke, dibatalkan. Pengajuan tidak diubah.");
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    // Untuk approve: "ya" → eksekusi. Untuk reject: "ya" → tanpa alasan, teks lain → alasan.
+    // Eksekusi HANYA kalau jawabannya jelas. Kalimat lain → TIDAK dieksekusi,
+    // diteruskan ke OTAK (chat biasa) dan kartu tetap menunggu. Jadi tidak ada
+    // pengajuan yang ke-ACC/ditolak oleh pesan yang maksudnya lain.
     let shouldExecute = false;
     let reason = "";
-    if (pa.action === "approve") {
-      if (looksLikeConfirmYes(raw)) {
+    if (looksLikeConfirmYes(raw) || looksLikeApprovalYes(raw, pa.action)) {
+      shouldExecute = true;
+    } else if (pa.action === "reject") {
+      const balasKeKartu = replyToOriginalMeta?.pending_approval?.decisionId === pa.decisionId;
+      if (RE_AWALAN_ALASAN.test(raw.trim())) {
         shouldExecute = true;
-      }
-      // Teks lain selain batal → anggap juga konfirmasi (admin mungkin bilang "oke setuju")
-      if (!shouldExecute && !looksLikeConfirmNo(raw) && !looksLikeCancel(raw)) {
-        shouldExecute = true;
-      }
-    } else {
-      // reject: "ya" → tanpa alasan, teks bebas non-batal → alasan
-      if (looksLikeConfirmYes(raw)) {
-        shouldExecute = true;
-        reason = "";
-      } else {
+        reason = raw.trim().replace(RE_AWALAN_ALASAN, "").trim() || raw.trim();
+      } else if (balasKeKartu) {
         shouldExecute = true;
         reason = raw.trim();
       }
@@ -804,107 +813,24 @@ export const POST = withAuth(async (req, _ctx, user) => {
     }
   }
 
-  // ---------- (C.3) NATURAL APPROVAL DETECTION (approver only) ----------
-  const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
-  // Guard looksLikeStatusOrQuestion: pertanyaan status ("udah ditolak kah?")
-  // mengandung kata "tolak" tapi BUKAN perintah — jangan masuk jalur approval.
-  if (!image && isApprover && !looksLikeStatusOrQuestion(raw)) {
-    // Kalau user reply ke pesan yang punya decision_id → deteksi niat
-    // approval bahkan tanpa kata "pengajuan" / nominal di teks user, karena
-    // konteks sudah jelas dari pesan yang di-reply.
-    const replyDecisionId: string | null =
-      replyToOriginalMeta?.decision_id ?? replyToOriginalMeta?.pending_approval?.decisionId ?? null;
-    const approvalIntent = looksLikeApprovalAction(raw)
-      // Kalau user reply ke pesan ber-decision_id & teksnya mengandung
-      // kata tolak/setuju/acc (tanpa perlu referensi pengajuan eksplisit),
-      // tetap tangkap sebagai approval intent.
-      ?? (replyDecisionId ? looksLikeApprovalActionLoose(raw) : null);
-    if (approvalIntent) {
-      // Shortcut: reply ke pesan yang punya decision_id → resolve langsung.
-      let resolved: ResolveResult | null = null;
-      let hints: Awaited<ReturnType<typeof extractApprovalHints>> | null = null;
-      if (replyDecisionId) {
-        resolved = await resolveTargetDecision(replyDecisionId, null);
-      }
-      if (!resolved || resolved.found !== "one") {
-        // Suapin teks quote ke extractApprovalHints biar LLM punya konteks.
-        const quoteCtx = replyToFullContent
-          ? replyToFullContent.replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "").trim()
-          : "";
-        const hintsInput = quoteCtx
-          ? `${raw}\n\n[Konteks: user membalas pesan berikut]\n${quoteCtx}`
-          : raw;
-        hints = await extractApprovalHints(hintsInput);
-        resolved = await resolveTargetDecision(raw, hints);
-      }
-
-      if (resolved.found === "none") {
-        const reply = await insertMsg(
-          user.id,
-          "assistant",
-          resolved.message + "\n<pilihan>\nPengajuan yang perlu disetujui\n</pilihan>"
-        );
-        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-      }
-
-      if (resolved.found === "many") {
-        const actCmd = approvalIntent.action === "approve" ? "SETUJU" : "TOLAK";
-        const actLabel = approvalIntent.action === "approve" ? "Setujui" : "Tolak";
-        // Tampilkan sebagai TOMBOL (label manusiawi | perintah berisi UUID).
-        // UUID TIDAK pernah muncul sebagai teks; user tinggal tap. Maks 4 tombol
-        // (batas <pilihan>); sisanya diarahkan lewat teks.
-        const shown = resolved.candidates.slice(0, 4);
-        let listText = "Ada beberapa pengajuan yang cocok. Pilih yang mana:\n<pilihan>\n";
-        for (const c of shown) {
-          const nama = c.requesterName && c.requesterName !== "-" ? ` ${c.requesterName}` : "";
-          listText += `${actLabel} ${rupiah(c.nominal)} ${c.kategori}${nama} | ${actCmd} ${c.id}\n`;
-        }
-        listText += "</pilihan>";
-        if (resolved.candidates.length > shown.length) {
-          listText += `\n\nMasih ada ${resolved.candidates.length - shown.length} lagi — kalau yang kamu maksud nggak ada di tombol, sebutkan lebih spesifik (nominal + nama pemohon).`;
-        }
-        const reply = await insertMsg(user.id, "assistant", listText);
-        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-      }
-
-      // found === "one" → konfirmasi dulu
-      const d = resolved.row as any;
-      const actionLabel = approvalIntent.action === "approve" ? "SETUJUI" : "TOLAK";
-      const requesterName = d.requester_name ?? "-";
-      const nominal = d.nominal ?? 0;
-      const kategori = d.kategori ?? "-";
-      const keperluan = d.keperluan ?? "-";
-
-      let confirmText: string;
-      if (approvalIntent.action === "reject") {
-        confirmText =
-          `Mau saya **${actionLabel}** pengajuan **${requesterName}** — ${rupiah(nominal)} (${kategori}: ${keperluan})?\n\n` +
-          `Balas alasan penolakannya, atau ketik **ya** untuk tolak tanpa alasan. Ketik **batal** untuk urung.`;
-      } else {
-        confirmText =
-          `Mau saya **${actionLabel}** pengajuan **${requesterName}** — ${rupiah(nominal)} (${kategori}: ${keperluan})?\n\n` +
-          `Ketik **ya** untuk setujui, atau **batal** untuk urung.`;
-      }
-
-      const reply = await insertMsg(user.id, "assistant", confirmText, {
-        pending_approval: {
-          decisionId: resolved.decisionId,
-          action: approvalIntent.action,
-          requesterName,
-          nominal,
-          kategori,
-          reason: hints?.alasan ?? "",
-        },
-      });
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-  }
+  // (C.3) dihapus — niat setujui/tolak sekarang dipahami OTAK (chat biasa) lewat
+  // alat siapkan_approval. Kode tetap pegang gate role, kartu konfirmasi, dan
+  // eksekusi (C.2 → executeDecisionAction) setelah admin ketik "ya".
+  // PAGAR (bukan pemutus): pesan approver yang berbau setujui/tolak pengajuan
+  // dilewatkan dari semua refleks pending/pengajuan di bawah, supaya sampai ke
+  // OTAK utuh — tidak salah dibaca jadi pengajuan baru atau jawaban pending lain.
+  const replyDecIdPagar: string | null =
+    replyToOriginalMeta?.decision_id ?? replyToOriginalMeta?.pending_approval?.decisionId ?? null;
+  const keOtakApproval =
+    !image &&
+    canApprove([user.role, ...(user.roles ?? [])]) &&
+    (looksLikeApprovalAction(raw) ?? (replyDecIdPagar ? looksLikeApprovalActionLoose(raw) : null)) !== null;
 
   // ---------- (T.0) KONFIRMASI TITIP PESAN ----------
   // Ditaruh sebelum alur pengajuan/batch supaya "ya"/"batal" dibaca sebagai
   // jawaban konfirmasi titip, bukan konfirmasi pengajuan.
   const pendingTitip = await getPendingTitip(user.id);
-  if (!image && pendingTitip) {
+  if (!image && !keOtakApproval && pendingTitip) {
     if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
       await clearPendingPengajuan(pendingTitip.msgId);
       const reply = await insertMsg(user.id, "assistant", "Oke, nggak jadi aku kirim.");
@@ -960,7 +886,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (BATCH) Pengajuan sekaligus >1 item dalam 1 chat ----------
   const pendingBatch = await getPendingBatch(user.id);
-  if (!image && pendingBatch) {
+  if (!image && !keOtakApproval && pendingBatch) {
     if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
       await clearPendingPengajuan(pendingBatch.msgId);
       const reply = await insertMsg(
@@ -1021,7 +947,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // Ditaruh SEBELUM B.2 supaya jawaban klarifikasi tidak ketangkep sebagai
   // konfirmasi/pengajuan baru. Belum ada yang masuk POS selama tahap ini.
   const pendingKlar = await getPendingKlarifikasi(user.id);
-  if (!image && pendingKlar) {
+if (!image && !keOtakApproval && pendingKlar) {
     if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
       await clearPendingPengajuan(pendingKlar.msgId);
       const reply = await insertMsg(
@@ -1047,7 +973,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   const pending = await getPendingPengajuan(user.id);
 
   // ---------- (B.2.m) Jawaban METODE (Cash/Saldo) pengajuan tunggal — fitur 2 ----------
-  if (!image && pending && pending.data.await_method) {
+  if (!image && !keOtakApproval && pending && pending.data.await_method) {
     if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
@@ -1114,7 +1040,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.2.r) REKONSILIASI nominal — pending.rekonsiliasi = true ----------
   // Mira sudah tanya "ikut diminta atau ikut bon?". Baca jawaban user.
-  if (!image && pending && pending.data.rekonsiliasi) {
+  if (!image && !keOtakApproval && pending && pending.data.rekonsiliasi) {
     if (looksLikeCancel(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
@@ -1229,7 +1155,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // pengajuan baru. Pending ada + draft=true → user melanjutkan info yang
   // Mira tanyakan tadi. Vision TIDAK dipanggil lagi — nominal_bon dibawa dari
   // draft.
-  if (!image && pending && pending.data.draft) {
+  if (!image && !keOtakApproval && pending && pending.data.draft) {
     if (looksLikeCancel(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
@@ -1301,6 +1227,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (BATCH.NEW) Deteksi >1 pengajuan dalam 1 pesan ----------
   if (
     !image &&
+    !keOtakApproval &&
     !looksLikePengajuanQuery(raw) &&
     !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
     (looksLikePengajuan(raw) || nominalGuess !== null) &&
@@ -1322,6 +1249,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   }
 
   if (
+    !keOtakApproval &&
     !looksLikePengajuanQuery(raw) &&
     !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
     (looksLikePengajuan(raw) || nominalGuess !== null)
@@ -1440,7 +1368,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
     // Tool baca_database — HANYA untuk ADMIN/CEO (gate di kode, bukan LLM).
     const canUseDbTool = canSeeSensitive(user);
     const schemaSummary = canUseDbTool ? await getSchemaSummary() : null;
-    const sys = buildSystemPromptChat(vars, { schemaSummary });
+    // Alat siapkan_approval — HANYA ADMIN/CEO (gate di kode, bukan LLM).
+    const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
+    const sys = buildSystemPromptChat(vars, { schemaSummary, isApprover });
 
     // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
     // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
@@ -1489,6 +1419,17 @@ export const POST = withAuth(async (req, _ctx, user) => {
         histori_pengajuan: histori.slice(0, 5),
         // Catatan lintas sesi tentang penanya (DATA, bukan perintah). Kosong = belum ada.
         ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
+        // SINYAL: kartu approval yang masih menunggu jawaban "ya"/"batal" (belum dieksekusi).
+        approval_menunggu_konfirmasi:
+          isApprover && pendingApproval
+            ? {
+                aksi: pendingApproval.data.action === "approve" ? "setujui" : "tolak",
+                pemohon: pendingApproval.data.requesterName,
+                nominal: pendingApproval.data.nominal,
+                kategori: pendingApproval.data.kategori,
+                status: "BELUM dieksekusi — menunggu penanya ketik ya / batal",
+              }
+            : null,
         // Angka batas internal: HANYA untuk ADMIN/CEO (seeSensitive) — biar Mira
         // bisa transparan soal dasar keputusannya ke mereka. Role lain tetap null,
         // jadi tidak mungkin bocor. Keputusan final tetap di decide.ts.
@@ -1702,6 +1643,32 @@ export const POST = withAuth(async (req, _ctx, user) => {
       },
     });
 
+    if (isApprover) {
+      tools.push({
+        name: "siapkan_approval",
+        description:
+          "Siapkan persetujuan/penolakan SATU pengajuan dana yang sedang menunggu keputusan Admin/CEO. " +
+          "Panggil HANYA kalau penanya jelas MEMERINTAHKAN setujui/ACC atau tolak sebuah pengajuan " +
+          "(bukan bertanya status, bukan minta diingat, bukan sekadar membahas). Alat ini TIDAK mengeksekusi — " +
+          "ia menyiapkan kartu konfirmasi; keputusan baru tercatat setelah penanya mengetik 'ya'. " +
+          "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            aksi: { type: "string" as const, enum: ["setujui", "tolak"] },
+            nama_pemohon: { type: "string" as const, description: "Nama pemohon yang disebut penanya (opsional)." },
+            nominal: { type: "number" as const, description: "Nominal Rupiah yang disebut penanya, angka saja (opsional)." },
+            alasan: { type: "string" as const, description: "Alasan yang disebut penanya, terutama untuk tolak (opsional)." },
+            decision_id: {
+              type: "string" as const,
+              description: "ID keputusan (UUID) kalau jelas terlihat di riwayat, mis. dari tombol SETUJU/TOLAK. Opsional.",
+            },
+          },
+          required: ["aksi"],
+        },
+      });
+    }
+
     // Tool-use loop: Mira bisa panggil baca_database, kita eksekusi, lalu
     // kirim hasilnya balik ke Mira sampai dia selesai (stop_reason = "end_turn").
     // Maks 3 iterasi tool-use untuk cegah loop tak terhingga.
@@ -1712,6 +1679,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       let titipCard: { pending: PendingTitipData; text: string } | null = null;
     // Grafik yang lolos validasi alat tampilkan_grafik (maks 1 per balasan).
     let chartSpec: MiraChartSpec | null = null;
+    // Kartu approval yang disiapkan alat siapkan_approval (maks 1 kartu per balasan).
+    let approvalCard: ApprovalCard | null = null;
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const reqParams: any = {
@@ -1774,9 +1743,19 @@ export const POST = withAuth(async (req, _ctx, user) => {
               ? await handleCatatIngatan(user.id, tu.input, ingatanState)
               : await handleHapusIngatan(user.id, tu.input, ingatanState);
           toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+        } else if (tu.name === "siapkan_approval" && isApprover) {
+          // OUTPUT → OTAK: kartu disiapkan, BELUM dieksekusi. Sinyal nyata dikirim balik.
+          const hasil = await handleSiapkanApproval(
+            user,
+            tu.input,
+            replyDecIdPagar, // ID pengajuan dari pesan yang dibalas (kalau ada)
+            titipCard !== null || approvalCard !== null
+          );
+          if (hasil.card) approvalCard = hasil.card;
+          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
         } else if (tu.name === "siapkan_titip") {
           // OUTPUT → OTAK: hasil nyata (status, terkirim:false, alasan) dikirim balik.
-          const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null);
+          const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null || approvalCard !== null);
           if (hasil.card) titipCard = hasil.card;
           toolResults.push({
             type: "tool_result",
@@ -1795,6 +1774,20 @@ export const POST = withAuth(async (req, _ctx, user) => {
       currentMessages.push({ role: "user", content: toolResults } as any);
     }
 
+    if (approvalCard) {
+      // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_approval
+      // dibaca (C.2) di giliran berikutnya saat admin ketik "ya"/"batal".
+      // Kartu lama yang belum dijawab dianggap selesai — yang berlaku kartu terbaru.
+      if (pendingApproval) await clearPendingApproval(pendingApproval.msgId);
+      const intro = finalText.trim();
+      const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + approvalCard.text, ingatanState);
+      const meta: Record<string, any> = {
+        ...(approvalCard.pending ? { pending_approval: approvalCard.pending } : {}),
+        ...(chartSpec ? { chart: chartSpec } : {}),
+      };
+      const reply = await insertMsg(user.id, "assistant", content, Object.keys(meta).length > 0 ? meta : null);
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
     if (titipCard) {
       // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_titip
       // dibaca (T.0) di giliran berikutnya saat pemohon ketik "ya"/"batal".
@@ -2467,6 +2460,154 @@ async function handleSiapkanTitip(
         "Pesan BELUM terkirim. Jangan tulis ulang isi kartu dan jangan bilang sudah terkirim — cukup 1 kalimat pengantar singkat.",
     },
     card: { pending: { recipients, pesan }, text },
+  };
+}
+
+// ---------- ALAT OTAK: siapkan_approval ----------
+// Otak (LLM chat) memanggil alat ini kalau paham Admin/CEO memerintahkan
+// setujui/tolak sebuah pengajuan. Kode menjalankan gate role (JWT), mencari
+// pengajuan yang menunggu, menyiapkan kartu konfirmasi, lalu mengirim SINYAL
+// HASIL balik ke otak. Alat ini TIDAK mengeksekusi — eksekusi baru terjadi di
+// (C.2) setelah admin ketik "ya", atau lewat tombol SETUJU/TOLAK <id> (C).
+// Ingatan TIDAK dipakai di sini: keputusan dana tidak boleh dipengaruhi ingatan.
+type ApprovalCard = { text: string; pending: Record<string, any> | null };
+type ApprovalSignal =
+  | {
+      status: "menunggu_konfirmasi";
+      terjadi: false;
+      aksi: "setujui" | "tolak";
+      pemohon: string;
+      nominal: number;
+      kategori: string;
+      keperluan: string;
+      catatan: string;
+    }
+  | {
+      status: "pilih_salah_satu";
+      terjadi: false;
+      kandidat: { pemohon: string; nominal: number; kategori: string }[];
+      catatan: string;
+    }
+  | { status: "tidak_ditemukan" | "ditolak" | "gagal"; terjadi: false; alasan: string };
+
+async function handleSiapkanApproval(
+  user: AuthUser,
+  input: any,
+  replyDecisionId: string | null,
+  sudahAdaKartu: boolean
+): Promise<{ signal: ApprovalSignal; card: ApprovalCard | null }> {
+  const tolak = (status: "tidak_ditemukan" | "ditolak" | "gagal", alasan: string) => ({
+    signal: { status, terjadi: false as const, alasan },
+    card: null,
+  });
+
+  // REM KODE: role dari JWT (alat ini juga hanya diberikan ke approver).
+  if (!canApprove([user.role, ...(user.roles ?? [])])) {
+    return tolak("ditolak", "Hanya ADMIN/CEO yang boleh menyetujui atau menolak pengajuan.");
+  }
+  if (sudahAdaKartu) {
+    return tolak("ditolak", "Sudah ada kartu konfirmasi di balasan ini. Satu balasan maksimal satu kartu.");
+  }
+  const action: "approve" | "reject" | null =
+    input?.aksi === "setujui" ? "approve" : input?.aksi === "tolak" ? "reject" : null;
+  if (!action) return tolak("gagal", "Aksinya belum jelas. Tanyakan ke penanya: mau disetujui atau ditolak?");
+
+  const namaPemohon =
+    typeof input?.nama_pemohon === "string" && input.nama_pemohon.trim() ? input.nama_pemohon.trim().slice(0, 80) : null;
+  const nominal = typeof input?.nominal === "number" && input.nominal > 0 ? Math.round(input.nominal) : null;
+  const alasan = typeof input?.alasan === "string" ? input.alasan.trim().slice(0, 500) : "";
+
+  // 1) ID eksplisit dari otak, atau pesan pengajuan yang dibalas (reply).
+  let resolved: ResolveResult | null = null;
+  const idDariOtak = typeof input?.decision_id === "string" ? input.decision_id.trim() : "";
+  for (const id of [idDariOtak, replyDecisionId ?? ""]) {
+    if (!id || !RE_UUID_ONLY.test(id)) continue;
+    const r = await resolveTargetDecision(id, null);
+    if (r.found === "one") {
+      resolved = r;
+      break;
+    }
+    if (!resolved) resolved = r; // simpan alasan (sudah diproses / tidak ditemukan)
+  }
+  // 2) Belum ketemu → cari dari nama/nominal di antara pengajuan yang menunggu.
+  if (!resolved || resolved.found !== "one") {
+    if (namaPemohon || nominal) {
+      resolved = await resolveTargetDecision("", { nama_pemohon: namaPemohon, nominal, action, alasan: alasan || null });
+    } else if (!resolved) {
+      resolved = await resolveTargetDecision("", null);
+    }
+  }
+
+  if (resolved.found === "none") return tolak("tidak_ditemukan", resolved.message);
+
+  const actCmd = action === "approve" ? "SETUJU" : "TOLAK";
+  const actLabel = action === "approve" ? "Setujui" : "Tolak";
+
+  if (resolved.found === "many") {
+    // Tombol berisi perintah ber-UUID (UUID tidak tampil sebagai teks). Maks 4.
+    const shown = resolved.candidates.slice(0, 4);
+    let text = "";
+    if (resolved.candidates.length > shown.length) {
+      text += `_Masih ada ${resolved.candidates.length - shown.length} lagi — kalau tidak ada di tombol, sebutkan nominal + nama pemohonnya._\n`;
+    }
+    text += "<pilihan>\n";
+    for (const c of shown) {
+      const nama = c.requesterName && c.requesterName !== "-" ? ` ${c.requesterName}` : "";
+      text += `${actLabel} ${rupiah(c.nominal)} ${c.kategori}${nama} | ${actCmd} ${c.id}\n`;
+    }
+    text += "</pilihan>";
+    return {
+      signal: {
+        status: "pilih_salah_satu",
+        terjadi: false,
+        kandidat: resolved.candidates.map((c) => ({ pemohon: c.requesterName, nominal: c.nominal, kategori: c.kategori })),
+        catatan:
+          "Ada beberapa pengajuan yang cocok. Tombol pilihan ditampilkan sistem di bawah jawabanmu. " +
+          "BELUM ada yang disetujui/ditolak. Cukup 1 kalimat minta penanya memilih; jangan tulis ulang daftarnya.",
+      },
+      card: { text, pending: null },
+    };
+  }
+
+  // found === "one" → kartu konfirmasi.
+  const d = resolved.row as any;
+  const requesterName = String(d.requester_name ?? "-");
+  const nom = Number(d.nominal ?? 0);
+  const kategori = String(d.kategori ?? "-");
+  const keperluan = String(d.keperluan ?? "-");
+  const kepala = `Mau saya **${action === "approve" ? "SETUJUI" : "TOLAK"}** pengajuan **${requesterName}** — ${rupiah(nom)} (${kategori}: ${keperluan})?`;
+  const text =
+    action === "approve"
+      ? `${kepala}\n\nKetik **ya** untuk setujui, atau **batal** untuk urung.`
+      : `${kepala}${alasan ? `\nAlasan: ${alasan}` : ""}\n\n` +
+        `Ketik **ya** untuk tolak${alasan ? "" : " tanpa alasan"}, ` +
+        `${alasan ? "balas **alasan: ...** untuk mengganti alasannya" : "balas **alasan: ...** untuk tolak dengan alasan"}, ` +
+        `atau **batal** untuk urung.`;
+  return {
+    signal: {
+      status: "menunggu_konfirmasi",
+      terjadi: false,
+      aksi: action === "approve" ? "setujui" : "tolak",
+      pemohon: requesterName,
+      nominal: nom,
+      kategori,
+      keperluan,
+      catatan:
+        "Kartu konfirmasi ditampilkan sistem di bawah jawabanmu. Pengajuan BELUM disetujui/ditolak — baru tercatat " +
+        "setelah penanya mengetik 'ya'. Jangan tulis ulang isi kartu dan jangan bilang sudah diproses. Cukup 1 kalimat " +
+        "pengantar; boleh tambah 1 kalimat pertimbangan singkat kalau memang relevan (mis. kondisi kas).",
+    },
+    card: {
+      text,
+      pending: {
+        decisionId: resolved.decisionId,
+        action,
+        requesterName,
+        nominal: nom,
+        kategori,
+        reason: alasan,
+      },
+    },
   };
 }
 

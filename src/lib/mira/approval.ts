@@ -373,21 +373,23 @@ export async function resolveTargetDecision(
   // Filter by hints
   let matches = [...candidates];
 
+  // Filter KETAT: nama/nominal yang disebut tapi tidak cocok → hasilnya kosong
+  // ("tidak ditemukan"), BUKAN balik ke semua pengajuan. Supaya admin tidak
+  // disodori pengajuan orang lain yang tidak dia maksud.
   if (hints?.nama_pemohon) {
-    const nama = hints.nama_pemohon.toLowerCase();
-    const nameMatched = matches.filter(
-      (c) => c.requesterName.includes(nama) || nama.includes(c.requesterName)
+    const nama = hints.nama_pemohon.toLowerCase().trim();
+    matches = matches.filter(
+      (c) =>
+        c.requesterName !== "-" &&
+        c.requesterName.length > 0 &&
+        (c.requesterName.includes(nama) || nama.includes(c.requesterName))
     );
-    if (nameMatched.length > 0) matches = nameMatched;
   }
 
   if (hints?.nominal && hints.nominal > 0) {
     const nom = hints.nominal;
     const tolerance = nom * 0.05; // 5% tolerance
-    const nomMatched = matches.filter(
-      (c) => Math.abs(c.nominal - nom) <= tolerance
-    );
-    if (nomMatched.length > 0) matches = nomMatched;
+    matches = matches.filter((c) => Math.abs(c.nominal - nom) <= tolerance);
   }
 
   if (matches.length === 1) {

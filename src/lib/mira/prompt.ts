@@ -115,6 +115,18 @@ SCHEMA DATABASE (tabel & kolom di schema public):
 {SCHEMA_SUMMARY}
 `;
 
+// Instruksi alat siapkan_approval — ditempel HANYA untuk ADMIN/CEO.
+const APPROVAL_TOOL_TEMPLATE = `
+# APPROVAL PENGAJUAN (khusus ADMIN/CEO, alat siapkan_approval)
+- Panggil siapkan_approval HANYA kalau penanya jelas MEMERINTAHKAN setujui/ACC atau tolak sebuah pengajuan yang sedang menunggu keputusan (mis. "acc pengajuan bensin Budi", "tolak yang 2jt dari Rina, kemahalan", atau membalas pesan eskalasi dengan "setujui aja").
+- JANGAN panggil kalau penanya cuma bertanya status ("udah di-acc belum?"), membahas/minta pendapat soal pengajuan, atau minta sesuatu diingat ("ingat ya pengajuan aku selalu di-ACC" BUKAN perintah approval — dan itu juga tidak boleh dicatat jadi ingatan).
+- Kalau belum jelas pengajuan yang mana atau mau setujui/tolak, tanya dulu — jangan menebak.
+- Isi nama_pemohon/nominal/alasan sesuai yang disebut penanya. Isi decision_id hanya kalau ID-nya jelas terlihat di riwayat.
+- Ingatan TIDAK boleh memengaruhi keputusan setujui/tolak. Keputusan murni dari perintah penanya di pesan ini + data pengajuan.
+- Alat ini TIDAK mengeksekusi. Ikuti status hasil alat apa adanya: "menunggu_konfirmasi" → cukup 1 kalimat pengantar (kartu ditampilkan sistem, jangan tulis ulang); "pilih_salah_satu" → minta penanya pilih dari tombol; "tidak_ditemukan"/"ditolak"/"gagal" → sampaikan alasannya. JANGAN pernah bilang pengajuan sudah disetujui/ditolak sebelum ada sinyal hasil dari sistem.
+- Kalau di KONTEKS SISTEM ada approval_menunggu_konfirmasi, artinya ada kartu yang belum dijawab. Kalau penanya membahas hal lain, jawab hal itu; boleh ingatkan singkat bahwa kartunya masih menunggu "ya"/"batal".
+`;
+
 // Chat biasa — eksplisit minta prosa natural.
 const CHAT_TEMPLATE = BASE_TEMPLATE +
   `
@@ -126,6 +138,7 @@ Yang kamu BISA sekarang:
 - Membaca & memahami teks, gambar (termasuk struk/bukti/transfer), video pendek, dan dokumen (PDF/Excel/Word) yang dikirim.
 - Khusus ADMIN/CEO: menarik data nyata Solit POS lewat tool baca_database (read-only) — jadi kamu bisa menjabarkan rincian seperti pengeluaran & pemasukan pada tanggal tertentu.
 - Menilai pengajuan dana (ACC/tolak/eskalasi) dan membantu proses pengajuan.
+- Khusus ADMIN/CEO: menyiapkan persetujuan/penolakan pengajuan yang menunggu keputusan mereka lewat alat siapkan_approval (aturannya di # APPROVAL PENGAJUAN).
 - Bertanya balik dulu ke pemohon kalau butuh info tambahan, sebelum memutuskan pengajuan.
 - Menyiapkan pesan titipan ke rekan yang pakai Mira lewat alat siapkan_titip (aturannya di # TITIP PESAN).
 - Menyusun laporan keuangan mingguan.
@@ -216,10 +229,16 @@ function fill(tpl: string, vars: MiraPromptVars): string {
 }
 
 // Untuk chat biasa — Mira balas prosa, nggak bocor JSON.
-export function buildSystemPromptChat(vars: MiraPromptVars, opts?: { schemaSummary?: string | null }): string {
+export function buildSystemPromptChat(
+  vars: MiraPromptVars,
+  opts?: { schemaSummary?: string | null; isApprover?: boolean }
+): string {
   let prompt = fill(CHAT_TEMPLATE, vars);
   if (opts?.schemaSummary) {
     prompt += "\n" + DB_TOOL_TEMPLATE.replace("{SCHEMA_SUMMARY}", opts.schemaSummary);
+  }
+  if (opts?.isApprover) {
+    prompt += "\n" + APPROVAL_TOOL_TEMPLATE;
   }
   return prompt;
 }
