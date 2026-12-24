@@ -1,5 +1,14 @@
 import type { Poll } from "@/lib/polls";
 
+// Satu item di album (banyak foto/video dalam 1 pesan, ala WA).
+export type AlbumItem = {
+  url: string;              // path storage (atau URL eksternal)
+  type: string;             // "image" | "video"
+  name?: string | null;
+  size?: number | null;
+  caption?: string | null;  // caption per-foto (kebuka pas di-zoom)
+};
+
 // Shape bubble yang diterima UI (DM & grup disamakan di client).
 export type BubbleMsg = {
   id: string;
@@ -19,6 +28,9 @@ export type BubbleMsg = {
   attachment_size: number | null;
   attachment_duration?: number | null; // detik, buat voice note
   attachment_signed_url?: string | null;
+  // Album: attachments = path mentah, attachments_signed = url udah di-sign (siap tampil).
+  attachments?: AlbumItem[] | null;
+  attachments_signed?: AlbumItem[] | null;
   poll_id?: string | null;
   poll?: Poll | null;
 
@@ -36,8 +48,9 @@ export type ConvKind = "dm" | "group";
 
 // Pesan media (voice/foto/video/gif) — tidak bisa disalin sebagai teks (poin 5).
 export function isMediaMsg(
-  m: Pick<BubbleMsg, "attachment_url" | "attachment_type">
+  m: Pick<BubbleMsg, "attachment_url" | "attachment_type" | "attachments">
 ): boolean {
+  if (Array.isArray(m.attachments) && m.attachments.length > 0) return true;
   if (!m.attachment_url) return false;
   const t = (m.attachment_type ?? "").toLowerCase();
   return (
