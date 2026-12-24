@@ -140,6 +140,15 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       .upsert(rows, { onConflict: "group_id,user_id", ignoreDuplicates: true });
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   } else if (action === "remove_member") {
+    // STRICT: hanya REAL group owner yang boleh keluarkan anggota.
+    // Admin aplikasi (role ADMIN) tidak boleh kick member kalau bukan owner grup,
+    // walaupun canManage=true buat action lain (rename, add, dll).
+    if (!isOwner) {
+      return NextResponse.json(
+        { success: false, message: "Hanya owner grup yang boleh keluarkan anggota" },
+        { status: 403 }
+      );
+    }
     const uid = typeof body.user_id === "string" ? body.user_id : "";
     if (!UUID.test(uid))
       return NextResponse.json({ success: false, message: "user_id tidak valid" }, { status: 400 });
@@ -152,6 +161,15 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       .eq("user_id", uid);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   } else if (action === "set_role") {
+    // STRICT: hanya REAL group owner yang boleh jadiin/lepas owner anggota.
+    // Admin aplikasi yang bukan owner grup → ditolak, biar nggak bisa bypass UI
+    // lewat Postman/curl (API langsung) walaupun UI sudah di-hidden di frontend.
+    if (!isOwner) {
+      return NextResponse.json(
+        { success: false, message: "Hanya owner grup yang boleh ubah role anggota" },
+        { status: 403 }
+      );
+    }
     const uid = typeof body.user_id === "string" ? body.user_id : "";
     const role = body.role === "owner" ? "owner" : body.role === "member" ? "member" : null;
     if (!UUID.test(uid))

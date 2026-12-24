@@ -29,7 +29,10 @@ type Props = {
   group: GroupDetail;
   members: GroupMember[];
   me: string | null;
+  // REAL group owner (buat kick member & transfer ownership — strict!)
   isOwner: boolean;
+  // Owner OR admin aplikasi (buat edit metadata: rename, foto, add member, deskripsi)
+  canManage?: boolean;
   initialMode?: "view" | "add";
   onClose: () => void;
   onChanged: () => void;
@@ -41,12 +44,17 @@ export default function GroupInfoPanel({
   members,
   me,
   isOwner,
+  canManage,
   initialMode = "view",
   onClose,
   onChanged,
   onLeftOrDissolved,
 }: Props) {
   const isTouch = useIsTouch();
+  // Fallback: kalau parent ga pass canManage, default sama dengan isOwner.
+  // Backward-compat buat caller lama. canMgm dipakai buat METADATA (rename,
+  // foto, add, deskripsi). Kick/transfer tetap pakai isOwner yg STRICT.
+  const canMgm = canManage ?? isOwner;
   const [mode, setMode] = useState<"view" | "rename" | "add">(initialMode);
   const [newName, setNewName] = useState(group.name);
   const [busy, setBusy] = useState(false);
@@ -252,7 +260,7 @@ export default function GroupInfoPanel({
                 shape="circle"
               />
             </div>
-            {isOwner && (
+            {canMgm && (
               <>
                 <button
                   type="button"
@@ -313,7 +321,7 @@ export default function GroupInfoPanel({
             <>
               <div className="mt-4 text-[22px] font-semibold text-center text-slate-900 leading-tight flex items-center gap-2">
                 {group.name}
-                {isOwner && (
+                {canMgm && (
                   <button
                     type="button"
                     onClick={() => setMode("rename")}
@@ -330,7 +338,7 @@ export default function GroupInfoPanel({
               <div className="text-[13px] text-slate-500 mt-1">
                 Grup · <span className="font-semibold text-[color:var(--brand-700)]">{members.length} anggota</span>
               </div>
-              {isOwner && group.avatar_url && (
+              {canMgm && group.avatar_url && (
                 <button
                   type="button"
                   onClick={removeGroupPhoto}
@@ -372,7 +380,7 @@ export default function GroupInfoPanel({
               </span>
               <span className="text-[11px] font-medium text-slate-600">Video</span>
             </button>
-            {isOwner && (
+            {canMgm && (
               <button
                 type="button"
                 onClick={() => setMode("add")}
@@ -426,7 +434,7 @@ export default function GroupInfoPanel({
               <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
                 {members.length} Anggota
               </div>
-              {isOwner && (
+              {canMgm && (
                 <button
                   type="button"
                   onClick={() => setMode("add")}

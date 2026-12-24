@@ -1144,7 +1144,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           group={group}
           members={members}
           me={me}
-          isOwner={canManage}
+          isOwner={isOwner}
+          canManage={canManage}
           initialMode={infoInitialMode}
           onClose={() => {
             setShowInfo(false);
