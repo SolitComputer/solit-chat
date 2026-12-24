@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
-import Composer, { ComposerHandle, OutgoingAttachment } from "@/components/Composer";
+import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from "@/components/Composer";
 import MessageBubble from "@/components/MessageBubble";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
@@ -20,6 +20,7 @@ import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { groupTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
+import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
 import { isAdmin as isAdminHelper } from "@/lib/isAdmin";
@@ -34,15 +35,20 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+// Cache antar-buka grup (biar gak skeleton tiap masuk) — level modul.
+// pesan grup sekarang di localStorage (@/lib/msgCache) → tahan walau app ditutup
+const grpDetailCache = new Map<string, { group: GroupDetail; members: GroupMember[]; memberCount: number }>();
+let meUserCache: AuthUser | null = null;
+
 export default function GroupRoom({ groupId }: { groupId: string }) {
   const router = useRouter();
   const isTouch = useIsTouch();
-  const [meUser, setMeUser] = useState<AuthUser | null>(null);
-  const [group, setGroup] = useState<GroupDetail | null>(null);
-  const [members, setMembers] = useState<GroupMember[]>([]);
-  const [memberCount, setMemberCount] = useState(0);
-  const [messages, setMessages] = useState<BubbleMsg[]>([]);
-  const [loading, setLoading] = useState(true);
+   const [meUser, setMeUser] = useState<AuthUser | null>(meUserCache);
+  const [group, setGroup] = useState<GroupDetail | null>(() => grpDetailCache.get(groupId)?.group ?? null);
+  const [members, setMembers] = useState<GroupMember[]>(() => grpDetailCache.get(groupId)?.members ?? []);
+  const [memberCount, setMemberCount] = useState(() => grpDetailCache.get(groupId)?.memberCount ?? 0);
+   const [messages, setMessages] = useState<BubbleMsg[]>(() => getCachedMessages<BubbleMsg>(`group:${groupId}`) ?? []);
+  const [loading, setLoading] = useState(() => getCachedMessages<BubbleMsg>(`group:${groupId}`) === null);
   const [showInfo, setShowInfo] = useState(false);
   const [infoInitialMode, setInfoInitialMode] = useState<"view" | "add">("view");
   const [notMember, setNotMember] = useState(false);
@@ -57,6 +63,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg } | null>(null);
+  // DESKTOP: menu dari right-click / 2-finger tap di area wallpaper chat
+  const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
   const [infoMsg, setInfoMsg] = useState<BubbleMsg | null>(null);
 
@@ -97,9 +105,19 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       if (replyTo) { setReplyTo(null); ev.detail.handled.v = true; return; }
       if (editing) { setEditing(null); ev.detail.handled.v = true; return; }
     }
+    // DESKTOP: Escape = tutup chat kalo nggak ada overlay / search aktif
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (showThemePicker || forwardPayload || infoMsg || ctxMenu || showInfo || searchOpen || selectMode || replyTo || editing) return;
+      router.push("/");
+    }
     window.addEventListener("app:back", onBack);
-    return () => window.removeEventListener("app:back", onBack);
-  }, [forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("app:back", onBack);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -138,6 +156,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       setGroup(d.group);
       setMembers(d.members);
       setNotMember(false);
+      grpDetailCache.set(groupId, {
+        group: d.group,
+        members: d.members,
+        memberCount: grpDetailCache.get(groupId)?.memberCount ?? 0,
+      });
     } else if (r.status === 403 || r.status === 404) {
       setNotMember(true);
     }
@@ -149,6 +172,9 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     if (d.success) {
       setMessages(d.messages);
       setMemberCount(d.member_count ?? 0);
+           setCachedMessages(`group:${groupId}`, d.messages);
+      const _gd = grpDetailCache.get(groupId);
+      if (_gd) _gd.memberCount = d.member_count ?? 0;
     } else if (r.status === 403 || r.status === 404) {
       setNotMember(true);
     }
@@ -182,18 +208,26 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   }, [groupId]);
 
   useEffect(() => {
+    if (meUserCache) {
+      setMeUser(meUserCache);
+      return;
+    }
     fetch("/api/me")
       .then((r) => r.json())
       .then((d) => {
-        if (d.success) setMeUser(d.user);
+        if (d.success) {
+          meUserCache = d.user;
+          setMeUser(d.user);
+        }
       });
   }, []);
 
-  useEffect(() => {
-    setLoading(true);
-    Promise.all([loadDetail(), loadMessages()])
-      .then(() => markRead())
-      .finally(() => setLoading(false));
+   useEffect(() => {
+    // Ada cache → tampil instan (gak skeleton), refresh di belakang. Belum → skeleton.
+    if (getCachedMessages<BubbleMsg>(`group:${groupId}`) === null) setLoading(true);
+    // Skeleton ilang BEGITU pesan masuk (1 round-trip) — gak nunggu detail+markRead.
+    loadMessages().finally(() => setLoading(false));
+    loadDetail().then(() => markRead());
   }, [loadDetail, loadMessages, markRead]);
 
   useEffect(() => {
@@ -211,6 +245,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       deleted: () => loadMessages(),
       pinned: () => loadMessages(),
       voted: () => loadMessages(),
+      reaction: () => loadMessages(),
     });
     return () => release();
   }, [me, groupId, loadDetail, loadMessages, markRead]);
@@ -239,16 +274,29 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     broadcastTopic(userTopic(me), "inbox", { by: me });
   }
 
-  // Pencet chip @mention → buka profil anggota (Info Kontak).
+  // Pencet chip @mention / avatar / nama sender → buka profil anggota (Info Kontak).
   function openMemberProfile(uid: string) {
     const m = members.find((x) => x.user_id === uid);
-    if (!m) return;
-    setProfileUser({
-      id: uid,
-      name: m.name,
-      role: m.user_role,
-      photoUrl: m.profile_photo_url ?? null,
-    });
+    if (m) {
+      setProfileUser({
+        id: uid,
+        name: m.name,
+        role: m.user_role,
+        photoUrl: m.profile_photo_url ?? null,
+      });
+      return;
+    }
+    // Fallback: user sudah keluar grup atau members belum ter-load
+    // Ambil data dari pesan terakhir user ini supaya panel tetap muncul.
+    const msg = messages.find((x) => x.sender_id === uid);
+    if (msg) {
+      setProfileUser({
+        id: uid,
+        name: msg.sender_name ?? "Pengguna",
+        role: "",
+        photoUrl: msg.sender_photo_url ?? null,
+      });
+    }
   }
 
   const messageMap = useMemo(() => {
@@ -336,6 +384,12 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       label: "Bersihkan Obrolan",
       onClick: doClearChat,
     });
+    // DESKTOP: shortcut cepat tutup chat (mobile pake back arrow di kiri)
+    items.push({
+      key: "close",
+      label: "Tutup Chat",
+      onClick: () => router.push("/"),
+    });
     items.push({
       key: "leave",
       label: isGroupOwner && group?.created_by === me ? "Bubarkan Grup" : "Keluar Grup",
@@ -348,7 +402,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   async function send(
     text: string,
     attachment: OutgoingAttachment | null,
-    pollId: string | null
+    pollId: string | null,
+    attachments?: OutgoingAlbumItem[] | null
   ) {
     const body: Record<string, any> = { content: text };
     if (attachment) {
@@ -357,6 +412,16 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       body.attachment_name = attachment.name;
       body.attachment_size = attachment.size;
       if (typeof attachment.duration === "number") body.attachment_duration = attachment.duration;
+    }
+    // BATCH ALBUM: banyak foto → kirim array attachments (1 pesan = album grid).
+    if (attachments && attachments.length > 0) {
+      body.attachments = attachments.map((a) => ({
+        url: a.url,
+        type: a.type,
+        name: a.name,
+        size: a.size,
+        caption: a.caption ?? null,
+      }));
     }
     if (pollId) body.poll_id = pollId;
     if (replyTo) body.reply_to_id = replyTo.id;
@@ -420,6 +485,32 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     setSelectMode(false);
     roomBroadcast("deleted");
     inboxPingAll();
+  }
+
+  // Reaction toggle — POST ke /api/groups/[id]/messages/[msgId]/reactions
+  // Backend handle: klik emoji sama = hapus, emoji beda = ganti, belum ada = tambah.
+  async function doReact(messageId: string, emoji: string) {
+    try {
+      const r = await fetch(
+        `/api/groups/${groupId}/messages/${messageId}/reactions`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ emoji }),
+        }
+      );
+      const d = await r.json();
+      if (!d.success) {
+        alert(d.message || "Gagal memberi reaction");
+        return;
+      }
+      // Reload messages supaya chip reaction langsung muncul/update di bubble
+      await loadMessages();
+      // Broadcast ke anggota lain supaya UI mereka ikut refresh
+      roomBroadcast("reaction");
+    } catch (e) {
+      alert("Gagal memberi reaction: " + String(e));
+    }
   }
 
   async function doPinToggle(m: BubbleMsg) {
@@ -487,6 +578,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         attachment_size: m.attachment_size,
         attachment_duration: m.attachment_duration ?? null,
         poll_id: m.poll_id ?? null,
+        // Forward info (ala Telegram "Forwarded from") — kalau pesan ini
+        // sudah hasil forward, PERTAHANKAN original sender (bukan chain user).
+        is_forwarded: true,
+        forwarded_from_user_id: m.forwarded_from_user_id ?? m.sender_id,
+        forwarded_from_name: m.forwarded_from_name ?? m.sender_name ?? null,
       }));
     setForwardPayload(payloads);
   }
@@ -858,6 +954,14 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
+        onContextMenu={(e) => {
+          // SELALU preventDefault dulu — biar native menu Chrome NGGAK pernah muncul,
+          // apapun posisi klik di dalam area wallpaper (bubble, margin, dll).
+          e.preventDefault();
+          // Kalau klik di bubble pesan, biarin bubble's own handler yang show menu.
+          if ((e.target as HTMLElement).closest('[id^="msg-"]')) return;
+          setWallMenu({ x: e.clientX, y: e.clientY });
+        }}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
         style={wpStyle}
       >
@@ -921,6 +1025,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
                   }}
                   onJumpReply={jumpTo}
                   onOpenMention={openMemberProfile}
+                  onReactMessage={(msgId, emoji) => doReact(msgId, emoji)}
                   onSendReply={(text) => sendReplyTo(m, text)}
                   onPollUpdate={(p) => onPollUpdate(p, m.id)}
                 />
@@ -965,7 +1070,53 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           items={menuItemsFor(ctxMenu.msg)}
           onPick={(a) => onMenuPick(a, ctxMenu.msg)}
           onClose={() => setCtxMenu(null)}
+          onReact={(emoji) => doReact(ctxMenu.msg.id, emoji)}
+          onOpenMoreEmoji={() => {
+            // TODO Phase 3: buka EmojiPicker fullscreen (reuse EmojiPicker existing)
+            alert("Picker emoji lengkap segera hadir");
+          }}
         />
+      )}
+
+      {/* Menu context dari right-click wallpaper chat (ala WA Web) */}
+      {wallMenu && (
+        <>
+          <div className="fixed inset-0 z-[60]" onClick={() => setWallMenu(null)} />
+          <div
+            className="fixed z-[61] bg-white rounded-xl shadow-[var(--sh-md)] ring-1 ring-black/10 overflow-hidden min-w-[200px] py-1 animate-fade-in-up"
+            style={{ top: wallMenu.y, left: wallMenu.x }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                setSelectMode(true);
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <polyline points="9 12 11 14 15 10" />
+              </svg>
+              Pilih Pesan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                router.push("/");
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+              </svg>
+              Tutup Chat
+            </button>
+          </div>
+        </>
       )}
 
       {forwardPayload && (

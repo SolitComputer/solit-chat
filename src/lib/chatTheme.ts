@@ -101,7 +101,13 @@ export function resetTheme(scope: string | null) {
 }
 
 // Style inline buat dipasang di <div className="chat-wallpaper" style={...}>.
+// Preset "default" (Standar) → return empty style agar CSS .chat-wallpaper
+// ambil alih dengan var(--surface-chat) yang SUDAH dark-aware (light: #f0f2f5,
+// dark: #0a0f1a). Preset lain tetap pakai warna-nya — user memilih secara sadar.
 export function presetToStyle(preset: ChatThemePreset): React.CSSProperties {
+  if (preset.id === "default") {
+    return {};
+  }
   if (preset.pattern) {
     return { backgroundColor: preset.bg, backgroundImage: preset.pattern };
   }

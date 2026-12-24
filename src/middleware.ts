@@ -2,7 +2,15 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 // Halaman/route yang boleh diakses tanpa login
-const PUBLIC = ["/login", "/api/auth/login", "/api/auth/logout"];
+// Route cron dibuka dari cek cookie login, TAPI tetap aman: masing-masing route
+// wajib header x-cron-secret === CRON_SECRET (dicek di route-nya sendiri).
+const PUBLIC = [
+  "/login",
+  "/api/auth/login",
+  "/api/auth/logout",
+  "/api/mira/weekly-report",
+  "/api/mira/alerts",
+];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -23,5 +31,7 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:png|jpg|jpeg|gif|svg|webp|ico)).*)",
+  ],
 };

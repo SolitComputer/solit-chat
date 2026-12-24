@@ -204,8 +204,8 @@ function VoicePlayer({ url, duration, tone }: { url: string; duration?: number |
   );
 }
 
-// Video note bulat ala WhatsApp — default diam (paused) + overlay play + badge durasi.
-// Tap → play dgn suara, tap lagi → pause. Pakai signed URL (sama kayak gambar/voice).
+// Pesan kamera (video note) bulat ala WhatsApp — bubble kecil = thumbnail,
+// tap → overlay ZOOM besar yang langsung play + suara + ring progress hijau.
 function VideoNotePlayer({
   url,
   duration,
@@ -213,120 +213,546 @@ function VideoNotePlayer({
   url: string;
   duration?: number | null;
 }) {
-  const [playing, setPlaying] = useState(false);
-  const [cur, setCur] = useState(0);
+  const [big, setBig] = useState(false);
   const [dur, setDur] = useState<number>(duration ?? 0);
-  const [err, setErr] = useState<string | null>(null);
+  const thumbRef = useRef<HTMLVideoElement | null>(null);
+
+  const onThumbLoaded = () => {
+    const v = thumbRef.current;
+    if (v && Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
+  };
+  const total = dur > 0 ? dur : Math.max(1, duration ?? 1);
+
+  return (
+    <>
+      <div className="flex items-center justify-center">
+        <button
+          type="button"
+          onClick={() => setBig(true)}
+          className="relative block overflow-hidden bg-black shadow-[var(--sh-md)]"
+          style={{ width: 200, height: 200, borderRadius: "50%" }}
+          aria-label="Putar pesan kamera"
+        >
+          <video
+            ref={thumbRef}
+            src={url}
+            muted
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={onThumbLoaded}
+            onDurationChange={onThumbLoaded}
+            className="w-full h-full object-cover pointer-events-none"
+          />
+          <span className="absolute inset-0 flex items-center justify-center">
+            <span className="w-14 h-14 rounded-full bg-black/55 flex items-center justify-center">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z" /></svg>
+            </span>
+          </span>
+          <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/55 text-white text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 tabular-nums">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <path d="M17 10.5V7a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h12a1 1 0 001-1v-3.5l4 4v-11l-4 4z" />
+            </svg>
+            {fmtSeconds(total)}
+          </span>
+        </button>
+      </div>
+      {big && <VideoNoteZoom url={url} onClose={() => setBig(false)} />}
+    </>
+  );
+}
+
+// Overlay zoom pesan kamera — portal fullscreen, auto-play + suara, lingkaran
+// besar + ring progress hijau (ala WA). Tap backdrop / X buat tutup.
+function VideoNoteZoom({ url, onClose }: { url: string; onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [cur, setCur] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    setCur(0);
-    setPlaying(false);
-    setErr(null);
-    try {
-      v.pause();
-      v.currentTime = 0;
-      v.load();
-    } catch {
-      /* noop */
-    }
-  }, [url]);
+    videoRef.current?.play().catch(() => { /* autoplay bisa ditolak — tap buat play */ });
+  }, []);
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape") onClose(); }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
-  function togglePlay(e: React.MouseEvent) {
-    e.stopPropagation();
-    const v = videoRef.current;
-    if (!v) return;
-    if (v.paused) {
-      v.play().then(() => setPlaying(true)).catch((e2: any) => {
-        setErr(e2?.message || "Gagal memutar video");
-        setPlaying(false);
-      });
-    } else {
-      v.pause();
-      setPlaying(false);
+  if (typeof document === "undefined") return null;
+
+  const SIZE = 300;
+  const R = SIZE / 2 - 6;
+  const CIRC = 2 * Math.PI * R;
+  const total = dur > 0 ? dur : 1;
+  const progress = Math.min(1, cur / total);
+
+  const node = (
+    <div className="fixed inset-0 z-[9999] bg-black/92 flex items-center justify-center" onClick={onClose}>
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+        aria-label="Tutup"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div className="relative" style={{ width: SIZE, height: SIZE }} onClick={(e) => e.stopPropagation()}>
+        <div className="absolute inset-[6px] rounded-full overflow-hidden bg-black">
+          <video
+            ref={videoRef}
+            src={url}
+            playsInline
+            autoPlay
+            onTimeUpdate={() => { const v = videoRef.current; if (v) setCur(v.currentTime); }}
+            onLoadedMetadata={() => { const v = videoRef.current; if (v && Number.isFinite(v.duration)) setDur(v.duration); }}
+            onEnded={onClose}
+            onError={() => setErr("Format video tidak didukung device")}
+            onClick={(e) => { e.stopPropagation(); const v = videoRef.current; if (!v) return; if (v.paused) v.play().catch(() => {}); else v.pause(); }}
+            className="w-full h-full object-cover"
+          />
+          {err && <div className="absolute inset-0 flex items-center justify-center text-center px-6 text-sm text-white/80">{err}</div>}
+        </div>
+        <svg className="absolute inset-0" width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} style={{ transform: "rotate(-90deg)" }} aria-hidden>
+          <circle cx={SIZE / 2} cy={SIZE / 2} r={R} fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth={5} />
+          <circle cx={SIZE / 2} cy={SIZE / 2} r={R} fill="none" stroke="#22c55e" strokeWidth={5} strokeLinecap="round" strokeDasharray={CIRC} strokeDashoffset={CIRC * (1 - progress)} style={{ transition: "stroke-dashoffset 150ms linear" }} />
+        </svg>
+      </div>
+    </div>
+  );
+
+  return createPortal(node, document.body);
+}
+
+// Gambar chat: reserve ruang + fade-in + lazy/async decode biar scroll gak
+// nyendat pas lewat foto & bubble gak "loncat" pas foto baru kelar dimuat.
+// Rasio tiap foto di-cache per-URL (level modul) — sekali kebaca, buka chat
+// lagi ruangnya langsung pas tanpa loncat.
+const imgRatioCache = new Map<string, number>(); // url → width/height
+
+function ChatImage({
+  url,
+  name,
+  onOpen,
+}: {
+  url: string;
+  name?: string | null;
+  onOpen: () => void;
+}) {
+  const [ratio, setRatio] = useState<number | null>(() => imgRatioCache.get(url) ?? null);
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10 bg-[color:var(--surface-sunken)]"
+      style={
+        ratio
+          ? {
+              aspectRatio: String(ratio),
+              // width 100% = foto fill bubble → bubble auto-shrink ngepasin foto (ala WA).
+              // minWidth: portrait biar nggak kesempitan. maxWidth/Height: cap biar
+              // landscape nggak kelebaran & portrait nggak ketinggian di desktop.
+              width: "100%",
+              minWidth: "14rem",
+              maxWidth: "26rem",
+              maxHeight: "24rem",
+            }
+          : undefined
+      }
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={name ?? ""}
+        loading="lazy"
+        decoding="async"
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const r = img.naturalWidth / img.naturalHeight;
+            imgRatioCache.set(url, r);
+            if (ratio === null) setRatio(r);
+          }
+          setLoaded(true);
+        }}
+        className={
+          ratio
+            ? "w-full h-full object-cover block transition-opacity duration-200"
+            : "max-h-72 w-auto max-w-full object-cover block transition-opacity duration-200"
+        }
+        style={{ opacity: loaded ? 1 : 0 }}
+      />
+    </button>
+  );
+}
+
+// Item album yang udah di-sign (dari msg.attachments_signed).
+type AlbumGridItem = {
+  url?: string | null;
+  type?: string | null;
+  name?: string | null;
+  caption?: string | null;
+};
+
+// BATCH ALBUM: 1 sel thumbnail di grid — punya state loading (shimmer) &
+// gagal-muat, biar nggak pernah kotak putih polos lagi.
+function AlbumThumb({ url, name, isVideo }: { url?: string | null; name?: string | null; isVideo: boolean }) {
+  const [loaded, setLoaded] = useState(false);
+  const [err, setErr] = useState(false);
+  const hasUrl = !!url;
+
+  // DIAGNOSA: url kosong = server balikin attachments_signed[].url null
+  // (signing meleset). Penanda beda (kuning) dari "Gagal muat" (url ada tapi 404).
+  if (!hasUrl) {
+    return (
+      <span className="absolute inset-0 bg-amber-50 flex flex-col items-center justify-center gap-1 text-amber-600">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <line x1="3" y1="3" x2="21" y2="21" />
+        </svg>
+        <span className="text-[10px] font-medium">URL kosong</span>
+      </span>
+    );
+  }
+
+  return (
+    <>
+      {/* Lagi loading → shimmer + ikon foto */}
+      {!loaded && !err && (
+        <span className="absolute inset-0 animate-pulse bg-slate-200 flex items-center justify-center">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="text-slate-400">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="M21 15l-5-5L5 21" />
+          </svg>
+        </span>
+      )}
+      {/* Gagal muat (url ada tapi error) */}
+      {hasUrl && err && (
+        <span className="absolute inset-0 bg-slate-100 flex flex-col items-center justify-center gap-1 text-slate-400">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M21 15l-5-5L5 21" />
+            <line x1="3" y1="3" x2="21" y2="21" />
+          </svg>
+          <span className="text-[10px]">Gagal muat</span>
+        </span>
+      )}
+      {/* Media asli — fade-in pas kelar */}
+      {hasUrl && !err && (
+        isVideo ? (
+          <video
+            src={url!}
+            muted
+            preload="metadata"
+            onLoadedData={() => setLoaded(true)}
+            onError={() => setErr(true)}
+            className={`w-full h-full object-cover transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={url!}
+            alt={name ?? ""}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLoaded(true)}
+            onError={() => setErr(true)}
+            className={`w-full h-full object-cover transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+        )
+      )}
+      {/* Badge play buat video */}
+      {isVideo && hasUrl && !err && (
+        <span className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z" /></svg>
+        </span>
+      )}
+    </>
+  );
+}
+
+// BATCH ALBUM: viewer foto album fullscreen yang BISA DI-SWIPE kiri/kanan
+// (ala WhatsApp). Semua foto di-render dalam 1 track horizontal; geser jari →
+// ikut gerak + snap ke foto berikut/sebelumnya. Panah = buat desktop.
+function AlbumLightbox({
+  items,
+  startIndex,
+  senderName,
+  sentAt,
+  onSendReply,
+  onClose,
+}: {
+  items: AlbumGridItem[];
+  startIndex: number;
+  senderName?: string | null;
+  sentAt?: string | null;
+  onSendReply?: (text: string) => void | Promise<void>;
+  onClose: () => void;
+}) {
+  const [idx, setIdx] = useState(startIndex);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const startTRef = useRef(0);
+  const lockRef = useRef<null | "x" | "y">(null);
+  const widthRef = useRef(1);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  const count = items.length;
+  const current = items[idx];
+
+  // Esc + panah keyboard (desktop).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft") setIdx((i) => Math.max(0, i - 1));
+      else if (e.key === "ArrowRight") setIdx((i) => Math.min(count - 1, i + 1));
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, count]);
+
+  // Tombol back Android → tutup viewer.
+  useEffect(() => {
+    function onBack(e: Event) {
+      const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      onClose();
+      ev.detail.handled.v = true;
+    }
+    window.addEventListener("app:back", onBack as EventListener);
+    return () => window.removeEventListener("app:back", onBack as EventListener);
+  }, [onClose]);
+
+  function onTouchStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    startXRef.current = t.clientX;
+    startYRef.current = t.clientY;
+    startTRef.current = Date.now();
+    lockRef.current = null;
+    widthRef.current = boxRef.current?.clientWidth || window.innerWidth || 1;
+    setDragging(true);
+  }
+  function onTouchMove(e: React.TouchEvent) {
+    const t = e.touches[0];
+    const dx = t.clientX - startXRef.current;
+    const dy = t.clientY - startYRef.current;
+    if (lockRef.current === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      lockRef.current = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    }
+    if (lockRef.current !== "x") return;
+    // Rubber-band di ujung (foto pertama/terakhir).
+    let d = dx;
+    if ((idx === 0 && d > 0) || (idx === count - 1 && d < 0)) d = d * 0.35;
+    setDragX(d);
+  }
+  function onTouchEnd() {
+    const w = widthRef.current || 1;
+    const dt = Date.now() - startTRef.current;
+    const velocity = dragX / Math.max(1, dt); // px/ms
+    const threshold = w * 0.2;
+    let next = idx;
+    if (lockRef.current === "x") {
+      if ((dragX < -threshold || velocity < -0.4) && idx < count - 1) next = idx + 1;
+      else if ((dragX > threshold || velocity > 0.4) && idx > 0) next = idx - 1;
+    }
+    setIdx(next);
+    setDragX(0);
+    setDragging(false);
+    lockRef.current = null;
+  }
+
+  async function handleSendReply() {
+    const txt = replyText.trim();
+    if (!txt || !onSendReply) return;
+    setSendingReply(true);
+    try {
+      await onSendReply(txt);
+      setReplyText("");
+    } catch {
+      /* noop — teks dibiarin biar bisa coba lagi */
+    } finally {
+      setSendingReply(false);
     }
   }
 
-  const onTime = () => {
-    const v = videoRef.current;
-    if (v) setCur(v.currentTime);
-  };
-  const onLoaded = () => {
-    const v = videoRef.current;
-    if (v && Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
-  };
-  const onEnd = () => {
-    setPlaying(false);
-    setCur(0);
-    const v = videoRef.current;
-    if (v) {
-      try {
-        v.currentTime = 0;
-      } catch {
-        /* noop */
-      }
-    }
-  };
-  const onError = () => {
-    const v = videoRef.current;
-    const code = v?.error?.code;
-    setErr(code === 4 ? "Format video tidak didukung device" : "Gagal memutar video");
-    setPlaying(false);
-  };
+  function downloadCurrent() {
+    const src = current?.url;
+    if (!src) return;
+    const filename = current?.name || "foto";
+    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename)}`;
+    const a = document.createElement("a");
+    a.href = proxyUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
 
-  const total = dur > 0 ? dur : Math.max(1, duration ?? 1);
-  const remaining = Math.max(0, total - cur);
+  if (typeof document === "undefined") return null;
+
+  const node = (
+    <div className="fixed inset-0 z-[9999] bg-black flex flex-col" onClick={onClose}>
+      {/* Top bar */}
+      <div className="flex items-center gap-1 px-2 py-2 text-white bg-black/30" onClick={(e) => e.stopPropagation()}>
+        <button type="button" onClick={onClose} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0" aria-label="Kembali" title="Kembali">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></svg>
+        </button>
+        <div className="flex-1 min-w-0 leading-tight">
+          <div className="text-sm font-semibold truncate">{senderName || "Foto"}</div>
+          <div className="text-[11px] text-white/70 truncate">
+            {idx + 1} dari {count}{fmtWhen(sentAt) ? ` · ${fmtWhen(sentAt)}` : ""}
+          </div>
+        </div>
+        <button type="button" onClick={downloadCurrent} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0" aria-label="Download" title="Download">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+        </button>
+      </div>
+
+      {/* Track foto — swipe kiri/kanan */}
+      <div
+        ref={boxRef}
+        className="flex-1 overflow-hidden relative"
+        style={{ touchAction: "pan-y" }}
+        onClick={(e) => e.stopPropagation()}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+      >
+        <div
+          className="flex h-full"
+          style={{
+            width: `${count * 100}%`,
+            transform: `translateX(calc(${(-idx * 100) / count}% + ${dragX}px))`,
+            transition: dragging ? "none" : "transform 260ms cubic-bezier(0.22,0.61,0.36,1)",
+          }}
+        >
+          {items.map((it, i) => {
+            const url = it.url ?? "";
+            const isVideo = it.type === "video";
+            return (
+              <div key={`${url}-${i}`} className="h-full flex items-center justify-center" style={{ width: `${100 / count}%` }}>
+                {isVideo ? (
+                  <video src={url} controls playsInline className="max-h-full max-w-full object-contain" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={url} alt={it.name ?? ""} decoding="async" draggable={false} className="max-h-full max-w-full object-contain select-none" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Panah (desktop) */}
+        {idx > 0 && (
+          <button type="button" onClick={(e) => { e.stopPropagation(); setIdx((i) => Math.max(0, i - 1)); }}
+            className="hidden md:flex absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center" aria-label="Sebelumnya">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+          </button>
+        )}
+        {idx < count - 1 && (
+          <button type="button" onClick={(e) => { e.stopPropagation(); setIdx((i) => Math.min(count - 1, i + 1)); }}
+            className="hidden md:flex absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center" aria-label="Berikutnya">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+          </button>
+        )}
+      </div>
+
+      {/* Caption foto aktif */}
+      {current?.caption && current.caption.trim() && (
+        <div className="px-4 py-3 text-white text-sm bg-black/40 whitespace-pre-wrap break-words max-h-32 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+          {current.caption}
+        </div>
+      )}
+
+      {/* Dot indikator */}
+      {count > 1 && (
+        <div className="flex items-center justify-center gap-1.5 py-2 bg-black/20" onClick={(e) => e.stopPropagation()}>
+          {items.map((_, i) => (
+            <span key={i} className={`h-1.5 rounded-full transition-all ${i === idx ? "w-4 bg-white" : "w-1.5 bg-white/40"}`} />
+          ))}
+        </div>
+      )}
+
+      {/* Bar balas */}
+      {onSendReply && (
+        <div className="px-3 py-2 bg-black/40" style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }} onClick={(e) => e.stopPropagation()}>
+          <form onSubmit={(e) => { e.preventDefault(); handleSendReply(); }} className="flex items-center gap-2">
+            <input value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Balas" className="flex-1 min-w-0 bg-white/15 text-white placeholder-white/50 rounded-full px-4 py-2.5 text-sm outline-none focus:bg-white/20" />
+            <button type="submit" disabled={!replyText.trim() || sendingReply} className="w-10 h-10 shrink-0 rounded-full bg-[#0891b2] text-white flex items-center justify-center disabled:opacity-40" aria-label="Kirim balasan" title="Kirim">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+
+  return createPortal(node, document.body);
+}
+
+// BATCH ALBUM: grid foto ala WhatsApp (banyak foto dalam 1 pesan).
+// Tap foto mana pun → buka AlbumLightbox (bisa di-swipe antar foto).
+export function AlbumGrid({
+  items,
+  senderName,
+  sentAt,
+  onSendReply,
+}: {
+  items: AlbumGridItem[];
+  senderName?: string | null;
+  sentAt?: string | null;
+  onSendReply?: (text: string) => void | Promise<void>;
+}) {
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+
+  const shown = items.slice(0, 4);
+  const extra = items.length - shown.length;
+  const n = shown.length;
 
   return (
-    <div className="flex items-center justify-center">
-      <button
-        type="button"
-        onClick={togglePlay}
-        className="relative block overflow-hidden bg-black shadow-[var(--sh-md)]"
-        style={{
-          width: 200,
-          height: 200,
-          borderRadius: "50%",
-        }}
-        aria-label={playing ? "Jeda video" : "Putar video"}
+    <>
+      <div
+        className={`grid ${n === 1 ? "grid-cols-1" : "grid-cols-2"} gap-0.5 -mx-1 -mt-1 mb-1 rounded-lg overflow-hidden ring-1 ring-black/10 bg-[color:var(--surface-sunken)]`}
+        style={{ width: "100%", minWidth: "14rem", maxWidth: "20rem" }}
       >
-        <video
-          ref={videoRef}
-          src={url}
-          playsInline
-          preload="metadata"
-          onTimeUpdate={onTime}
-          onLoadedMetadata={onLoaded}
-          onDurationChange={onLoaded}
-          onEnded={onEnd}
-          onError={onError}
-          className="w-full h-full object-cover"
+              {shown.map((it, i) => {
+          const wide = n === 3 && i === 0; // 3 foto → foto pertama lebar penuh
+          const last = i === shown.length - 1;
+          return (
+            <button
+              key={`${it.url ?? ""}-${i}`}
+              type="button"
+              onClick={() => setOpenIdx(i)}
+              className={`relative block overflow-hidden bg-black/5 ${wide ? "col-span-2 aspect-[2/1]" : "aspect-square"}`}
+            >
+              <AlbumThumb url={it.url} name={it.name} isVideo={it.type === "video"} />
+              {last && extra > 0 && (
+                <span className="absolute inset-0 bg-black/55 text-white flex items-center justify-center text-2xl font-semibold pointer-events-none z-10">
+                  +{extra}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {openIdx !== null && (
+        <AlbumLightbox
+          items={items}
+          startIndex={openIdx}
+          senderName={senderName}
+          sentAt={sentAt}
+          onSendReply={onSendReply}
+          onClose={() => setOpenIdx(null)}
         />
-        {!playing && !err && (
-          <span className="absolute inset-0 flex items-center justify-center">
-            <span className="w-14 h-14 rounded-full bg-black/55 flex items-center justify-center">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="white">
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            </span>
-          </span>
-        )}
-        {/* Badge durasi — ikon mini kamera + mm:ss. Saat play → sisa waktu. */}
-        <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/55 text-white text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 tabular-nums">
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-            <path d="M17 10.5V7a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h12a1 1 0 001-1v-3.5l4 4v-11l-4 4z" />
-          </svg>
-          {fmtSeconds(playing ? remaining : total)}
-        </span>
-        {err && (
-          <span className="absolute inset-x-0 bottom-2 text-center text-[10px] text-red-200 px-2">
-            {err}
-          </span>
-        )}
-      </button>
-    </div>
+      )}
+    </>
   );
 }
 
@@ -362,21 +788,18 @@ export default function AttachmentView({
     }
   }
 
-  async function downloadImage(src: string, filename: string) {
-    try {
-      const res = await fetch(src);
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = filename || "image";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(objUrl);
-    } catch {
-      window.open(src, "_blank"); // fallback kalau fetch/CORS gagal
-    }
+  function downloadImage(src: string, filename: string) {
+    // Pakai backend proxy /api/download → Content-Disposition: attachment
+    // bikin browser pasti DOWNLOAD (bukan preview di tab baru). Same-origin
+    // juga, jadi `download` attribute HTML dihormati browser.
+    // Lihat src/app/api/download/route.ts.
+    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename || "image")}`;
+    const a = document.createElement("a");
+    a.href = proxyUrl;
+    a.download = filename || "image";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   if (type === "voice") {
@@ -390,18 +813,7 @@ export default function AttachmentView({
   if (isImageLike(type, name)) {
     return (
       <>
-        <button
-          type="button"
-          onClick={() => setBig(true)}
-          className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={url}
-            alt={name ?? ""}
-            className="max-h-72 w-auto max-w-full object-cover block bg-slate-100"
-          />
-        </button>
+        <ChatImage url={url} name={name} onOpen={() => setBig(true)} />
         {big && (
           <Lightbox
             url={url}
@@ -434,10 +846,7 @@ export default function AttachmentView({
   const cardBg = tone === "out" ? "bg-white/70" : "bg-slate-100";
   return (
     <a
-      href={url}
-      download={name ?? undefined}
-      target="_blank"
-      rel="noreferrer"
+      href={`/api/download?url=${encodeURIComponent(url)}&name=${encodeURIComponent(name ?? "file")}`}
       className={`flex items-center gap-2 ${cardBg} rounded-lg px-2 py-2 hover:opacity-90`}
     >
       <div className="w-9 h-9 rounded bg-white flex items-center justify-center text-slate-500 shrink-0">
@@ -471,6 +880,8 @@ export function Lightbox({
   onForward,
   onClose,
   onDownload,
+  onPrev,
+  onNext,
 }: {
   url: string;
   name?: string | null;
@@ -485,15 +896,19 @@ export function Lightbox({
   onForward?: () => void;
   onClose: () => void;
   onDownload?: () => void;
+  onPrev?: () => void; // album: ke foto sebelumnya
+  onNext?: () => void; // album: ke foto berikutnya
 }) {
   // Tutup pakai tombol back Android / Esc.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft") onPrev?.();
+      else if (e.key === "ArrowRight") onNext?.();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onPrev, onNext]);
 
   if (typeof document === "undefined") return null;
 
@@ -568,10 +983,33 @@ export function Lightbox({
         <img
           src={url}
           alt={name ?? ""}
+          decoding="async"
           className="max-h-full max-w-full object-contain"
           onClick={(e) => e.stopPropagation()}
         />
       </div>
+
+      {/* Album: panah navigasi antar foto */}
+      {onPrev && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onPrev(); }}
+          className="absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+          aria-label="Foto sebelumnya"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+        </button>
+      )}
+      {onNext && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onNext(); }}
+          className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+          aria-label="Foto berikutnya"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+        </button>
+      )}
 
       {/* Caption (lihat keterangan foto) */}
       {caption && caption.trim() && (

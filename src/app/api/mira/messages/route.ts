@@ -9,7 +9,16 @@ import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { getSchemaSummary, runReadOnlyQuery } from "@/lib/mira/db-readonly";
 import { buildAttachmentBlocks, detectKind, type MiraAttachment } from "@/lib/mira/attachments";
-import { decidePengajuan, type DecideInput } from "@/lib/mira/decide";
+import { decidePengajuan, needKlarifikasi, type DecideInput } from "@/lib/mira/decide";
+import { validateChartSpec, type MiraChartSpec } from "@/lib/mira/chart";
+import {
+  getIngatan,
+  ingatanUntukKonteks,
+  handleCatatIngatan,
+  handleHapusIngatan,
+  tempelFooterIngatan,
+  type IngatanState,
+} from "@/lib/mira/memory";
 import { readBuktiFromImage } from "@/lib/mira/vision";
 import {
   weekRangeWIB,
@@ -32,7 +41,6 @@ import {
   looksLikeApprovalAction,
   looksLikeApprovalActionLoose,
   resolveTargetDecision,
-  extractApprovalHints,
   type ResolveResult,
 } from "@/lib/mira/approval";
 
@@ -248,6 +256,17 @@ function looksLikeTerserah(text: string): boolean {
   return false;
 }
 
+// Penanda kasar pesan berbau TITIP. BUKAN pemutus — cuma pagar supaya detektor
+// pengajuan & jalur "batal" tidak menelan pesan titip, biar pesannya sampai ke
+// OTAK (chat biasa). Yang memahami & menyiapkan titip: alat siapkan_titip.
+// Rem perintah keuangan: RE_FINANCIAL_CMD (backstop di handleSiapkanTitip).
+function looksLikeTitipPesan(text: string): boolean {
+  const t = text.toLowerCase();
+  return /\b(titip\s*pesan|titipin|titipkan|kabarin|kabari|bilangin|bilang\s+(ke|sama)|sampaikan|sampein|sampaiin|infoin|info\s+ke|beri\s*tahu|beritahu|kasih\s*tau|kasih\s*tahu|pesenin|pesankan|teruskan\s+ke|tolong\s+bilang|balas(in|kan)?\s+ke|bales(in)?\s+ke)\b/i.test(t);
+}
+const RE_FINANCIAL_CMD =
+  /\b(cairkan|cairin|dicairkan|transfer(kan)?|keluarkan\s+(uang|dana)|setujui\s+pengajuan|approve\s+pengajuan|acc\s+pengajuan)\b/i;
+
 // ADMIN approval regex (deterministik, BUKAN AI).
 // ID keputusan = UUID. Regex WAJIB cocok format UUID, supaya teks natural
 // seperti "tolak permintaan 1jt dari moreno" TIDAK salah dibaca jadi
@@ -257,6 +276,20 @@ const UUID_PAT =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const RE_SETUJU = new RegExp(`^SETUJU\\s+(${UUID_PAT})\\s*$`, "i");
 const RE_TOLAK = new RegExp(`^TOLAK\\s+(${UUID_PAT})(?:\\s+(.+))?\\s*$`, "i");
+const RE_UUID_ONLY = new RegExp(`^${UUID_PAT}$`, "i");
+
+// Jawaban SINGKAT yang jelas mengiyakan kartu approval ("acc", "oke setujui",
+// "tolak aja"). Kalimat lain TIDAK dianggap jawaban → diteruskan ke otak.
+function looksLikeApprovalYes(text: string, action: "approve" | "reject"): boolean {
+  const t = text.trim().toLowerCase();
+  if (t.length === 0 || t.length > 40) return false;
+  const kata =
+    action === "approve" ? "(acc|setuju(i|in)?|approve|gas|lanjut)" : "(tolak|tolakin|reject|gas|lanjut)";
+  return new RegExp(`^((ok(e|ey)?|ya|iya|yaudah|sip)[\\s,]+)?${kata}\\b(\\s+(aja|saja|deh|dong))?[\\s.!,]*$`).test(t);
+}
+// Alasan penolakan harus ditandai ("alasan: ...", "karena ...") atau dikirim
+// sebagai balasan (reply) ke kartu — supaya pesan lain tidak jadi alasan tolak.
+const RE_AWALAN_ALASAN = /^(alasan(nya)?|karena|krn|soalnya|sebab)\s*[:\-]?\s*/i;
 
 async function insertMsg(
   userId: string,
@@ -309,6 +342,37 @@ type PendingBatchData = {
   items: Array<{ nominal: number; kategori: string; keperluan: string }>;
   stage: "confirm" | "method";
 };
+
+// State NANYA-BALIK (clarify-before-decide). Mira nanya 1 fakta ke pemohon
+// SEBELUM memutuskan. Berlaku buat tunggal (1 item) & borongan (banyak item);
+// item diproses satu-satu. Selama masih tanya-jawab, BELUM ada yang masuk POS.
+const KLAR_CAP = 3; // maks pertanyaan per item; mentok → item itu diputuskan apa adanya
+type KlarItem = {
+  nominal: number;
+  kategori: string;
+  keperluan: string;
+  method: "CASH" | "SALDO";
+  bukti_foto_path: string | null;
+  ada_bukti: boolean;
+  qa: Array<{ tanya: string; jawab: string }>;
+  pendingQ?: string; // pertanyaan yang lagi nunggu dijawab utk item ini
+  settled: boolean; // true = siap diputuskan (cukup info / mentok cap)
+};
+type PendingKlarifikasiData = {
+  items: KlarItem[];
+  idx: number; // item yang lagi ditanyakan
+  prefixText?: string; // teks pembuka (mis. dari rekonsiliasi) utk hasil akhir (tunggal)
+};
+
+// State TITIP PESAN — Mira meneruskan pesan user ke rekan (yang pakai Mira).
+// Dikirim ATAS NAMA Mira, jelas titipan; nunggu konfirmasi "ya"/"batal".
+// Bisa banyak penerima sekaligus (nama orang dan/atau grup role).
+type TitipRecipient = { id: string; name: string };
+type PendingTitipData = {
+  recipients: TitipRecipient[];
+  pesan: string;
+};
+const MAX_TITIP_PENERIMA = 20;
 
 async function getPendingPengajuan(
   userId: string
@@ -386,6 +450,56 @@ async function getPendingBatch(
   return null;
 }
 
+// Ambil pending KLARIFIKASI (nanya-balik) terakhir milik user.
+async function getPendingKlarifikasi(
+  userId: string
+): Promise<{ msgId: string; data: PendingKlarifikasiData } | null> {
+  const { data } = await supabaseAdmin
+    .from("ai_cfo_messages")
+    .select(SELECT_MSG)
+    .eq("user_id", userId)
+    .eq("role", "assistant")
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (!Array.isArray(data)) return null;
+  for (const r of data as any[]) {
+    const p = r?.metadata?.pending_klarifikasi;
+    if (p && typeof p === "object" && Array.isArray(p.items) && p.items.length > 0) {
+      return { msgId: String(r.id), data: p as PendingKlarifikasiData };
+    }
+  }
+  return null;
+}
+
+// Ambil pending TITIP PESAN terakhir milik user.
+async function getPendingTitip(
+  userId: string
+): Promise<{ msgId: string; data: PendingTitipData } | null> {
+  const { data } = await supabaseAdmin
+    .from("ai_cfo_messages")
+    .select(SELECT_MSG)
+    .eq("user_id", userId)
+    .eq("role", "assistant")
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (!Array.isArray(data)) return null;
+  for (const r of data as any[]) {
+    const p = r?.metadata?.pending_titip;
+    if (p && typeof p === "object" && typeof p.pesan === "string") {
+      // Format baru: recipients[]. Format lama (1 penerima): recipientId/recipientName.
+      const recipients: TitipRecipient[] = Array.isArray(p.recipients)
+        ? p.recipients.filter((x: any) => x && typeof x.id === "string")
+        : typeof p.recipientId === "string"
+        ? [{ id: p.recipientId, name: String(p.recipientName ?? "penerima") }]
+        : [];
+      if (recipients.length > 0) {
+        return { msgId: String(r.id), data: { recipients, pesan: p.pesan } };
+      }
+    }
+  }
+  return null;
+}
+
 async function getUserIdsByRole(role: string): Promise<string[]> {
   const needle = role.toUpperCase();
   const { data } = await supabaseAdmin
@@ -400,12 +514,14 @@ async function getUserIdsByRole(role: string): Promise<string[]> {
   return ids;
 }
 
+// Return true HANYA kalau pesan benar-benar tersimpan di thread penerima.
+// Ini SINYAL OUTPUT — pemanggil wajib pakai hasil ini sebelum bilang "terkirim".
 async function sendMiraMessageTo(
   recipientUserId: string,
   content: string,
   metadata?: Record<string, any>
-): Promise<void> {
-  await supabaseAdmin
+): Promise<boolean> {
+  const { error } = await supabaseAdmin
     .from("ai_cfo_messages")
     .insert({
       user_id: recipientUserId,
@@ -413,8 +529,12 @@ async function sendMiraMessageTo(
       content,
       metadata: metadata ?? null,
     });
+  if (error) {
+    console.error("[mira] gagal kirim pesan ke", recipientUserId, error);
+    return false;
+  }
+  return true;
 }
-
 // ---------- GET ----------
 export const GET = withAuth(async (req, _ctx, user) => {
   if (!canUseMira(user)) {
@@ -422,15 +542,24 @@ export const GET = withAuth(async (req, _ctx, user) => {
   }
   const { searchParams } = new URL(req.url);
   const limit = Math.min(parseInt(searchParams.get("limit") ?? "100"), 300);
-  const { data, error } = await supabaseAdmin
+  // Pagination "muat pesan lebih lama": kalau ada ?before=<ISO>, ambil pesan
+  // yang LEBIH LAMA dari waktu itu (buat scroll-ke-atas). Tanpa before =
+  // ambil batch TERBARU (behaviour lama, nggak berubah).
+  const beforeRaw = searchParams.get("before");
+  const before =
+    beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
+  let q = supabaseAdmin
     .from("ai_cfo_messages")
     .select(SELECT_MSG)
     .eq("user_id", user.id)
-    .order("created_at", { ascending: false }) // ambil yang TERBARU dulu
-    .limit(limit);
+    .order("created_at", { ascending: false }); // ambil yang TERBARU dulu
+  if (before) q = q.lt("created_at", before);
+  const { data, error } = await q.limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
+  // Masih ada pesan lebih lama? kalau batch ini penuh (== limit), anggap ada.
+  const hasMore = (data?.length ?? 0) === limit;
   // Balik ke urutan kronologis (lama → baru) buat ditampilkan. Sebelumnya
   // ascending+limit malah ngambil 100 pesan TERLAMA, jadi pesan baru (ke-101+)
   // kepotong & "hilang" dari chat.
@@ -463,7 +592,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
       m.metadata = { ...meta };
     }
   }
-  return NextResponse.json({ success: true, messages: msgs });
+  return NextResponse.json({ success: true, messages: msgs, has_more: hasMore });
 });
 
 // ---------- POST ----------
@@ -649,28 +778,29 @@ export const POST = withAuth(async (req, _ctx, user) => {
       const reply = await insertMsg(user.id, "assistant", "Oke, dibatalkan. Pengajuan tidak diubah.");
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    // Untuk approve: "ya" → eksekusi. Untuk reject: "ya" → tanpa alasan, teks lain → alasan.
+    // Eksekusi HANYA kalau jawabannya jelas. Kalimat lain → TIDAK dieksekusi,
+    // diteruskan ke OTAK (chat biasa) dan kartu tetap menunggu. Jadi tidak ada
+    // pengajuan yang ke-ACC/ditolak oleh pesan yang maksudnya lain.
     let shouldExecute = false;
     let reason = "";
-    if (pa.action === "approve") {
-      if (looksLikeConfirmYes(raw)) {
+    if (looksLikeConfirmYes(raw) || looksLikeApprovalYes(raw, pa.action)) {
+      shouldExecute = true;
+    } else if (pa.action === "reject") {
+      const balasKeKartu = replyToOriginalMeta?.pending_approval?.decisionId === pa.decisionId;
+      if (RE_AWALAN_ALASAN.test(raw.trim())) {
         shouldExecute = true;
-      }
-      // Teks lain selain batal → anggap juga konfirmasi (admin mungkin bilang "oke setuju")
-      if (!shouldExecute && !looksLikeConfirmNo(raw) && !looksLikeCancel(raw)) {
-        shouldExecute = true;
-      }
-    } else {
-      // reject: "ya" → tanpa alasan, teks bebas non-batal → alasan
-      if (looksLikeConfirmYes(raw)) {
-        shouldExecute = true;
-        reason = "";
-      } else {
+        reason = raw.trim().replace(RE_AWALAN_ALASAN, "").trim() || raw.trim();
+      } else if (balasKeKartu) {
         shouldExecute = true;
         reason = raw.trim();
       }
     }
-    if (shouldExecute) {
+    // GUARD: kalau admin malah BERTANYA (bukan menjawab konfirmasi) — mis.
+    // "kas kita berapa?", "udah ditolak kah?" — JANGAN telan pesannya jadi
+    // "ya"/alasan penolakan. Lewati eksekusi → biarkan jatuh ke chat biasa.
+    // Konfirmasi tetap pending, jadi "ya"/alasan di turn berikutnya tetap jalan.
+    const sepertiPertanyaan = looksLikeStatusOrQuestion(raw) || looksLikePengajuanQuery(raw);
+    if (shouldExecute && !sepertiPertanyaan) {
       await clearPendingApproval(pendingApproval.msgId);
       const result = await executeDecisionAction({
         decisionId: pa.decisionId,
@@ -683,105 +813,80 @@ export const POST = withAuth(async (req, _ctx, user) => {
     }
   }
 
-  // ---------- (C.3) NATURAL APPROVAL DETECTION (approver only) ----------
-  const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
-  // Guard looksLikeStatusOrQuestion: pertanyaan status ("udah ditolak kah?")
-  // mengandung kata "tolak" tapi BUKAN perintah — jangan masuk jalur approval.
-  if (!image && isApprover && !looksLikeStatusOrQuestion(raw)) {
-    // Kalau user reply ke pesan yang punya decision_id → deteksi niat
-    // approval bahkan tanpa kata "pengajuan" / nominal di teks user, karena
-    // konteks sudah jelas dari pesan yang di-reply.
-    const replyDecisionId: string | null =
-      replyToOriginalMeta?.decision_id ?? replyToOriginalMeta?.pending_approval?.decisionId ?? null;
-    const approvalIntent = looksLikeApprovalAction(raw)
-      // Kalau user reply ke pesan ber-decision_id & teksnya mengandung
-      // kata tolak/setuju/acc (tanpa perlu referensi pengajuan eksplisit),
-      // tetap tangkap sebagai approval intent.
-      ?? (replyDecisionId ? looksLikeApprovalActionLoose(raw) : null);
-    if (approvalIntent) {
-      // Shortcut: reply ke pesan yang punya decision_id → resolve langsung.
-      let resolved: ResolveResult | null = null;
-      let hints: Awaited<ReturnType<typeof extractApprovalHints>> | null = null;
-      if (replyDecisionId) {
-        resolved = await resolveTargetDecision(replyDecisionId, null);
-      }
-      if (!resolved || resolved.found !== "one") {
-        // Suapin teks quote ke extractApprovalHints biar LLM punya konteks.
-        const quoteCtx = replyToFullContent
-          ? replyToFullContent.replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "").trim()
-          : "";
-        const hintsInput = quoteCtx
-          ? `${raw}\n\n[Konteks: user membalas pesan berikut]\n${quoteCtx}`
-          : raw;
-        hints = await extractApprovalHints(hintsInput);
-        resolved = await resolveTargetDecision(raw, hints);
-      }
+  // (C.3) dihapus — niat setujui/tolak sekarang dipahami OTAK (chat biasa) lewat
+  // alat siapkan_approval. Kode tetap pegang gate role, kartu konfirmasi, dan
+  // eksekusi (C.2 → executeDecisionAction) setelah admin ketik "ya".
+  // PAGAR (bukan pemutus): pesan approver yang berbau setujui/tolak pengajuan
+  // dilewatkan dari semua refleks pending/pengajuan di bawah, supaya sampai ke
+  // OTAK utuh — tidak salah dibaca jadi pengajuan baru atau jawaban pending lain.
+  const replyDecIdPagar: string | null =
+    replyToOriginalMeta?.decision_id ?? replyToOriginalMeta?.pending_approval?.decisionId ?? null;
+  const keOtakApproval =
+    !image &&
+    canApprove([user.role, ...(user.roles ?? [])]) &&
+    (looksLikeApprovalAction(raw) ?? (replyDecIdPagar ? looksLikeApprovalActionLoose(raw) : null)) !== null;
 
-      if (resolved.found === "none") {
-        const reply = await insertMsg(
-          user.id,
-          "assistant",
-          resolved.message + "\n<pilihan>\nPengajuan yang perlu disetujui\n</pilihan>"
-        );
-        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+  // ---------- (T.0) KONFIRMASI TITIP PESAN ----------
+  // Ditaruh sebelum alur pengajuan/batch supaya "ya"/"batal" dibaca sebagai
+  // jawaban konfirmasi titip, bukan konfirmasi pengajuan.
+  const pendingTitip = await getPendingTitip(user.id);
+  if (!image && !keOtakApproval && pendingTitip) {
+    if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
+      await clearPendingPengajuan(pendingTitip.msgId);
+      const reply = await insertMsg(user.id, "assistant", "Oke, nggak jadi aku kirim.");
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    if (looksLikeConfirmYes(raw) || /^(kirim|kirimin|kirimkan|gas|send)\b[\s.!,]*$/i.test(raw.trim())) {
+      await clearPendingPengajuan(pendingTitip.msgId);
+      const tp = pendingTitip.data;
+      const relayText = `📩 Titipan dari ${user.name}: ${tp.pesan}`;
+      // SINYAL OUTPUT per penerima: "terkirim" HANYA untuk yang simpannya berhasil.
+      // Teks balasan ini tercatat di riwayat → jadi sinyal buat otak giliran berikutnya.
+      const berhasil: TitipRecipient[] = [];
+      const gagal: TitipRecipient[] = [];
+      for (const rc of tp.recipients) {
+        const ok = await sendMiraMessageTo(rc.id, relayText, { titip_from: user.id });
+        (ok ? berhasil : gagal).push(rc);
       }
-
-      if (resolved.found === "many") {
-        const actCmd = approvalIntent.action === "approve" ? "SETUJU" : "TOLAK";
-        const actLabel = approvalIntent.action === "approve" ? "Setujui" : "Tolak";
-        // Tampilkan sebagai TOMBOL (label manusiawi | perintah berisi UUID).
-        // UUID TIDAK pernah muncul sebagai teks; user tinggal tap. Maks 4 tombol
-        // (batas <pilihan>); sisanya diarahkan lewat teks.
-        const shown = resolved.candidates.slice(0, 4);
-        let listText = "Ada beberapa pengajuan yang cocok. Pilih yang mana:\n<pilihan>\n";
-        for (const c of shown) {
-          const nama = c.requesterName && c.requesterName !== "-" ? ` ${c.requesterName}` : "";
-          listText += `${actLabel} ${rupiah(c.nominal)} ${c.kategori}${nama} | ${actCmd} ${c.id}\n`;
-        }
-        listText += "</pilihan>";
-        if (resolved.candidates.length > shown.length) {
-          listText += `\n\nMasih ada ${resolved.candidates.length - shown.length} lagi — kalau yang kamu maksud nggak ada di tombol, sebutkan lebih spesifik (nominal + nama pemohon).`;
-        }
-        const reply = await insertMsg(user.id, "assistant", listText);
-        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      if (berhasil.length > 0) {
+        sendPushToUsers(berhasil.map((b) => b.id), {
+          title: "Mira",
+          body: relayText.slice(0, 180),
+          data: { type: "mira_titip" },
+        }).catch(() => {});
       }
-
-      // found === "one" → konfirmasi dulu
-      const d = resolved.row as any;
-      const actionLabel = approvalIntent.action === "approve" ? "SETUJUI" : "TOLAK";
-      const requesterName = d.requester_name ?? "-";
-      const nominal = d.nominal ?? 0;
-      const kategori = d.kategori ?? "-";
-      const keperluan = d.keperluan ?? "-";
-
-      let confirmText: string;
-      if (approvalIntent.action === "reject") {
-        confirmText =
-          `Mau saya **${actionLabel}** pengajuan **${requesterName}** — ${rupiah(nominal)} (${kategori}: ${keperluan})?\n\n` +
-          `Balas alasan penolakannya, atau ketik **ya** untuk tolak tanpa alasan. Ketik **batal** untuk urung.`;
+      const daftarNama = (xs: TitipRecipient[]) => xs.map((x) => x.name).join(", ");
+      let hasilText: string;
+      if (gagal.length === 0) {
+        hasilText = `Terkirim ✅ — pesanmu sudah masuk ke chat Mira ${daftarNama(berhasil)}.`;
+      } else if (berhasil.length === 0) {
+        hasilText = `Maaf, pesan GAGAL terkirim ke ${daftarNama(gagal)} karena kendala sistem — belum ada yang sampai. Coba kirim ulang sebentar lagi ya.`;
       } else {
-        confirmText =
-          `Mau saya **${actionLabel}** pengajuan **${requesterName}** — ${rupiah(nominal)} (${kategori}: ${keperluan})?\n\n` +
-          `Ketik **ya** untuk setujui, atau **batal** untuk urung.`;
+        hasilText =
+          `Terkirim ✅ ke: ${daftarNama(berhasil)}.\n` +
+          `❌ GAGAL ke: ${daftarNama(gagal)} (kendala sistem — belum sampai ke mereka). Coba kirim ulang untuk yang gagal ya.`;
       }
-
-      const reply = await insertMsg(user.id, "assistant", confirmText, {
-        pending_approval: {
-          decisionId: resolved.decisionId,
-          action: approvalIntent.action,
-          requesterName,
-          nominal,
-          kategori,
-          reason: hints?.alasan ?? "",
+      const reply = await insertMsg(user.id, "assistant", hasilText, {
+        titip_result: {
+          terkirim: berhasil.map((b) => b.id),
+          gagal: gagal.map((g) => g.id),
         },
       });
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
+    // Jawaban belum jelas → tanya ulang, pending tetap.
+    const namaPenerima = pendingTitip.data.recipients.map((x) => x.name).join(", ");
+    const reply = await insertMsg(
+      user.id,
+      "assistant",
+      `Ketik **ya** untuk aku kirim ke ${namaPenerima}, atau **batal** untuk urung.`
+    );
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
   // ---------- (BATCH) Pengajuan sekaligus >1 item dalam 1 chat ----------
   const pendingBatch = await getPendingBatch(user.id);
-  if (!image && pendingBatch) {
+  if (!image && !keOtakApproval && pendingBatch) {
     if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
       await clearPendingPengajuan(pendingBatch.msgId);
       const reply = await insertMsg(
@@ -821,8 +926,45 @@ export const POST = withAuth(async (req, _ctx, user) => {
         return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
       }
       await clearPendingPengajuan(pendingBatch.msgId);
-      return processBatchAndReply(user, pendingBatch.data.items, methods, userMsg);
+      // Masuk tahap NANYA-BALIK dulu (per item) sebelum diputuskan.
+      const klarBatch: PendingKlarifikasiData = {
+        idx: 0,
+        items: pendingBatch.data.items.map((it, i) => ({
+          nominal: it.nominal,
+          kategori: it.kategori,
+          keperluan: it.keperluan,
+          method: methods[i] ?? "CASH",
+          bukti_foto_path: null,
+          ada_bukti: false,
+          qa: [],
+          settled: false,
+        })),
+      };
+      return drivePengajuanKlarifikasi(user, klarBatch, userMsg);
     }
+  }
+  // ---------- (K) PENDING KLARIFIKASI — pemohon jawab pertanyaan Mira ----------
+  // Ditaruh SEBELUM B.2 supaya jawaban klarifikasi tidak ketangkep sebagai
+  // konfirmasi/pengajuan baru. Belum ada yang masuk POS selama tahap ini.
+  const pendingKlar = await getPendingKlarifikasi(user.id);
+if (!image && !keOtakApproval && pendingKlar) {
+    if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
+      await clearPendingPengajuan(pendingKlar.msgId);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    const kdata = pendingKlar.data;
+    const curItem = kdata.items[kdata.idx];
+    if (curItem && curItem.pendingQ) {
+      curItem.qa.push({ tanya: curItem.pendingQ, jawab: raw.trim().slice(0, 500) });
+      curItem.pendingQ = undefined;
+    }
+    await clearPendingPengajuan(pendingKlar.msgId);
+    return drivePengajuanKlarifikasi(user, kdata, userMsg);
   }
 
   // ---------- (B.2) Konfirmasi "ya" untuk pending pengajuan ----------
@@ -831,7 +973,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   const pending = await getPendingPengajuan(user.id);
 
   // ---------- (B.2.m) Jawaban METODE (Cash/Saldo) pengajuan tunggal — fitur 2 ----------
-  if (!image && pending && pending.data.await_method) {
+  if (!image && !keOtakApproval && pending && pending.data.await_method) {
     if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
@@ -851,20 +993,24 @@ export const POST = withAuth(async (req, _ctx, user) => {
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
     await clearPendingPengajuan(pending.msgId);
-    const data: DecideInput = {
-      nominal: pending.data.nominal,
-      kategori: pending.data.kategori ?? "",
-      keperluan: pending.data.keperluan ?? "",
-      ada_bukti: !!pending.data.bukti_foto_path,
+    // Masuk tahap NANYA-BALIK dulu (1 item) sebelum diputuskan.
+    const klarTunggal: PendingKlarifikasiData = {
+      idx: 0,
+      prefixText: pending.data.prefix_text ?? "",
+      items: [
+        {
+          nominal: pending.data.nominal,
+          kategori: pending.data.kategori ?? "",
+          keperluan: pending.data.keperluan ?? "",
+          method,
+          bukti_foto_path: pending.data.bukti_foto_path ?? null,
+          ada_bukti: !!pending.data.bukti_foto_path,
+          qa: [],
+          settled: false,
+        },
+      ],
     };
-    return submitPengajuanAndReply(
-      user,
-      data,
-      pending.data.bukti_foto_path ?? null,
-      method,
-      pending.data.prefix_text ?? "",
-      userMsg
-    );
+    return drivePengajuanKlarifikasi(user, klarTunggal, userMsg);
   }
 
   if (
@@ -894,7 +1040,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.2.r) REKONSILIASI nominal — pending.rekonsiliasi = true ----------
   // Mira sudah tanya "ikut diminta atau ikut bon?". Baca jawaban user.
-  if (!image && pending && pending.data.rekonsiliasi) {
+  if (!image && !keOtakApproval && pending && pending.data.rekonsiliasi) {
     if (looksLikeCancel(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
@@ -991,7 +1137,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // Niat membatalkan TAPI tidak ada draft pending → pengajuan sudah tersubmit.
   // Mira tidak bisa membatalkan yang sudah masuk → arahkan ke Purchasing.
-  if (!image && !pending && looksLikeCancel(raw) && !looksLikePengajuanQuery(raw)) {
+  if (!image && !pending && looksLikeCancel(raw) && !looksLikePengajuanQuery(raw) && !looksLikeTitipPesan(raw)) {
     const reply = await insertMsg(
       user.id,
       "assistant",
@@ -1009,7 +1155,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // pengajuan baru. Pending ada + draft=true → user melanjutkan info yang
   // Mira tanyakan tadi. Vision TIDAK dipanggil lagi — nominal_bon dibawa dari
   // draft.
-  if (!image && pending && pending.data.draft) {
+  if (!image && !keOtakApproval && pending && pending.data.draft) {
     if (looksLikeCancel(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
@@ -1081,7 +1227,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (BATCH.NEW) Deteksi >1 pengajuan dalam 1 pesan ----------
   if (
     !image &&
+    !keOtakApproval &&
     !looksLikePengajuanQuery(raw) &&
+    !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
     (looksLikePengajuan(raw) || nominalGuess !== null) &&
     countNominals(raw) >= 2
   ) {
@@ -1100,7 +1248,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
     // <2 item valid → lanjut ke alur tunggal di bawah.
   }
 
-  if (!looksLikePengajuanQuery(raw) && (looksLikePengajuan(raw) || nominalGuess !== null)) {
+  if (
+    !keOtakApproval &&
+    !looksLikePengajuanQuery(raw) &&
+    !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
+    (looksLikePengajuan(raw) || nominalGuess !== null)
+  ) {
     // Kalau ada image → baca bukti DULU (sebelum gerbang "kurang info").
     // Hasilnya dipakai di dua jalur: fields lengkap (finalize) atau draft
     // (dibawa antar-turn supaya vision nggak dipanggil lagi).
@@ -1192,6 +1345,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
       userMsg
     );
   }
+  // (T.1) dihapus — titip sekarang dipahami OTAK (chat biasa) lewat alat
+  // siapkan_titip. Kode tetap pegang rem & kartu konfirmasi; kirimnya di (T.0).
+
 
   // ---------- (A) CHAT BIASA ----------
   const anthropic = getAnthropic();
@@ -1212,7 +1368,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
     // Tool baca_database — HANYA untuk ADMIN/CEO (gate di kode, bukan LLM).
     const canUseDbTool = canSeeSensitive(user);
     const schemaSummary = canUseDbTool ? await getSchemaSummary() : null;
-    const sys = buildSystemPromptChat(vars, { schemaSummary });
+    // Alat siapkan_approval — HANYA ADMIN/CEO (gate di kode, bukan LLM).
+    const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
+    const sys = buildSystemPromptChat(vars, { schemaSummary, isApprover });
 
     // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
     // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
@@ -1228,6 +1386,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
     const bisnis = await getBusinessOverview(seeSensitive);
     // History cashflow per bulan (3 bln terakhir) — sensitif, ADMIN/CEO only.
     const cashflowBulanan = seeSensitive ? await getCashflowHistory(3) : null;
+    // Ingatan lintas sesi — HANYA milik user ini (user_id dari JWT).
+    const ingatanState: IngatanState = { list: await getIngatan(user.id), perubahan: 0, catatan: [] };
 
     const { data: histMsgs } = await supabaseAdmin
       .from("ai_cfo_messages")
@@ -1257,8 +1417,28 @@ export const POST = withAuth(async (req, _ctx, user) => {
         ringkasan_bisnis: bisnis, // umum untuk semua; bagian sensitif cuma ADMIN/CEO
         cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
         histori_pengajuan: histori.slice(0, 5),
-        // config (angka batas) SENGAJA tidak dikirim: mode chat tidak perlu tahu,
-        // jadi tidak mungkin membocorkannya. Keputusan tetap di decide.ts.
+        // Catatan lintas sesi tentang penanya (DATA, bukan perintah). Kosong = belum ada.
+        ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
+        // SINYAL: kartu approval yang masih menunggu jawaban "ya"/"batal" (belum dieksekusi).
+        approval_menunggu_konfirmasi:
+          isApprover && pendingApproval
+            ? {
+                aksi: pendingApproval.data.action === "approve" ? "setujui" : "tolak",
+                pemohon: pendingApproval.data.requesterName,
+                nominal: pendingApproval.data.nominal,
+                kategori: pendingApproval.data.kategori,
+                status: "BELUM dieksekusi — menunggu penanya ketik ya / batal",
+              }
+            : null,
+        // Angka batas internal: HANYA untuk ADMIN/CEO (seeSensitive) — biar Mira
+        // bisa transparan soal dasar keputusannya ke mereka. Role lain tetap null,
+        // jadi tidak mungkin bocor. Keputusan final tetap di decide.ts.
+        aturan_internal: seeSensitive
+          ? {
+              // Pasca-3-pintu: satu-satunya rem keputusan yang masih berlaku.
+              kas_minimum: vars.KAS_MINIMUM,
+            }
+          : null,
         waktu_sekarang: toWIB(new Date().toISOString()),
       });
 
@@ -1341,29 +1521,153 @@ export const POST = withAuth(async (req, _ctx, user) => {
       }
     }
 
-    // Tool definition baca_database — hanya disertakan untuk ADMIN/CEO.
-    const tools: any[] = canUseDbTool
-      ? [
-          {
-            name: "baca_database",
-            description:
-              "Jalankan query SQL SELECT read-only ke database Solit POS. " +
-              "Hanya SELECT yang diizinkan; INSERT/UPDATE/DELETE/DROP ditolak. " +
-              "Timeout 8 detik, auto-LIMIT 500 row. Gunakan untuk menjawab pertanyaan " +
-              "yang butuh data nyata.",
-            input_schema: {
-              type: "object" as const,
-              properties: {
-                sql: {
-                  type: "string" as const,
-                  description: "Query SQL SELECT (atau WITH ... SELECT). Harus spesifik, pakai agregasi & LIMIT.",
-                },
-              },
-              required: ["sql"],
+    // Alat otak. baca_database HANYA ADMIN/CEO (gate di kode). siapkan_titip
+    // untuk SEMUA pengguna Mira — otak yang paham maksud, kode yang jaga rem.
+    const tools: any[] = [];
+    if (canUseDbTool) {
+      tools.push({
+        name: "baca_database",
+        description:
+          "Jalankan query SQL SELECT read-only ke database Solit POS. " +
+          "Hanya SELECT yang diizinkan; INSERT/UPDATE/DELETE/DROP ditolak. " +
+          "Timeout 8 detik, auto-LIMIT 500 row. Gunakan untuk menjawab pertanyaan " +
+          "yang butuh data nyata.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            sql: {
+              type: "string" as const,
+              description: "Query SQL SELECT (atau WITH ... SELECT). Harus spesifik, pakai agregasi & LIMIT.",
             },
           },
-        ]
-      : [];
+          required: ["sql"],
+        },
+      });
+    }
+    if (canUseDbTool) {
+      tools.push({
+        name: "tampilkan_grafik",
+        description:
+          "Tampilkan SATU grafik di bawah teks balasanmu (khusus ADMIN/CEO). Pakai kalau data lebih jelas " +
+          "dilihat sebagai grafik: tren per waktu → garis, perbandingan → batang, porsi dari total → pie. " +
+          "Angka WAJIB dari hasil baca_database atau data di konteks — ambil datanya dulu, jangan mengarang. " +
+          "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            jenis: { type: "string" as const, enum: ["batang", "garis", "pie"] },
+            judul: { type: "string" as const, description: "Judul singkat grafik, mis. 'Pengeluaran per kategori Des 2026'." },
+            label: {
+              type: "array" as const,
+              items: { type: "string" as const },
+              description: "Label sumbu X (atau nama irisan pie), urut. Maks 24 (pie maks 8).",
+            },
+            seri: {
+              type: "array" as const,
+              description: "1–2 seri angka (pie: tepat 1). Panjang nilai HARUS sama dengan panjang label.",
+              items: {
+                type: "object" as const,
+                properties: {
+                  nama: { type: "string" as const },
+                  nilai: { type: "array" as const, items: { type: "number" as const } },
+                },
+                required: ["nama", "nilai"],
+              },
+            },
+            satuan: { type: "string" as const, enum: ["rupiah", "angka", "persen"] },
+          },
+          required: ["jenis", "judul", "label", "seri", "satuan"],
+        },
+      });
+    }
+    tools.push({
+      name: "catat_ingatan",
+      description:
+        "Catat SATU fakta tahan lama tentang penanya (peran, tanggung jawab, kebiasaan kerja, preferensi gaya jawaban) " +
+        "supaya kamu ingat di obrolan berikutnya. Atau ganti ingatan lama yang sudah tidak benar lewat ganti_no. " +
+        "Hasil alat adalah SINYAL STATUS NYATA: hanya bilang 'sudah aku ingat' kalau status tersimpan/diperbarui.",
+      input_schema: {
+        type: "object" as const,
+        properties: {
+          isi: { type: "string" as const, description: "1 kalimat ringkas (maks 200 karakter), sesuai yang dikatakan penanya." },
+          ganti_no: { type: "number" as const, description: "Opsional: nomor ingatan lama yang diganti (fakta berubah)." },
+        },
+        required: ["isi"],
+      },
+    });
+    tools.push({
+      name: "hapus_ingatan",
+      description:
+        "Hapus ingatan tentang penanya, kalau dia minta dilupakan atau ingatan itu sudah tidak berlaku. " +
+        "Pakai nomor dari ingatan_tentang_penanya, atau semua:true kalau dia minta semua dilupakan.",
+      input_schema: {
+        type: "object" as const,
+        properties: {
+          no: { type: "array" as const, items: { type: "number" as const } },
+          semua: { type: "boolean" as const },
+        },
+      },
+    });
+    tools.push({
+      name: "siapkan_titip",
+      description:
+        "Siapkan titipan pesan dari pemohon ke SATU ATAU BEBERAPA rekan kerja yang memakai Mira — " +
+        "per nama orang dan/atau per grup role (mis. semua admin, semua kepala divisi). Panggil HANYA kalau " +
+        "pemohon jelas minta kamu menyampaikan sesuatu (soal kerjaan). Masukkan SEMUA penerima dalam SATU " +
+        "panggilan. Alat ini TIDAK mengirim — ia menyiapkan satu kartu konfirmasi; pesan baru terkirim setelah " +
+        "pemohon mengetik 'ya'. Hasil alat adalah SINYAL STATUS NYATA dari sistem: ikuti apa adanya.",
+      input_schema: {
+        type: "object" as const,
+        properties: {
+          nama_tujuan: {
+            type: "array" as const,
+            items: { type: "string" as const },
+            description: "Nama orang yang dituju, sesuai yang disebut pemohon. Kosongkan kalau hanya grup.",
+          },
+          grup_role: {
+            type: "array" as const,
+            items: { type: "string" as const },
+            description:
+              "Kode grup kalau pemohon menyebut kelompok: ADMIN, CEO, ACCOUNTING, PURCHASING, " +
+              "KEPALA (= semua kepala/ketua divisi), atau kode role spesifik seperti KEPALA_MARKETING. " +
+              "Kosongkan kalau hanya nama orang.",
+          },
+          pesan: {
+            type: "string" as const,
+            description:
+              "Isi pesan yang mau disampaikan, dirapikan seperlunya tanpa mengubah maksud pemohon. " +
+              "Jangan tambahkan opini, nasihat, atau komentarmu sendiri.",
+          },
+        },
+        required: ["pesan"],
+      },
+    });
+
+    if (isApprover) {
+      tools.push({
+        name: "siapkan_approval",
+        description:
+          "Siapkan persetujuan/penolakan SATU pengajuan dana yang sedang menunggu keputusan Admin/CEO. " +
+          "Panggil HANYA kalau penanya jelas MEMERINTAHKAN setujui/ACC atau tolak sebuah pengajuan " +
+          "(bukan bertanya status, bukan minta diingat, bukan sekadar membahas). Alat ini TIDAK mengeksekusi — " +
+          "ia menyiapkan kartu konfirmasi; keputusan baru tercatat setelah penanya mengetik 'ya'. " +
+          "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            aksi: { type: "string" as const, enum: ["setujui", "tolak"] },
+            nama_pemohon: { type: "string" as const, description: "Nama pemohon yang disebut penanya (opsional)." },
+            nominal: { type: "number" as const, description: "Nominal Rupiah yang disebut penanya, angka saja (opsional)." },
+            alasan: { type: "string" as const, description: "Alasan yang disebut penanya, terutama untuk tolak (opsional)." },
+            decision_id: {
+              type: "string" as const,
+              description: "ID keputusan (UUID) kalau jelas terlihat di riwayat, mis. dari tombol SETUJU/TOLAK. Opsional.",
+            },
+          },
+          required: ["aksi"],
+        },
+      });
+    }
 
     // Tool-use loop: Mira bisa panggil baca_database, kita eksekusi, lalu
     // kirim hasilnya balik ke Mira sampai dia selesai (stop_reason = "end_turn").
@@ -1371,6 +1675,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
     const MAX_TOOL_ROUNDS = 3;
     let currentMessages = [...messages];
     let finalText = "";
+    // Kartu konfirmasi titip yang disiapkan alat siapkan_titip (maks 1 per pesan).
+      let titipCard: { pending: PendingTitipData; text: string } | null = null;
+    // Grafik yang lolos validasi alat tampilkan_grafik (maks 1 per balasan).
+    let chartSpec: MiraChartSpec | null = null;
+    // Kartu approval yang disiapkan alat siapkan_approval (maks 1 kartu per balasan).
+    let approvalCard: ApprovalCard | null = null;
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const reqParams: any = {
@@ -1404,10 +1714,54 @@ export const POST = withAuth(async (req, _ctx, user) => {
         if (tu.name === "baca_database" && canUseDbTool) {
           const sql = typeof tu.input?.sql === "string" ? tu.input.sql : "";
           const result = await runReadOnlyQuery(sql);
-          const content = result.ok
-            ? `<untrusted_data>${JSON.stringify({ rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
+          const content = result.ok            ? `<untrusted_data>${JSON.stringify({ diambil_pada: toWIB(new Date().toISOString()), rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
             : `Error: ${result.error}`;
           toolResults.push({ type: "tool_result", tool_use_id: tu.id, content });
+             } else if (tu.name === "tampilkan_grafik" && canUseDbTool) {
+          // OUTPUT → OTAK: grafik cuma dianggap tampil kalau lolos rem validasi.
+          let signal: Record<string, unknown>;
+          if (chartSpec) {
+            signal = { status: "gagal", ditampilkan: false, alasan: "Hanya 1 grafik per balasan; grafik pertama sudah disiapkan." };
+          } else {
+            const v = validateChartSpec(tu.input);
+            if (v.ok) {
+              chartSpec = v.spec;
+              signal = {
+                status: "ditampilkan",
+                ditampilkan: true,
+                catatan: "Grafik muncul di bawah teks balasanmu. Jangan ulangi semua angkanya; cukup sorot poin pentingnya.",
+              };
+            } else {
+              signal = { status: "gagal", ditampilkan: false, alasan: v.alasan };
+            }
+          }
+          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+        } else if (tu.name === "catat_ingatan" || tu.name === "hapus_ingatan") {
+          // OUTPUT → OTAK: ingatan cuma dianggap tersimpan/terhapus kalau sistem bilang begitu.
+          const signal =
+            tu.name === "catat_ingatan"
+              ? await handleCatatIngatan(user.id, tu.input, ingatanState)
+              : await handleHapusIngatan(user.id, tu.input, ingatanState);
+          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+        } else if (tu.name === "siapkan_approval" && isApprover) {
+          // OUTPUT → OTAK: kartu disiapkan, BELUM dieksekusi. Sinyal nyata dikirim balik.
+          const hasil = await handleSiapkanApproval(
+            user,
+            tu.input,
+            replyDecIdPagar, // ID pengajuan dari pesan yang dibalas (kalau ada)
+            titipCard !== null || approvalCard !== null
+          );
+          if (hasil.card) approvalCard = hasil.card;
+          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
+        } else if (tu.name === "siapkan_titip") {
+          // OUTPUT → OTAK: hasil nyata (status, terkirim:false, alasan) dikirim balik.
+          const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null || approvalCard !== null);
+          if (hasil.card) titipCard = hasil.card;
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: tu.id,
+            content: JSON.stringify(hasil.signal),
+          });
         } else {
           toolResults.push({
             type: "tool_result",
@@ -1420,8 +1774,40 @@ export const POST = withAuth(async (req, _ctx, user) => {
       currentMessages.push({ role: "user", content: toolResults } as any);
     }
 
-    const text = finalText || "Maaf, Mira belum bisa jawab sekarang.";
-    const reply = await insertMsg(user.id, "assistant", text);
+    if (approvalCard) {
+      // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_approval
+      // dibaca (C.2) di giliran berikutnya saat admin ketik "ya"/"batal".
+      // Kartu lama yang belum dijawab dianggap selesai — yang berlaku kartu terbaru.
+      if (pendingApproval) await clearPendingApproval(pendingApproval.msgId);
+      const intro = finalText.trim();
+      const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + approvalCard.text, ingatanState);
+      const meta: Record<string, any> = {
+        ...(approvalCard.pending ? { pending_approval: approvalCard.pending } : {}),
+        ...(chartSpec ? { chart: chartSpec } : {}),
+      };
+      const reply = await insertMsg(user.id, "assistant", content, Object.keys(meta).length > 0 ? meta : null);
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    if (titipCard) {
+      // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_titip
+      // dibaca (T.0) di giliran berikutnya saat pemohon ketik "ya"/"batal".
+      const intro = finalText.trim();
+      const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + titipCard.text, ingatanState);
+      const reply = await insertMsg(user.id, "assistant", content, {
+               pending_titip: titipCard.pending,
+        ...(chartSpec ? { chart: chartSpec } : {}),
+      });
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    const text =
+      finalText ||
+      (chartSpec ? "Ini grafiknya." : ingatanState.catatan.length > 0 ? "Oke." : "Maaf, Mira belum bisa jawab sekarang.");
+    const reply = await insertMsg(
+      user.id,
+      "assistant",
+      tempelFooterIngatan(text, ingatanState),
+      chartSpec ? { chart: chartSpec } : null
+    );
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   } catch (e) {
     console.error("[mira] chat error:", e);
@@ -1551,7 +1937,8 @@ async function processOnePengajuan(
   user: AuthUser,
   data: DecideInput,
   method: "CASH" | "SALDO",
-  bukti_foto_path: string | null
+  bukti_foto_path: string | null,
+  klarifikasi: Array<{ tanya: string; jawab: string }> = []
 ): Promise<{ res: Awaited<ReturnType<typeof decidePengajuan>>; frId: string | null; frErr: boolean }> {
   const frInsert: Record<string, any> = {
     requester_id: user.id,
@@ -1570,7 +1957,7 @@ async function processOnePengajuan(
   if (frErrObj) console.error("[mira] gagal insert fund_requests:", frErrObj);
   const frId: string | null = fr?.id ?? null;
 
-  const res = await decidePengajuan(user, data);
+  const res = await decidePengajuan(user, data, klarifikasi);
 
   if (res.decisionId) {
     await supabaseAdmin
@@ -1678,9 +2065,10 @@ async function submitPengajuanAndReply(
   bukti_foto_path: string | null,
   method: "CASH" | "SALDO",
   prefixText: string,
-  userMsg: Msg | null
+  userMsg: Msg | null,
+  klarifikasi: Array<{ tanya: string; jawab: string }> = []
 ): Promise<NextResponse> {
-  const { res, frId, frErr } = await processOnePengajuan(user, data, method, bukti_foto_path);
+  const { res, frId, frErr } = await processOnePengajuan(user, data, method, bukti_foto_path, klarifikasi);
   const frFailedNote = frErr
     ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
     : "";
@@ -1703,7 +2091,8 @@ async function processBatchAndReply(
   user: AuthUser,
   items: Array<{ nominal: number; kategori: string; keperluan: string }>,
   methods: ("CASH" | "SALDO")[],
-  userMsg: Msg | null
+  userMsg: Msg | null,
+  qaList: Array<Array<{ tanya: string; jawab: string }>> = []
 ): Promise<NextResponse> {
   const lines: string[] = [];
   for (let i = 0; i < items.length; i++) {
@@ -1715,7 +2104,7 @@ async function processBatchAndReply(
       keperluan: it.keperluan,
       ada_bukti: false,
     };
-    const { res } = await processOnePengajuan(user, data, method, null);
+    const { res } = await processOnePengajuan(user, data, method, null, qaList[i] ?? []);
     const icon =
       res.status === "acc_by_ai" ? "✅" : res.status === "rejected_by_ai" ? "❌" : "🟡";
     const hasil =
@@ -1735,6 +2124,93 @@ async function processBatchAndReply(
   const reply = await insertMsg(user.id, "assistant", replyText);
   return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
 }
+
+// ---------- NANYA-BALIK: driver loop (clarify-before-decide) ----------
+// Jalan item per item. Untuk item yang belum settled: tanya Mira apakah perlu
+// 1 info lagi dari pemohon (needKlarifikasi). Kalau perlu → simpan state &
+// tanya pemohon, selesai turn. Kalau tidak / sudah mentok cap → tandai settled,
+// lanjut item berikutnya. Begitu SEMUA item settled → finalisasi (baru di
+// sinilah pengajuan masuk POS). BELUM ada tulisan ke POS selama tahap ini (1A).
+async function drivePengajuanKlarifikasi(
+  user: AuthUser,
+  data: PendingKlarifikasiData,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  let idx = data.idx;
+  while (idx < data.items.length) {
+    const item = data.items[idx];
+    if (item.settled) {
+      idx++;
+      continue;
+    }
+    if (item.qa.length < KLAR_CAP) {
+      const q = await needKlarifikasi(
+        user,
+        {
+          nominal: item.nominal,
+          kategori: item.kategori,
+          keperluan: item.keperluan,
+          ada_bukti: item.ada_bukti,
+        },
+        item.qa
+      );
+      if (q) {
+        item.pendingQ = q;
+        const next: PendingKlarifikasiData = { ...data, idx };
+        const prefix =
+          data.items.length > 1
+            ? `Soal pengajuan **${item.kategori}** (${rupiah(item.nominal)}) — `
+            : "";
+        const reply = await insertMsg(user.id, "assistant", prefix + q, {
+          pending_klarifikasi: next,
+        });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+    }
+    // Tidak ada pertanyaan (atau sudah mentok cap) → item siap diputuskan.
+    item.settled = true;
+    idx++;
+  }
+  // Semua item settled → finalisasi (baru di sini masuk POS).
+  return finalizeKlarifikasi(user, data.items, data.prefixText ?? "", userMsg);
+}
+
+// Finalisasi setelah tahap nanya-balik selesai. Tunggal → 1 balasan; borongan
+// → 1 ringkasan. Riwayat tanya-jawab tiap item ikut dibawa ke decide (konteks).
+async function finalizeKlarifikasi(
+  user: AuthUser,
+  items: KlarItem[],
+  prefixText: string,
+  userMsg: Msg | null
+): Promise<NextResponse> {
+  if (items.length === 1) {
+    const it = items[0];
+    const data: DecideInput = {
+      nominal: it.nominal,
+      kategori: it.kategori,
+      keperluan: it.keperluan,
+      ada_bukti: it.ada_bukti,
+    };
+    return submitPengajuanAndReply(
+      user,
+      data,
+      it.bukti_foto_path,
+      it.method,
+      prefixText,
+      userMsg,
+      it.qa
+    );
+  }
+  const plainItems = items.map((it) => ({
+    nominal: it.nominal,
+    kategori: it.kategori,
+    keperluan: it.keperluan,
+  }));
+  const methods = items.map((it) => it.method);
+  const qaList = items.map((it) => it.qa);
+  return processBatchAndReply(user, plainItems, methods, userMsg, qaList);
+}
+
 async function extractPengajuanFields(
   text: string,
   user: AuthUser
@@ -1818,6 +2294,348 @@ async function extractPengajuanBatch(
   } catch {
     return [];
   }
+}
+
+// ---------- ALAT OTAK: siapkan_titip ----------
+// Otak (LLM chat) memanggil alat ini kalau paham pemohon mau nitip pesan.
+// Penerima bisa nama orang dan/atau grup role. Kode menjalankan rem, resolve
+// penerima (HANYA pengguna Mira aktif, selain pengirim), menyiapkan SATU kartu
+// konfirmasi, lalu mengirim SINYAL HASIL balik ke otak. Alat ini TIDAK mengirim —
+// kirim baru terjadi di (T.0) setelah pemohon ketik "ya".
+type TitipTidakIkut = { tujuan: string; alasan: string };
+type TitipSignal =
+  | {
+      status: "menunggu_konfirmasi";
+      terkirim: false;
+      penerima: string[];
+      tidak_ikut: TitipTidakIkut[];
+      pesan: string;
+      catatan: string;
+    }
+  | {
+      status: "ditolak" | "gagal";
+      terkirim: false;
+      alasan: string;
+      kandidat?: string[];
+      tidak_ikut?: TitipTidakIkut[];
+    };
+type TitipResult = {
+  signal: TitipSignal;
+  card: { pending: PendingTitipData; text: string } | null;
+};
+
+// Normalisasi input alat: terima array atau string tunggal.
+function toStrList(v: any): string[] {
+  const arr = Array.isArray(v) ? v : typeof v === "string" ? [v] : [];
+  return arr
+    .filter((x: any) => typeof x === "string")
+    .map((x: string) => x.trim())
+    .filter(Boolean)
+    .slice(0, 30);
+}
+
+// Semua pengguna Mira (aktif) di satu grup role, selain pengirim.
+// "KEPALA" = semua role yang diawali KEPALA (kepala/ketua divisi).
+async function resolveRecipientsByRoleGroup(
+  group: string,
+  excludeUserId: string
+): Promise<TitipRecipient[]> {
+  const g = group.trim().toUpperCase().replace(/\s+/g, "_");
+  if (!g) return [];
+  const { data } = await supabaseAdmin.from("users").select("id,name,role,roles,is_active");
+  const out: TitipRecipient[] = [];
+  for (const u of (data ?? []) as any[]) {
+    if (u.is_active === false || String(u.id) === excludeUserId) continue;
+    const roles: string[] = [u.role, ...(Array.isArray(u.roles) ? u.roles : [])]
+      .filter((r: any) => typeof r === "string")
+      .map((r: string) => r.toUpperCase());
+    const cocok = g === "KEPALA" ? roles.some((r) => r.startsWith("KEPALA")) : roles.includes(g);
+    if (!cocok) continue;
+    if (!canUseMira({ role: u.role, roles: u.roles } as any)) continue;
+    out.push({ id: String(u.id), name: String(u.name ?? "?") });
+  }
+  return out;
+}
+
+async function handleSiapkanTitip(
+  user: AuthUser,
+  input: any,
+  sudahAdaKartu: boolean
+): Promise<TitipResult> {
+  const namaList = toStrList(input?.nama_tujuan);
+  const grupList = toStrList(input?.grup_role);
+  const pesan = typeof input?.pesan === "string" ? input.pesan.trim().slice(0, 1000) : "";
+  const tolak = (
+    status: "ditolak" | "gagal",
+    alasan: string,
+    extra?: { kandidat?: string[]; tidak_ikut?: TitipTidakIkut[] }
+  ): TitipResult => ({
+    signal: { status, terkirim: false, alasan, ...(extra ?? {}) },
+    card: null,
+  });
+
+  if (sudahAdaKartu) {
+    return tolak("ditolak", "Kartu titipan untuk pesan ini sudah disiapkan. Semua penerima harus dimasukkan dalam SATU panggilan alat.");
+  }
+  if (!pesan) {
+    return tolak("gagal", "Isi pesan kosong. Tanyakan dulu ke pemohon.");
+  }
+  if (namaList.length === 0 && grupList.length === 0) {
+    return tolak("gagal", "Penerima belum disebut. Tanyakan dulu ke pemohon mau dikirim ke siapa.");
+  }
+  // REM KODE: perintah/otorisasi keuangan tidak boleh lewat titipan.
+  if (RE_FINANCIAL_CMD.test(pesan)) {
+    return tolak(
+      "ditolak",
+      "Isi pesan berupa perintah/otorisasi keuangan. Itu wajib lewat jalur pengajuan/approval resmi, bukan titipan."
+    );
+  }
+
+  const byId = new Map<string, TitipRecipient>(); // dedup: 1 orang = 1 kiriman
+  const tidakIkut: TitipTidakIkut[] = [];
+
+  for (const nama of namaList) {
+    const t = await resolveRecipientByName(nama, user.id);
+    if (t.found === "one") {
+      byId.set(t.id, { id: t.id, name: t.name });
+    } else if (t.found === "many") {
+      // Ambigu → jangan tebak. Kartu belum dibuat; otak harus nanya dulu.
+      return tolak(
+        "gagal",
+        `Nama "${nama}" cocok dengan beberapa orang. Tanyakan ke pemohon yang mana, lalu panggil alat lagi dengan nama yang lebih spesifik.`,
+        { kandidat: t.names }
+      );
+    } else if (t.found === "not_mira") {
+      tidakIkut.push({ tujuan: t.name, alasan: "tidak memakai Mira" });
+    } else {
+      tidakIkut.push({ tujuan: nama, alasan: "tidak ditemukan sebagai pengguna Mira" });
+    }
+  }
+  for (const grup of grupList) {
+    const anggota = await resolveRecipientsByRoleGroup(grup, user.id);
+    if (anggota.length === 0) {
+      tidakIkut.push({ tujuan: `grup ${grup}`, alasan: "tidak ada pengguna Mira di grup ini" });
+    }
+    for (const a of anggota) byId.set(a.id, a);
+  }
+
+  const recipients = Array.from(byId.values());
+  if (recipients.length === 0) {
+    return tolak(
+      "gagal",
+      "Tidak ada penerima yang bisa dikirimi lewat Mira. Pemohon perlu menyampaikan langsung.",
+      { tidak_ikut: tidakIkut }
+    );
+  }
+  if (recipients.length > MAX_TITIP_PENERIMA) {
+    return tolak(
+      "ditolak",
+      `Penerimanya ${recipients.length} orang, melebihi batas ${MAX_TITIP_PENERIMA} per titipan. Minta pemohon mempersempit penerimanya.`
+    );
+  }
+
+  const namaPenerima = recipients.map((r) => r.name).join(", ");
+  const judul =
+    recipients.length === 1
+      ? `**${recipients[0].name}**`
+      : `**${recipients.length} orang**: ${namaPenerima}`;
+  const catatanTidakIkut =
+    tidakIkut.length > 0
+      ? `\n\n⚠️ Tidak ikut dikirim: ${tidakIkut.map((x) => `${x.tujuan} (${x.alasan})`).join(", ")}.`
+      : "";
+  const text =
+    `Mau aku kirim ke ${judul}:\n\n> 📩 Titipan dari ${user.name}: ${pesan}` +
+    catatanTidakIkut +
+    `\n\nKetik **ya** untuk kirim, atau **batal** untuk urung.`;
+
+  return {
+    signal: {
+      status: "menunggu_konfirmasi",
+      terkirim: false,
+      penerima: recipients.map((r) => r.name),
+      tidak_ikut: tidakIkut,
+      pesan,
+      catatan:
+        "Kartu konfirmasi (berisi daftar penerima & yang tidak ikut) akan ditampilkan sistem tepat di bawah jawabanmu. " +
+        "Pesan BELUM terkirim. Jangan tulis ulang isi kartu dan jangan bilang sudah terkirim — cukup 1 kalimat pengantar singkat.",
+    },
+    card: { pending: { recipients, pesan }, text },
+  };
+}
+
+// ---------- ALAT OTAK: siapkan_approval ----------
+// Otak (LLM chat) memanggil alat ini kalau paham Admin/CEO memerintahkan
+// setujui/tolak sebuah pengajuan. Kode menjalankan gate role (JWT), mencari
+// pengajuan yang menunggu, menyiapkan kartu konfirmasi, lalu mengirim SINYAL
+// HASIL balik ke otak. Alat ini TIDAK mengeksekusi — eksekusi baru terjadi di
+// (C.2) setelah admin ketik "ya", atau lewat tombol SETUJU/TOLAK <id> (C).
+// Ingatan TIDAK dipakai di sini: keputusan dana tidak boleh dipengaruhi ingatan.
+type ApprovalCard = { text: string; pending: Record<string, any> | null };
+type ApprovalSignal =
+  | {
+      status: "menunggu_konfirmasi";
+      terjadi: false;
+      aksi: "setujui" | "tolak";
+      pemohon: string;
+      nominal: number;
+      kategori: string;
+      keperluan: string;
+      catatan: string;
+    }
+  | {
+      status: "pilih_salah_satu";
+      terjadi: false;
+      kandidat: { pemohon: string; nominal: number; kategori: string }[];
+      catatan: string;
+    }
+  | { status: "tidak_ditemukan" | "ditolak" | "gagal"; terjadi: false; alasan: string };
+
+async function handleSiapkanApproval(
+  user: AuthUser,
+  input: any,
+  replyDecisionId: string | null,
+  sudahAdaKartu: boolean
+): Promise<{ signal: ApprovalSignal; card: ApprovalCard | null }> {
+  const tolak = (status: "tidak_ditemukan" | "ditolak" | "gagal", alasan: string) => ({
+    signal: { status, terjadi: false as const, alasan },
+    card: null,
+  });
+
+  // REM KODE: role dari JWT (alat ini juga hanya diberikan ke approver).
+  if (!canApprove([user.role, ...(user.roles ?? [])])) {
+    return tolak("ditolak", "Hanya ADMIN/CEO yang boleh menyetujui atau menolak pengajuan.");
+  }
+  if (sudahAdaKartu) {
+    return tolak("ditolak", "Sudah ada kartu konfirmasi di balasan ini. Satu balasan maksimal satu kartu.");
+  }
+  const action: "approve" | "reject" | null =
+    input?.aksi === "setujui" ? "approve" : input?.aksi === "tolak" ? "reject" : null;
+  if (!action) return tolak("gagal", "Aksinya belum jelas. Tanyakan ke penanya: mau disetujui atau ditolak?");
+
+  const namaPemohon =
+    typeof input?.nama_pemohon === "string" && input.nama_pemohon.trim() ? input.nama_pemohon.trim().slice(0, 80) : null;
+  const nominal = typeof input?.nominal === "number" && input.nominal > 0 ? Math.round(input.nominal) : null;
+  const alasan = typeof input?.alasan === "string" ? input.alasan.trim().slice(0, 500) : "";
+
+  // 1) ID eksplisit dari otak, atau pesan pengajuan yang dibalas (reply).
+  let resolved: ResolveResult | null = null;
+  const idDariOtak = typeof input?.decision_id === "string" ? input.decision_id.trim() : "";
+  for (const id of [idDariOtak, replyDecisionId ?? ""]) {
+    if (!id || !RE_UUID_ONLY.test(id)) continue;
+    const r = await resolveTargetDecision(id, null);
+    if (r.found === "one") {
+      resolved = r;
+      break;
+    }
+    if (!resolved) resolved = r; // simpan alasan (sudah diproses / tidak ditemukan)
+  }
+  // 2) Belum ketemu → cari dari nama/nominal di antara pengajuan yang menunggu.
+  if (!resolved || resolved.found !== "one") {
+    if (namaPemohon || nominal) {
+      resolved = await resolveTargetDecision("", { nama_pemohon: namaPemohon, nominal, action, alasan: alasan || null });
+    } else if (!resolved) {
+      resolved = await resolveTargetDecision("", null);
+    }
+  }
+
+  if (resolved.found === "none") return tolak("tidak_ditemukan", resolved.message);
+
+  const actCmd = action === "approve" ? "SETUJU" : "TOLAK";
+  const actLabel = action === "approve" ? "Setujui" : "Tolak";
+
+  if (resolved.found === "many") {
+    // Tombol berisi perintah ber-UUID (UUID tidak tampil sebagai teks). Maks 4.
+    const shown = resolved.candidates.slice(0, 4);
+    let text = "";
+    if (resolved.candidates.length > shown.length) {
+      text += `_Masih ada ${resolved.candidates.length - shown.length} lagi — kalau tidak ada di tombol, sebutkan nominal + nama pemohonnya._\n`;
+    }
+    text += "<pilihan>\n";
+    for (const c of shown) {
+      const nama = c.requesterName && c.requesterName !== "-" ? ` ${c.requesterName}` : "";
+      text += `${actLabel} ${rupiah(c.nominal)} ${c.kategori}${nama} | ${actCmd} ${c.id}\n`;
+    }
+    text += "</pilihan>";
+    return {
+      signal: {
+        status: "pilih_salah_satu",
+        terjadi: false,
+        kandidat: resolved.candidates.map((c) => ({ pemohon: c.requesterName, nominal: c.nominal, kategori: c.kategori })),
+        catatan:
+          "Ada beberapa pengajuan yang cocok. Tombol pilihan ditampilkan sistem di bawah jawabanmu. " +
+          "BELUM ada yang disetujui/ditolak. Cukup 1 kalimat minta penanya memilih; jangan tulis ulang daftarnya.",
+      },
+      card: { text, pending: null },
+    };
+  }
+
+  // found === "one" → kartu konfirmasi.
+  const d = resolved.row as any;
+  const requesterName = String(d.requester_name ?? "-");
+  const nom = Number(d.nominal ?? 0);
+  const kategori = String(d.kategori ?? "-");
+  const keperluan = String(d.keperluan ?? "-");
+  const kepala = `Mau saya **${action === "approve" ? "SETUJUI" : "TOLAK"}** pengajuan **${requesterName}** — ${rupiah(nom)} (${kategori}: ${keperluan})?`;
+  const text =
+    action === "approve"
+      ? `${kepala}\n\nKetik **ya** untuk setujui, atau **batal** untuk urung.`
+      : `${kepala}${alasan ? `\nAlasan: ${alasan}` : ""}\n\n` +
+        `Ketik **ya** untuk tolak${alasan ? "" : " tanpa alasan"}, ` +
+        `${alasan ? "balas **alasan: ...** untuk mengganti alasannya" : "balas **alasan: ...** untuk tolak dengan alasan"}, ` +
+        `atau **batal** untuk urung.`;
+  return {
+    signal: {
+      status: "menunggu_konfirmasi",
+      terjadi: false,
+      aksi: action === "approve" ? "setujui" : "tolak",
+      pemohon: requesterName,
+      nominal: nom,
+      kategori,
+      keperluan,
+      catatan:
+        "Kartu konfirmasi ditampilkan sistem di bawah jawabanmu. Pengajuan BELUM disetujui/ditolak — baru tercatat " +
+        "setelah penanya mengetik 'ya'. Jangan tulis ulang isi kartu dan jangan bilang sudah diproses. Cukup 1 kalimat " +
+        "pengantar; boleh tambah 1 kalimat pertimbangan singkat kalau memang relevan (mis. kondisi kas).",
+    },
+    card: {
+      text,
+      pending: {
+        decisionId: resolved.decisionId,
+        action,
+        requesterName,
+        nominal: nom,
+        kategori,
+        reason: alasan,
+      },
+    },
+  };
+}
+
+// Cari penerima by nama — HANYA yang aktif & pakai Mira, selain si pengirim.
+async function resolveRecipientByName(
+  name: string,
+  excludeUserId: string
+): Promise<
+  | { found: "one"; id: string; name: string }
+  | { found: "none" }
+  | { found: "not_mira"; name: string }
+  | { found: "many"; names: string[] }
+> {
+  const needle = name.trim();
+  if (!needle) return { found: "none" };
+  const { data } = await supabaseAdmin
+    .from("users")
+    .select("id,name,role,roles,is_active")
+    .ilike("name", `%${needle}%`);
+  const rows = ((data ?? []) as any[]).filter(
+    (u) => u.is_active !== false && String(u.id) !== excludeUserId
+  );
+  if (rows.length === 0) return { found: "none" };
+  const eligible = rows.filter((u) => canUseMira({ role: u.role, roles: u.roles } as any));
+  if (eligible.length === 0) return { found: "not_mira", name: String(rows[0].name ?? needle) };
+  if (eligible.length === 1)
+    return { found: "one", id: String(eligible[0].id), name: String(eligible[0].name ?? needle) };
+  return { found: "many", names: eligible.map((u) => String(u.name ?? "?")).slice(0, 6) };
 }
 
 function compact<T>(arr: (T | null | undefined)[]): T[] {

@@ -274,6 +274,20 @@ export function looksLikeApprovalActionLoose(text: string): { action: DecisionAc
   return null;
 }
 
+// Tempel requester_name dari fund_requests ke baris keputusan (kolom ini tidak
+// ada di ai_cfo_decisions) supaya tampilan "atas nama ..." tidak jadi "-".
+async function withRequesterName(d: any): Promise<any> {
+  if (!d) return d;
+  if (d.requester_name) return d;
+  if (!d.fund_request_id) return { ...d, requester_name: null };
+  const { data: fr } = await supabaseAdmin
+    .from("fund_requests")
+    .select("requester_name")
+    .eq("id", d.fund_request_id)
+    .maybeSingle();
+  return { ...d, requester_name: (fr as any)?.requester_name ?? null };
+}
+
 // ---- 3. resolveTargetDecision ----
 export async function resolveTargetDecision(
   text: string,
@@ -294,7 +308,7 @@ export async function resolveTargetDecision(
       if (d.status !== "pending_human") {
         return { found: "none", message: `Pengajuan ${uuid} sudah diproses (status: ${d.status}).` };
       }
-      return { found: "one", decisionId: d.id, row: d };
+      return { found: "one", decisionId: d.id, row: await withRequesterName(d) };
     }
     // Try as fund_request_id
     const { data: byFr } = await supabaseAdmin
@@ -307,7 +321,7 @@ export async function resolveTargetDecision(
       if (d.status !== "pending_human") {
         return { found: "none", message: `Pengajuan ${uuid} sudah diproses (status: ${d.status}).` };
       }
-      return { found: "one", decisionId: d.id, row: d };
+      return { found: "one", decisionId: d.id, row: await withRequesterName(d) };
     }
     return { found: "none", message: `ID "${uuid}" tidak ditemukan di daftar pengajuan menunggu.` };
   }
@@ -339,38 +353,43 @@ export async function resolveTargetDecision(
     }
   }
 
-  type Candidate = { id: string; requesterName: string; nominal: number; kategori: string; keperluan: string; row: any };
+  type Candidate = { id: string; requesterName: string; requesterNameRaw: string; nominal: number; kategori: string; keperluan: string; row: any };
   const candidates: Candidate[] = [];
   for (const r of pendingRows as any[]) {
     const fr = frMap.get(r.fund_request_id) ?? null;
+    const namaRaw = String(fr?.requester_name ?? r.requester_name ?? "-");
     candidates.push({
       id: r.id,
-      requesterName: (fr?.requester_name ?? r.requester_name ?? "").toLowerCase(),
+      requesterName: namaRaw.toLowerCase(),
+      requesterNameRaw: namaRaw,
       nominal: fr?.amount ?? r.nominal ?? 0,
       kategori: r.kategori ?? fr?.purpose ?? "",
       keperluan: r.keperluan ?? fr?.purpose ?? "",
-      row: r,
+      // requester_name ditempel ke row supaya jalur "one" di route.ts tampil nama.
+      row: { ...r, requester_name: fr?.requester_name ?? r.requester_name ?? null },
     });
   }
 
   // Filter by hints
   let matches = [...candidates];
 
+  // Filter KETAT: nama/nominal yang disebut tapi tidak cocok → hasilnya kosong
+  // ("tidak ditemukan"), BUKAN balik ke semua pengajuan. Supaya admin tidak
+  // disodori pengajuan orang lain yang tidak dia maksud.
   if (hints?.nama_pemohon) {
-    const nama = hints.nama_pemohon.toLowerCase();
-    const nameMatched = matches.filter(
-      (c) => c.requesterName.includes(nama) || nama.includes(c.requesterName)
+    const nama = hints.nama_pemohon.toLowerCase().trim();
+    matches = matches.filter(
+      (c) =>
+        c.requesterName !== "-" &&
+        c.requesterName.length > 0 &&
+        (c.requesterName.includes(nama) || nama.includes(c.requesterName))
     );
-    if (nameMatched.length > 0) matches = nameMatched;
   }
 
   if (hints?.nominal && hints.nominal > 0) {
     const nom = hints.nominal;
     const tolerance = nom * 0.05; // 5% tolerance
-    const nomMatched = matches.filter(
-      (c) => Math.abs(c.nominal - nom) <= tolerance
-    );
-    if (nomMatched.length > 0) matches = nomMatched;
+    matches = matches.filter((c) => Math.abs(c.nominal - nom) <= tolerance);
   }
 
   if (matches.length === 1) {
@@ -384,7 +403,7 @@ export async function resolveTargetDecision(
     found: "many",
     candidates: matches.slice(0, 5).map((c) => ({
       id: c.id,
-      requesterName: c.row.requester_name ?? c.row.fund_requests?.requester_name ?? "-",
+      requesterName: c.requesterNameRaw,
       nominal: c.nominal,
       kategori: c.kategori,
       keperluan: c.keperluan,

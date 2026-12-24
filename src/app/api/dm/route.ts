@@ -4,15 +4,38 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { sendPushToUsers } from "@/lib/push";
+import { attachReactions } from "@/lib/reactions";
 
 export const runtime = "nodejs";
 
 const SELECT =
   "id, sender_id, receiver_id, content, is_read, is_deleted, edited_at, created_at, " +
   "attachment_url, attachment_type, attachment_name, attachment_size, attachment_duration, " +
-  "reply_to_id, pinned_at, poll_id";
+  "reply_to_id, pinned_at, poll_id, attachments, " +
+  "is_forwarded, forwarded_from_user_id, forwarded_from_name";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Sanitasi array album dari body — cuma field yang diizinin, cap 20 item.
+function sanitizeAlbum(raw: unknown): Array<{
+  url: string; type: string; name: string | null; size: number | null; caption: string | null;
+}> {
+  if (!Array.isArray(raw)) return [];
+  const out: any[] = [];
+  for (const it of raw) {
+    const url = typeof it?.url === "string" ? it.url.trim() : "";
+    if (!url) continue;
+    out.push({
+      url,
+      type: typeof it?.type === "string" && it.type ? it.type : "image",
+      name: typeof it?.name === "string" ? it.name : null,
+      size: typeof it?.size === "number" ? it.size : null,
+      caption: typeof it?.caption === "string" ? it.caption.slice(0, 1000) : null,
+    });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
 
 // GET /api/dm?with=<userId> — ambil riwayat DM dengan satu user.
 // Juga menandai pesan masuk is_read=true (tanpa broadcast — client yang broadcast "read").
@@ -68,9 +91,15 @@ export const GET = withAuth(async (req, _ctx, user) => {
 
   const withSigned = await attachSignedUrls((data ?? []) as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);
+  // Attach reactions per pesan (grouped by emoji + flag `me`)
+  const withReactions = await attachReactions(
+    withPolls,
+    "dm_message_reactions",
+    user.id
+  );
   return NextResponse.json({
     success: true,
-    messages: withPolls,
+    messages: withReactions,
     read_changed: readChanged,
   });
 });
@@ -93,6 +122,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
     attachment_duration,
     reply_to_id,
     poll_id,
+    attachments,
   } = body ?? {};
 
   if (!receiver_id || !UUID.test(receiver_id)) {
@@ -101,7 +131,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
   const text = typeof content === "string" ? content.trim() : "";
   const hasAttach = typeof attachment_url === "string" && attachment_url.length > 0;
   const hasPoll = typeof poll_id === "string" && UUID.test(poll_id);
-  if (!text && !hasAttach && !hasPoll) {
+  const album = sanitizeAlbum(attachments);
+  const hasAlbum = album.length > 0;
+  if (!text && !hasAttach && !hasPoll && !hasAlbum) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
   }
   if (text.length > 4000) {
@@ -129,6 +161,20 @@ export const POST = withAuth(async (req, _ctx, user) => {
   if (hasPoll) {
     insertBody.poll_id = poll_id;
   }
+  if (hasAlbum) {
+    insertBody.attachments = album;
+  }
+
+  // Forwarded info (opsional) — hanya diisi kalau pesan ini hasil forward
+  if (body?.is_forwarded === true) {
+    insertBody.is_forwarded = true;
+    if (typeof body?.forwarded_from_user_id === "string" && UUID.test(body.forwarded_from_user_id)) {
+      insertBody.forwarded_from_user_id = body.forwarded_from_user_id;
+    }
+    if (typeof body?.forwarded_from_name === "string") {
+      insertBody.forwarded_from_name = body.forwarded_from_name.slice(0, 120);
+    }
+  }
 
   const { data, error } = await supabaseAdmin
     .from("messages")
@@ -146,7 +192,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // deskripsi lampiran kalau kosong. Jangan await — jangan block response.
   const pushBody =
     text ||
-    (hasAttach
+    (hasAlbum
+      ? `📷 ${album.length} Foto`
+      : hasAttach
       ? attachment_type === "image"
         ? "📷 Foto"
         : attachment_type === "voice"
@@ -159,11 +207,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
       : hasPoll
       ? "📊 Polling"
       : "Pesan baru");
-  sendPushToUsers([receiver_id], {
-    title: user.name,
-    body: pushBody,
-    data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
-  }).catch(() => {});
-
-  return NextResponse.json({ success: true, message: withPoll });
+  // Jangan push kalau chat ke diri sendiri (Pesan Anda / catatan pribadi).
+  if (receiver_id !== user.id) {
+    sendPushToUsers([receiver_id], {
+      title: user.name,
+      body: pushBody,
+      data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
+    }).catch(() => {});
+  }
+  // Fresh message baru dibuat → belum mungkin ada reactions, langsung []
+  return NextResponse.json({ success: true, message: { ...withPoll, reactions: [] } });
 });

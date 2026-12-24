@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MessageListSkeleton } from "@/components/Skeleton";
@@ -7,6 +7,15 @@ import EmptyState from "@/components/EmptyState";
 import { Lightbox } from "@/components/AttachmentView";
 import { formatTime, formatDateSeparator } from "@/lib/format";
 import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
+import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
+import ForwardModal from "@/components/ForwardModal";
+import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
+import dynamic from "next/dynamic";
+
+const MiraChart = dynamic(() => import("@/components/MiraChart"), {
+  ssr: false,
+  loading: () => <div className="mt-2 h-[230px] w-[min(520px,72vw)] rounded-lg bg-black/5 animate-pulse" />,
+});
 
 type MiraMsg = {
   id: string;
@@ -192,10 +201,13 @@ function getVideoDuration(f: File): Promise<number> {
   });
 }
 
+// Cache pesan Mira di localStorage (@/lib/msgCache) → tahan walau app ditutup.
+const MIRA_CACHE_KEY = "mira";
+
 export default function MiraRoom() {
   const router = useRouter();
-  const [messages, setMessages] = useState<MiraMsg[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [messages, setMessages] = useState<MiraMsg[]>(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) ?? []);
+  const [loading, setLoading] = useState(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) === null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [atts, setAtts] = useState<LocalAtt[]>([]);
@@ -212,7 +224,50 @@ export default function MiraRoom() {
   } | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const firstScrollRef = useRef(true);
+  // Pagination "muat pesan lebih lama" (scroll ke atas → load pesan lama).
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const prependRef = useRef<{ h: number; t: number } | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  // Context menu (long-press / klik-kanan) + forward — biar Mira punya
+  // Teruskan/Salin kayak chat biasa.
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: MiraMsg } | null>(null);
+  const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
+
+  // Teks bersih buat copy/forward — buang tag <pilihan> & penanda bold.
+  function plainText(content: string): string {
+    return (content ?? "").replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "").replace(/\*\*/g, "").trim();
+  }
+  function ctxItems(m: MiraMsg): MenuItem[] {
+    const items: MenuItem[] = [{ key: "reply", label: "Balas" }];
+    if (plainText(m.content)) {
+      items.push({ key: "copy", label: "Salin" });
+      items.push({ key: "forward", label: "Teruskan" });
+    }
+    return items;
+  }
+  function onCtxPick(action: MenuAction, m: MiraMsg) {
+    if (action === "reply") {
+      startReply(m);
+    } else if (action === "copy") {
+      const t = plainText(m.content);
+      if (t) navigator.clipboard?.writeText(t).catch(() => { });
+    } else if (action === "forward") {
+      const t = plainText(m.content);
+      setForwardPayload([
+        {
+          content: t,
+          attachment_url: null,
+          attachment_type: null,
+          attachment_name: null,
+          attachment_size: null,
+          attachment_duration: null,
+          poll_id: null,
+        },
+      ]);
+    }
+  }
 
   function excerptOf(m: MiraMsg): string {
     const text = (m.content ?? "").trim();
@@ -236,12 +291,17 @@ export default function MiraRoom() {
       longPressRef.current = null;
     }
   }
-
-  function handleTouchStart(m: MiraMsg) {
+  function handleTouchStart(e: React.TouchEvent, m: MiraMsg) {
     if (m.id.startsWith("optimistic-")) return;
+    const t = e.touches[0];
+    const x = t?.clientX ?? window.innerWidth / 2;
+    const y = t?.clientY ?? window.innerHeight / 2;
     cancelLongPress();
     longPressRef.current = setTimeout(() => {
-      startReply(m);
+      if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+        try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
+      }
+      setCtxMenu({ x, y, msg: m });
       longPressRef.current = null;
     }, 450);
   }
@@ -259,20 +319,68 @@ export default function MiraRoom() {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch("/api/mira/messages");
+      const r = await fetch("/api/mira/messages?limit=300");
       const d = await r.json();
-      if (d.success) setMessages(d.messages);
+      if (d.success) {
+        setMessages(d.messages);
+        setHasMore(!!d.has_more);
+        setCachedMessages(MIRA_CACHE_KEY, d.messages); // simpan ke localStorage
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
+  // Muat batch pesan yang LEBIH LAMA dari pesan paling atas (pagination).
+  // Dipicu: scroll ke paling atas ATAU klik tombol "Muat pesan lebih lama".
+  const loadOlder = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    const oldest = messages[0];
+    if (!oldest || oldest.id.startsWith("optimistic-")) return;
+    setLoadingMore(true);
+    const scroller = scrollerRef.current;
+    const prevH = scroller ? scroller.scrollHeight : 0;
+    const prevT = scroller ? scroller.scrollTop : 0;
+    try {
+      const r = await fetch(
+        `/api/mira/messages?limit=100&before=${encodeURIComponent(oldest.created_at)}`
+      );
+      const d = await r.json();
+      if (d.success && Array.isArray(d.messages)) {
+        setHasMore(!!d.has_more);
+        if (d.messages.length > 0) {
+          setMessages((prev) => {
+            const seen = new Set(prev.map((m) => m.id));
+            const older = (d.messages as MiraMsg[]).filter((m) => !seen.has(m.id));
+            if (older.length === 0) return prev;
+            // Tandai update ini = PREPEND → posisi scroll dipertahankan (bukan ke bawah).
+            prependRef.current = { h: prevH, t: prevT };
+            return [...older, ...prev];
+          });
+        }
+      }
+    } catch {
+      /* jaringan mati — biarin, bisa dicoba lagi */
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, messages]);
+
   useEffect(() => {
     load();
   }, [load]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (messages.length === 0) return;
+    const scroller = scrollerRef.current;
+    // Habis prepend pesan lama → pertahankan posisi scroll (jangan loncat ke bawah).
+    if (prependRef.current && scroller) {
+      const { h, t } = prependRef.current;
+      prependRef.current = null;
+      scroller.scrollTop = scroller.scrollHeight - h + t;
+      return;
+    }
+    // Pesan baru / pertama kali buka → scroll ke bawah.
     bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
     firstScrollRef.current = false;
   }, [messages.length]);
@@ -519,7 +627,13 @@ export default function MiraRoom() {
       </div>
 
       {/* Chat area */}
-      <div className="flex-1 overflow-y-auto chat-wallpaper px-3 md:px-6 py-3">
+      <div
+        ref={scrollerRef}
+        onScroll={(e) => {
+          if (e.currentTarget.scrollTop < 80) loadOlder();
+        }}
+        className="flex-1 overflow-y-auto chat-wallpaper px-3 md:px-6 py-3"
+      >
         {loading ? (
           <MessageListSkeleton rows={6} />
         ) : messages.length === 0 ? (
@@ -538,6 +652,18 @@ export default function MiraRoom() {
           </div>
         ) : (
           <>
+            {hasMore && (
+              <div className="flex justify-center py-2">
+                <button
+                  type="button"
+                  onClick={loadOlder}
+                  disabled={loadingMore}
+                  className="text-[12.5px] font-medium text-[color:var(--brand-700)] bg-white ring-1 ring-[color:var(--border-default)] rounded-full px-3 py-1 hover:bg-slate-50 disabled:opacity-50 transition"
+                >
+                  {loadingMore ? "Memuat…" : "Muat pesan lebih lama"}
+                </button>
+              </div>
+            )}
             {grouped.map((g) => (
               <div key={g.key}>
                 <div className="flex justify-center my-3">
@@ -569,10 +695,15 @@ export default function MiraRoom() {
                       {!mine && consecutive && <div className="w-[36px] shrink-0" aria-hidden />}
                       <div
                         className="relative max-w-[85%] md:max-w-[70%]"
-                        onTouchStart={() => handleTouchStart(m)}
+                        onTouchStart={(e) => handleTouchStart(e, m)}
                         onTouchEnd={cancelLongPress}
                         onTouchMove={cancelLongPress}
                         onTouchCancel={cancelLongPress}
+                        onContextMenu={(e) => {
+                          if (m.id.startsWith("optimistic-")) return;
+                          e.preventDefault();
+                          setCtxMenu({ x: e.clientX, y: e.clientY, msg: m });
+                        }}
                       >
                         {canReply && (
                           <button
@@ -653,6 +784,7 @@ export default function MiraRoom() {
                               {renderContent(parsed.text)}
                             </div>
                           )}
+                          {!mine && m.metadata?.chart ? <MiraChart raw={m.metadata.chart} /> : null}
                           {showOptions && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               {parsed.options.map((opt) => (
@@ -798,6 +930,24 @@ export default function MiraRoom() {
         <Lightbox
           url={lightboxUrl}
           onClose={() => setLightboxUrl(null)}
+        />
+      )}
+
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxItems(ctxMenu.msg)}
+          onPick={(a) => onCtxPick(a, ctxMenu.msg)}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {forwardPayload && (
+        <ForwardModal
+          payloads={forwardPayload}
+          onClose={() => setForwardPayload(null)}
+          onDone={() => setForwardPayload(null)}
         />
       )}
     </div>

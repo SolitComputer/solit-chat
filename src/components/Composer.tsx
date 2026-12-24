@@ -25,6 +25,10 @@ export type OutgoingAttachment = {
   duration?: number; // detik — voice note & video note
 };
 
+// BATCH ALBUM: 1 item di dalam album (banyak foto/video jadi 1 pesan grid).
+// Sama seperti OutgoingAttachment + caption per-foto (opsional).
+export type OutgoingAlbumItem = OutgoingAttachment & { caption?: string };
+
 export type ComposerHandle = {
   focus: () => void;
   addFile: (file: File) => void;
@@ -40,7 +44,9 @@ type Props = {
   onSend: (
     text: string,
     attachment: OutgoingAttachment | null,
-    pollId: string | null
+    pollId: string | null,
+    // BATCH ALBUM: kalau diisi (banyak foto), kirim sebagai 1 pesan album.
+    attachments?: OutgoingAlbumItem[] | null
   ) => Promise<void>;
   // Opsional — kalau ada (mode grup), aktifin autocomplete @mention.
   mentionMembers?: GroupMember[];
@@ -91,6 +97,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const captureRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const draftKeyRef = useRef<string | undefined>(undefined);
+  // Tombol kamera: tap = kamera foto, tahan = rekam pesan kamera (video note).
+  const camPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const camLongFiredRef = useRef(false);
 
   // Draft ala WA: pas buka/ganti chat, muat draft chat ini ke kolom ketik.
   // Simpan draft dilakukan di onTextChange/insertEmoji/onPickMention (bukan di effect
@@ -214,8 +223,13 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
     if (files.length === 0) return;
-    const allImages = files.length > 0 && files.every((f) => f.type.startsWith("image/"));
-    if (files.length > 1 && allImages) {
+    // BATCH: terima campuran foto + video (dulu cuma image-only)
+    const allMedia = files.length > 0 && files.every(
+      (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
+    );
+    // Semua media (1+ foto/video) → buka MultiPhotoPreview fullscreen ala WA.
+    // Preview kecil di composer cuma untuk dokumen (PDF/docx/dll).
+    if (allMedia) {
       setMultiPhotos(files);
       return;
     }
@@ -511,7 +525,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const busy = disabled || uploading || sending;
 
   return (
-    <div className="bg-white border-t border-[color:var(--border-default)] px-3 py-2 relative">
+<div className="bg-white dark:bg-slate-900 border-t border-[color:var(--border-default)] px-3 py-2 relative">
       {/* Reply preview */}
       {replyTo && !editing && (
         <div className="mb-2 bg-[color:var(--brand-50)] rounded-xl px-3 py-2 flex items-start gap-2 shadow-[var(--sh-xs)] border-l-[3px] border-[color:var(--brand-600)]">
@@ -737,18 +751,34 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           placeholder={editing ? "Edit pesan..." : file ? "Tambahkan keterangan..." : "Ketik pesan"}
            rows={1}
           disabled={disabled || uploading}
-          className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white transition-all placeholder:text-slate-400"
+className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white dark:focus:bg-slate-800 transition-all text-slate-900 dark:text-slate-100 caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
 
         {!editing && !text.trim() && !file ? (
           <>
             <button
               type="button"
-              onClick={() => setCameraOpen(true)}
+              onPointerDown={() => {
+                camLongFiredRef.current = false;
+                camPressRef.current = setTimeout(() => {
+                  camLongFiredRef.current = true; // tahan → rekam pesan kamera
+                  if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+                    try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
+                  }
+                  setCameraOpen(true);
+                }, 350);
+              }}
+              onPointerUp={() => { if (camPressRef.current) { clearTimeout(camPressRef.current); camPressRef.current = null; } }}
+              onPointerLeave={() => { if (camPressRef.current) { clearTimeout(camPressRef.current); camPressRef.current = null; } }}
+              onPointerCancel={() => { if (camPressRef.current) { clearTimeout(camPressRef.current); camPressRef.current = null; } }}
+              onClick={() => {
+                if (camLongFiredRef.current) { camLongFiredRef.current = false; return; } // barusan tahan → jangan buka kamera foto
+                pickFileAccept("image/*", "environment"); // tap → kamera foto langsung
+              }}
               disabled={busy}
               className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
-              title="Rekam pesan kamera"
-              aria-label="Rekam pesan kamera"
+              title="Kamera (tahan: pesan kamera)"
+              aria-label="Kamera"
             >
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
@@ -842,7 +872,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           initialFiles={multiPhotos}
           onClose={() => setMultiPhotos(null)}
           onSendAll={async (items: MultiPhotoItem[]) => {
-            // Kirim satu-per-satu berurutan supaya urutan di chat terjaga.
+            // Upload SEMUA dulu, kumpulin jadi 1 array.
+            const album: OutgoingAlbumItem[] = [];
             for (const it of items) {
               const fd = new FormData();
               fd.append("file", it.file);
@@ -851,14 +882,26 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               if (!d.success) {
                 throw new Error(d.message || "Upload gagal");
               }
-              const attachment: OutgoingAttachment = {
+              album.push({
                 url: d.path,
-                type: "image",
+                type: it.file.type.startsWith("video/") ? "video" : "image",
                 name: d.name,
                 size: d.size,
-              };
-              await onSend(it.caption.trim(), attachment, null);
+                caption: it.caption.trim() || undefined,
+              });
             }
+            // 1 media → kirim sebagai attachment tunggal biasa (bukan album isi 1).
+            if (album.length === 1) {
+              const only = album[0];
+              await onSend(
+                only.caption ?? "",
+                { url: only.url, type: only.type, name: only.name, size: only.size },
+                null
+              );
+              return;
+            }
+            // >1 media → KIRIM SEKALI sebagai 1 pesan album (grid ala WA).
+            await onSend("", null, null, album);
           }}
         />
       )}

@@ -55,6 +55,9 @@ export default function NewChatModal({ onClose, onPick }: Props) {
   const qTerm = q.toLowerCase().trim();
   const aiMatchesQuery = (name: string) => !qTerm || name.toLowerCase().includes(qTerm);
   const aiVisible = (showMira && aiMatchesQuery("Mira")) || (showMelody && aiMatchesQuery("Melody"));
+  // Pesan Anda (catatan pribadi) — biar bisa kecari juga lewat search.
+  const selfMatches =
+    !!me && (!qTerm || me.name.toLowerCase().includes(qTerm) || "pesan anda catatan pribadi saya".includes(qTerm));
 
   function openAi(slug: "mira" | "melody") {
     onClose();
@@ -90,6 +93,33 @@ export default function NewChatModal({ onClose, onPick }: Props) {
           />
         </div>
         <div className="flex-1 overflow-y-auto">
+          {/* ===== Pesan Anda (catatan pribadi) — chat ke diri sendiri ala WA ===== */}
+          {me && selfMatches && (
+            <>
+              <button
+                type="button"
+                onClick={() => onPick(me.id)}
+                className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 active:bg-slate-100 text-left transition"
+              >
+                <span className="relative shrink-0">
+                  <Avatar id={me.id} name={me.name} photoUrl={null} size={40} />
+                  <span className="absolute -bottom-0.5 -right-0.5 w-[18px] h-[18px] rounded-full bg-[#0e7490] text-white flex items-center justify-center ring-2 ring-white">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+                      <polyline points="14 2 14 8 20 8" />
+                    </svg>
+                  </span>
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-sm text-slate-900 truncate">
+                    {me.name} <span className="text-slate-500 font-normal">(Anda)</span>
+                  </div>
+                  <div className="text-xs text-slate-600 truncate">Catatan pribadi · pesan ke diri sendiri</div>
+                </div>
+              </button>
+              <div className="mt-1 mb-1 h-px bg-slate-100" />
+            </>
+          )}
           {/* ===== AI (Mira / Melody) — mirip "Meta AI" di WA ===== */}
           {aiVisible && (
             <>
@@ -161,7 +191,7 @@ export default function NewChatModal({ onClose, onPick }: Props) {
           )}
 
           {loading && <div className="p-4 text-sm text-gray-500">Memuat...</div>}
-          {!loading && filtered.length === 0 && !aiVisible && (
+                   {!loading && filtered.length === 0 && !aiVisible && !selfMatches && (
             <div className="p-4 text-sm text-gray-500 text-center">
               Tidak ada hasil
             </div>

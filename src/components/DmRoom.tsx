@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import Avatar from "@/components/Avatar";
-import Composer, { ComposerHandle, OutgoingAttachment } from "@/components/Composer";
+import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from "@/components/Composer";
 import MessageBubble from "@/components/MessageBubble";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
@@ -15,12 +15,13 @@ import UserProfilePanel from "@/components/UserProfilePanel";
 import AvatarPopup from "@/components/AvatarPopup";
 import ChatThemePicker from "@/components/ChatThemePicker";
 import { getThemeId, getPreset, presetToStyle } from "@/lib/chatTheme";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import PresenceLine from "@/components/PresenceLine";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { dmTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
+import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
 import { useIsTouch } from "@/lib/useIsTouch";
@@ -35,12 +36,19 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+// ── Cache antar-buka chat (biar gak skeleton tiap masuk DM) ──────────────
+// Level modul: bertahan selama app hidup, hilang kalau reload halaman.
+// pesan DM sekarang di localStorage (@/lib/msgCache) → tahan walau app ditutup
+let meCache: string | null = null;                 // id gw (gak berubah 1 sesi)
+let usersCache: Other[] | null = null;             // daftar user (jarang berubah)
+
 export default function DmRoom({ userId }: { userId: string }) {
+  const router = useRouter();
   const isTouch = useIsTouch();
-  const [me, setMe] = useState<string | null>(null);
-  const [other, setOther] = useState<Other | null>(null);
-  const [messages, setMessages] = useState<BubbleMsg[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [me, setMe] = useState<string | null>(meCache);
+  const [other, setOther] = useState<Other | null>(() => usersCache?.find((u) => u.id === userId) ?? null);
+   const [messages, setMessages] = useState<BubbleMsg[]>(() => getCachedMessages<BubbleMsg>(`dm:${userId}`) ?? []);
+  const [loading, setLoading] = useState(() => getCachedMessages<BubbleMsg>(`dm:${userId}`) === null);
 
   const [replyTo, setReplyTo] = useState<BubbleMsg | null>(null);
   const [editing, setEditing] = useState<BubbleMsg | null>(null);
@@ -48,6 +56,8 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg } | null>(null);
+  // DESKTOP: menu dari right-click / 2-finger tap di area wallpaper chat
+  const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -119,6 +129,9 @@ export default function DmRoom({ userId }: { userId: string }) {
     return diff >= 0 && diff <= 60_000;
   }, [otherLastSeen]);
 
+  // Self-chat "Pesan Anda" (catatan pribadi) — lawan chat = diri sendiri.
+  const isSelf = me === userId;
+
   // BATCH 2.3: tutup overlay (profil user, search, select mode, forward,
   // context menu) via back button Android — sebelum navigasi balik.
   useEffect(() => {
@@ -138,9 +151,21 @@ export default function DmRoom({ userId }: { userId: string }) {
       if (replyTo) { setReplyTo(null); ev.detail.handled.v = true; return; }
       if (editing) { setEditing(null); ev.detail.handled.v = true; return; }
     }
+    // DESKTOP: Escape = tutup chat (kalo nggak lagi ada overlay / search)
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      // Jangan intercept kalo lagi ada overlay / search / select — biarin
+      // handler masing-masing yang handle Escape-nya.
+      if (forwardPayload || ctxMenu || showProfile || searchOpen || selectMode || replyTo || editing || showThemePicker) return;
+      router.push("/");
+    }
     window.addEventListener("app:back", onBack);
-    return () => window.removeEventListener("app:back", onBack);
-  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("app:back", onBack);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -168,6 +193,7 @@ export default function DmRoom({ userId }: { userId: string }) {
     const d = await r.json();
     if (d.success) {
       setMessages(d.messages);
+         setCachedMessages(`dm:${userId}`, d.messages); // simpan ke localStorage → buka lagi instan
       // Setiap kali GET ini men-mark messages jadi "read" di DB, kita HARUS kabari
       // ruang pengirim biar ticks 1→2 realtime. Kalau nggak, centang cuma update
       // waktu user keluar-masuk chat.
@@ -180,23 +206,66 @@ export default function DmRoom({ userId }: { userId: string }) {
   }, [userId, me]);
 
   useEffect(() => {
+    // /api/me gak pernah berubah 1 sesi → fetch sekali, sisanya dari cache.
+    if (meCache) {
+      setMe(meCache);
+    } else {
+      fetch("/api/me")
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.success) {
+            meCache = d.user.id;
+            setMe(d.user.id);
+          }
+        });
+    }
+    // Daftar user jarang berubah → fetch sekali, cari "other" dari cache.
+    if (usersCache) {
+      const u = usersCache.find((x) => x.id === userId);
+      if (u) setOther(u);
+    } else {
+      fetch("/api/users")
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.success) {
+            usersCache = d.users;
+            const u = d.users.find((x: Other) => x.id === userId);
+            if (u) setOther(u);
+          }
+        });
+    }
+  }, [userId]);
+
+  // Self-chat: /api/users exclude diri sendiri, jadi ambil profil sendiri
+  // dari /api/me biar header (nama + avatar) tetap keisi.
+  useEffect(() => {
+    if (me !== userId) return; // bukan self-chat
+    if (other) return; // udah keisi
     fetch("/api/me")
       .then((r) => r.json())
       .then((d) => {
-        if (d.success) setMe(d.user.id);
-      });
-    fetch("/api/users")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) {
-          const u = d.users.find((x: Other) => x.id === userId);
-          if (u) setOther(u);
+        if (d.success && d.user?.id === userId) {
+          setOther({
+            id: d.user.id,
+            name: d.user.name,
+            role: d.user.role,
+            profile_photo_url: d.user.profile_photo_url ?? null,
+          });
         }
-      });
-  }, [userId]);
+      })
+      .catch(() => {});
+  }, [me, userId, other]);
 
   useEffect(() => {
-    setLoading(true);
+    // Ada di cache → tampil instan (gak skeleton), fetch terbaru jalan di belakang.
+    // Belum ada → baru skeleton.
+      const cached = getCachedMessages<BubbleMsg>(`dm:${userId}`);
+    if (cached) {
+      setMessages(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     load().finally(() => setLoading(false));
   }, [load]);
 
@@ -270,7 +339,8 @@ export default function DmRoom({ userId }: { userId: string }) {
   async function send(
     text: string,
     attachment: OutgoingAttachment | null,
-    pollId: string | null
+    pollId: string | null,
+    attachments?: OutgoingAlbumItem[] | null
   ) {
     const body: Record<string, any> = { receiver_id: userId, content: text };
     if (attachment) {
@@ -279,6 +349,16 @@ export default function DmRoom({ userId }: { userId: string }) {
       body.attachment_name = attachment.name;
       body.attachment_size = attachment.size;
       if (typeof attachment.duration === "number") body.attachment_duration = attachment.duration;
+    }
+    // BATCH ALBUM: banyak foto → kirim array attachments (1 pesan = album grid).
+    if (attachments && attachments.length > 0) {
+      body.attachments = attachments.map((a) => ({
+        url: a.url,
+        type: a.type,
+        name: a.name,
+        size: a.size,
+        caption: a.caption ?? null,
+      }));
     }
     if (pollId) body.poll_id = pollId;
     if (replyTo) body.reply_to_id = replyTo.id;
@@ -461,6 +541,12 @@ export default function DmRoom({ userId }: { userId: string }) {
         key: "clear",
         label: "Bersihkan Obrolan",
         onClick: doClearChat,
+      },
+      // DESKTOP: shortcut cepat tutup chat (mobile pake back arrow di kiri)
+      {
+        key: "close",
+        label: "Tutup Chat",
+        onClick: () => router.push("/"),
       },
     ];
   }
@@ -670,7 +756,7 @@ export default function DmRoom({ userId }: { userId: string }) {
                   photoUrl={other.profile_photo_url ?? null}
                   size={40}
                   // BATCH 4a: titik hijau pas lawan online.
-                  onlineDot={otherOnline}
+                                onlineDot={isSelf ? false : otherOnline}
                 />
               </button>
             ) : (
@@ -681,9 +767,16 @@ export default function DmRoom({ userId }: { userId: string }) {
               onClick={() => other && setShowProfile(true)}
               className="flex-1 min-w-0 text-left hover:opacity-90"
             >
-              <div className="text-[15px] font-semibold text-slate-900 truncate">{other?.name ?? "..."}</div>
-              {/* BATCH 4a: subtitle presence pakai data asli. */}
-              <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
+                         <div className="text-[15px] font-semibold text-slate-900 truncate">
+                {other?.name ?? "..."}
+                {isSelf && <span className="text-slate-500 font-normal"> (Anda)</span>}
+              </div>
+              {isSelf ? (
+                <div className="text-[12px] text-slate-500 truncate">Catatan pribadi</div>
+              ) : (
+                /* BATCH 4a: subtitle presence pakai data asli. */
+                <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
+              )}
             </button>
           </div>
           <button
@@ -762,6 +855,13 @@ export default function DmRoom({ userId }: { userId: string }) {
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
+        onContextMenu={(e) => {
+          // Cuma trigger kalo klik di area kosong wallpaper (bukan di bubble pesan).
+          // Bubble punya onContextMenu sendiri → biarin itu yang handle.
+          if ((e.target as HTMLElement).closest('[id^="msg-"]')) return;
+          e.preventDefault();
+          setWallMenu({ x: e.clientX, y: e.clientY });
+        }}
         className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
         style={wpStyle}
       >
@@ -862,6 +962,47 @@ export default function DmRoom({ userId }: { userId: string }) {
           onPick={(a) => onMenuPick(a, ctxMenu.msg)}
           onClose={() => setCtxMenu(null)}
         />
+      )}
+
+      {/* Menu context dari right-click wallpaper chat (ala WA Web) */}
+      {wallMenu && (
+        <>
+          <div className="fixed inset-0 z-[60]" onClick={() => setWallMenu(null)} />
+          <div
+            className="fixed z-[61] bg-white rounded-xl shadow-[var(--sh-md)] ring-1 ring-black/10 overflow-hidden min-w-[200px] py-1 animate-fade-in-up"
+            style={{ top: wallMenu.y, left: wallMenu.x }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                setSelectMode(true);
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <polyline points="9 12 11 14 15 10" />
+              </svg>
+              Pilih Pesan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWallMenu(null);
+                router.push("/");
+              }}
+              className="w-full text-left px-4 py-2.5 text-[14px] hover:bg-slate-50 flex items-center gap-3 text-slate-700"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+              </svg>
+              Tutup Chat
+            </button>
+          </div>
+        </>
       )}
 
       {forwardPayload && (

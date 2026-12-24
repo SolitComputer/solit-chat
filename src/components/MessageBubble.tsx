@@ -1,6 +1,6 @@
 "use client";
-import { useRef, useState } from "react";
-import AttachmentView from "@/components/AttachmentView";
+import { memo, useRef, useState } from "react";
+import AttachmentView, { AlbumGrid } from "@/components/AttachmentView";
 import Avatar from "@/components/Avatar";
 import PollView from "@/components/PollView";
 import Ticks from "@/components/Ticks";
@@ -34,6 +34,7 @@ type Props = {
   onForward?: () => void; // teruskan pesan ini (dipakai preview foto, poin 22)
   onSendReply?: (text: string) => void | Promise<void>; // balas foto dari dalam lightbox (ala WA)
   onOpenMention?: (userId: string) => void; // pencet chip @mention → buka profil user
+  onReactMessage?: (messageId: string, emoji: string) => void; // klik chip reaction → toggle react
   onPollUpdate: (poll: Poll) => void;
 };
 
@@ -152,7 +153,7 @@ function renderContentWithMentions(
   return out;
 }
 
-export default function MessageBubble({
+function MessageBubble({
   msg,
   mine,
   conv,
@@ -176,6 +177,7 @@ export default function MessageBubble({
   onForward,
   onSendReply,
   onOpenMention,
+  onReactMessage,
   onPollUpdate,
 }: Props) {
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -203,11 +205,10 @@ export default function MessageBubble({
         if (typeof navigator !== "undefined" && "vibrate" in navigator) {
           try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
         }
-        if (isTouch && onLongPressSelect) {
-          onLongPressSelect();
-        } else {
-          onOpenMenu(startX.current, startY.current);
-        }
+        // Long press (mobile) & right-click (desktop) sama: buka context menu
+        // dengan reaction row + menu items (ala WA mobile & WA Web).
+        // Masuk multi-select mode sekarang via menu item "Pilih" di dalamnya.
+        onOpenMenu(startX.current, startY.current);
       }
     }, 450);
   }
@@ -299,11 +300,16 @@ export default function MessageBubble({
 
   // Spasi antar bubble: rapat kalau consecutive, lega kalau bukan.
   const wrapSpacing = consecutive ? "mt-[2px]" : "mt-1.5";
+  // Kalau ada reaction chip (absolute -bottom-2.5 keluar bubble ~10px), kasih
+  // space ekstra supaya chip nggak ketutup bubble berikutnya (ala WA Web).
+  const hasReactions =
+    !msg.is_deleted && Array.isArray(msg.reactions) && msg.reactions.length > 0;
+  const wrapExtraBottom = hasReactions ? "mb-3" : "";
 
   return (
     <div
       id={`msg-${msg.id}`}
-      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20 ${wrapSpacing} transition-colors ${
+      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20 ${wrapSpacing} ${wrapExtraBottom} transition-colors ${
         selectMode ? "cursor-pointer" : ""
       } ${selected ? "-mx-4 px-4 bg-[color:var(--brand-50)]" : ""}`}
       onClick={onClick}
@@ -335,12 +341,23 @@ export default function MessageBubble({
 
       {conv === "group" && !mine && (
         <div className="mb-0.5 shrink-0" style={{ visibility: showSender ? "visible" : "hidden" }}>
-          <Avatar
-            id={msg.sender_id}
-            name={msg.sender_name ?? "—"}
-            photoUrl={msg.sender_photo_url ?? null}
-            size={28}
-          />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (msg.sender_id) onOpenMention?.(msg.sender_id);
+            }}
+            disabled={!showSender || !msg.sender_id}
+            className="block rounded-full hover:ring-2 hover:ring-[color:var(--brand-300)] transition cursor-pointer disabled:cursor-default"
+            title={msg.sender_name ? `Lihat profil ${msg.sender_name}` : undefined}
+          >
+            <Avatar
+              id={msg.sender_id}
+              name={msg.sender_name ?? "—"}
+              photoUrl={msg.sender_photo_url ?? null}
+              size={28}
+            />
+          </button>
         </div>
       )}
       <div
@@ -366,13 +383,43 @@ export default function MessageBubble({
             </svg>
           </div>
         )}
-
         {conv === "group" && !mine && showSender && (
-          <div
-            className="text-[12px] font-semibold px-1.5 pb-0.5"
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (msg.sender_id) onOpenMention?.(msg.sender_id);
+            }}
+            className="block text-left text-[12px] font-semibold px-1.5 pb-0.5 hover:underline cursor-pointer"
             style={{ color: avatarColor(msg.sender_id) }}
+            title={`Lihat profil ${msg.sender_name ?? ""}`}
           >
             {msg.sender_name ?? "—"}
+          </button>
+        )}
+
+        {/* Forwarded label ala Telegram — "↱ Diteruskan dari {nama}" */}
+        {msg.is_forwarded && !msg.is_deleted && (
+          <div
+            className={`flex items-center gap-1.5 px-1.5 pt-0.5 pb-1 text-[12px] italic ${
+              mine ? "text-white/80" : "text-slate-500"
+            }`}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="15 17 20 12 15 7" />
+              <path d="M4 18v-2a4 4 0 014-4h12" />
+            </svg>
+            <span>
+              Diteruskan
+              {msg.forwarded_from_name && (
+                <>
+                  {" "}dari{" "}
+                  <span className={`font-semibold ${mine ? "text-white" : "text-slate-700"}`}>
+                    {msg.forwarded_from_name}
+                  </span>
+                </>
+              )}
+            </span>
           </div>
         )}
 
@@ -426,7 +473,14 @@ export default function MessageBubble({
           </div>
         ) : (
           <>
-            {msg.attachment_url && (
+            {Array.isArray(msg.attachments_signed) && msg.attachments_signed.length > 0 ? (
+              <AlbumGrid
+                items={msg.attachments_signed}
+                senderName={mine ? "Anda" : (msg.sender_name ?? "")}
+                sentAt={msg.created_at}
+                onSendReply={onSendReply}
+              />
+            ) : msg.attachment_url ? (
               <AttachmentView
                 url={msg.attachment_signed_url ?? null}
                 type={msg.attachment_type}
@@ -440,7 +494,7 @@ export default function MessageBubble({
                 onForward={onForward}
                 onSendReply={onSendReply}
               />
-            )}
+            ) : null}
             {msg.poll && (
               <PollView poll={msg.poll} tone={mine ? "out" : "in"} onVoted={onPollUpdate} />
             )}
@@ -465,7 +519,53 @@ export default function MessageBubble({
           <span className="tabular-nums">{formatTime(msg.created_at)}</span>
           {tickState && <Ticks state={tickState} inverted={!isVideoNote && mine} />}
         </div>
+
+        {/* Reaction chip ala WA Web — pill putih overlap di pojok bawah bubble */}
+        {!msg.is_deleted && Array.isArray(msg.reactions) && msg.reactions.length > 0 && (
+          <div
+            className={`absolute -bottom-2.5 ${
+              mine ? "right-2" : "left-2"
+            } flex items-center gap-0.5 bg-white dark:bg-slate-700 rounded-full pl-1 pr-1.5 py-0.5 shadow-[var(--sh-sm)] ring-1 ring-black/5 dark:ring-white/10 z-10 animate-fade-in`}
+          >
+            {msg.reactions.map((r) => (
+              <button
+                key={r.emoji}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReactMessage?.(msg.id, r.emoji);
+                }}
+                className={`flex items-center gap-0.5 px-1 py-0.5 rounded-full text-[12px] leading-none hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 transition ${
+                  r.me
+                    ? "font-semibold text-[color:var(--brand-700)] dark:text-[color:var(--brand-300)]"
+                    : "text-slate-700 dark:text-slate-200"
+                }`}
+                title={`${r.count} react ${r.emoji}${r.me ? " (termasuk kamu)" : ""} — klik untuk ${r.me ? "hapus" : "tambah"}`}
+              >
+                <span className="text-[14px] leading-none">{r.emoji}</span>
+                {r.count > 1 && <span className="font-medium tabular-nums">{r.count}</span>}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+// Parent (DmRoom/GroupRoom) ngasih callback inline → referensi fungsi ganti tiap
+// render. Comparator ini abaikan semua prop yang namanya diawali `on` (callback)
+// dan shallow-compare sisanya. `msg` cukup dibandingkan by-reference karena
+// parent nge-set pesan baru lewat state baru (bukan mutasi).
+function areEqual(prev: Readonly<Props>, next: Readonly<Props>): boolean {
+  const keys = Object.keys(next) as Array<keyof Props>;
+  for (const k of keys) {
+    if (typeof k === "string" && k.startsWith("on")) continue;
+    if ((prev as Record<string, unknown>)[k as string] !== (next as Record<string, unknown>)[k as string]) {
+      return false;
+    }
+  }
+  return Object.keys(prev).length === Object.keys(next).length;
+}
+
+export default memo(MessageBubble, areEqual);

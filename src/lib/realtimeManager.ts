@@ -37,6 +37,7 @@ const EVENTS = [
   "voted",
   "members",
   "inbox",
+  "reaction",
 ] as const;
 
 const topics = new Map<string, Entry>();
