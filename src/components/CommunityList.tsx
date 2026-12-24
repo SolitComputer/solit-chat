@@ -12,7 +12,7 @@ type Community = {
   pending_count: number;
 };
 
-export default function CommunityList() {
+export default function CommunityList({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,13 +56,15 @@ export default function CommunityList() {
   }
 
   return (
-    <div className="flex flex-col h-screen bg-[color:var(--surface-app)]">
-      <div className="safe-top bg-white border-b border-[color:var(--border-default)] px-3 py-3 flex items-center gap-3 shrink-0">
-        <button type="button" onClick={() => router.push("/")} className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-600 flex items-center justify-center" aria-label="Kembali">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></svg>
-        </button>
-        <div className="text-[19px] font-bold text-slate-900 flex-1">Komunitas</div>
-      </div>
+    <div className={`flex flex-col ${embedded ? "h-full" : "h-screen"} bg-[color:var(--surface-app)]`}>
+      {!embedded && (
+        <div className="safe-top bg-white border-b border-[color:var(--border-default)] px-3 py-3 flex items-center gap-3 shrink-0">
+          <button type="button" onClick={() => router.push("/")} className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-600 flex items-center justify-center" aria-label="Kembali">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></svg>
+          </button>
+          <div className="text-[19px] font-bold text-slate-900 flex-1">Komunitas</div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto">
         <button type="button" onClick={() => setShowCreate(true)} className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 active:bg-slate-100 transition">
