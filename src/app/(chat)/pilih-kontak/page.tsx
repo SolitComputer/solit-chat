@@ -146,6 +146,33 @@ export default function PilihKontakPage() {
           </button>
         )}
 
+        {/* Pesan Anda (catatan pribadi) — chat ke diri sendiri ala WA */}
+        {me && (!term || me.name.toLowerCase().includes(term) || "pesan anda catatan pribadi saya".includes(term)) && (
+          <button
+            type="button"
+            onClick={() => router.push(`/dm/${me.id}`)}
+            className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-700 text-left transition-colors border-b border-slate-100/60 dark:border-slate-800/60"
+          >
+            <span className="relative shrink-0">
+              <Avatar id={me.id} name={me.name} photoUrl={null} size={48} />
+              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center ring-2 ring-white dark:ring-slate-900">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                </svg>
+              </span>
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="font-semibold text-[15px] text-slate-900 dark:text-slate-100 truncate">
+                {me.name} <span className="text-slate-500 dark:text-slate-400 font-normal">(Anda)</span>
+              </div>
+              <div className="text-[13px] text-slate-500 dark:text-slate-400 truncate">
+                Catatan pribadi · pesan ke diri sendiri
+              </div>
+            </div>
+          </button>
+        )}
+
         {/* AI Section */}
         {(showMira || showMelody) && (
           <>

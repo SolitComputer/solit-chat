@@ -640,6 +640,8 @@ export default function Sidebar() {
     // BATCH 1: Mira & Melody = row AI biasa (nggak force-pin). href/avatar/
     // badge-nya khusus; pin/arsip/select dimatikan di baris ini.
     const isAi = c.is_ai;
+    // Self-chat "Pesan Anda" (catatan pribadi) — label "(Anda)" di nama.
+    const isSelfRow = c.type === "dm" && !isAi && !!me && c.id === me.id;
     const href = isAi === "mira"
       ? "/mira"
       : isAi === "melody"
@@ -782,7 +784,7 @@ export default function Sidebar() {
                   <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
                 </svg>
               )}
-              <span className="truncate">{c.name}</span>
+              <span className="truncate">{c.name}{isSelfRow ? " (Anda)" : ""}</span>
               {isAi && (
                 <span className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${isAi === "melody" ? "bg-fuchsia-50 text-fuchsia-700" : "bg-[color:var(--brand-50)] text-[color:var(--brand-700)]"}`}>
                   AI
