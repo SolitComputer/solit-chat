@@ -1374,7 +1374,7 @@ export default function Sidebar() {
             onClickCapture={onPagerClickCapture}
           >
             {/* Panel 0 — Chat (header+search+chips ikut geser) */}
-            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+            <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Solit Chat")}
               {panelSearch("Cari atau mulai chat")}
               <div className="flex items-center gap-2 px-4 py-2.5 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0">
@@ -1406,7 +1406,7 @@ export default function Sidebar() {
               </div>
             </section>
             {/* Panel 1 — Grup */}
-            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+            <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Grup")}
               {panelSearch("Cari grup...")}
               <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
@@ -1422,7 +1422,7 @@ export default function Sidebar() {
               </div>
             </section>
             {/* Panel 2 — Arsip */}
-            <section className="w-1/4 h-full flex flex-col overflow-hidden bg-white">
+            <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Arsip")}
               {panelSearch("Cari di arsip...")}
               <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
@@ -1430,7 +1430,7 @@ export default function Sidebar() {
               </div>
             </section>
             {/* Panel 3 — Profil (Anda) — BATCH 2.1 */}
-            <section className="w-1/4 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
+            <section className="w-1/5 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
               {/* Hero gradient + avatar + nama + jabatan */}
               <div className="relative shrink-0 bg-grad-profile px-2 pt-6 pb-12 overflow-hidden safe-top">
                 {/* Decorative soft blobs — kedalaman tanpa ganggu text */}
@@ -1692,7 +1692,7 @@ export default function Sidebar() {
       )}
 
       {/* BATCH 2.1: overlay Profil mobile DIHAPUS. Profil sekarang panel
-          ke-4 di dalam pager (lihat section w-1/4 bg-slate-50 di atas). */}
+          ke-4 di dalam pager (lihat section w-1/5 bg-slate-50 di atas). */}
     </div>
   );
 }
