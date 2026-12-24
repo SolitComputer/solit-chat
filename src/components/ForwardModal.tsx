@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 
 type Conv = {
@@ -17,6 +18,10 @@ type Payload = {
   attachment_size: number | null;
   attachment_duration?: number | null;
   poll_id: string | null;
+  // Forwarded info (opsional) — dari openForward di parent room
+  is_forwarded?: boolean;
+  forwarded_from_user_id?: string | null;
+  forwarded_from_name?: string | null;
 };
 
 type Props = {
@@ -26,6 +31,7 @@ type Props = {
 };
 
 export default function ForwardModal({ payloads, onClose, onDone }: Props) {
+  const router = useRouter();
   const [convs, setConvs] = useState<Conv[]>([]);
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Record<string, boolean>>({});
@@ -51,6 +57,8 @@ export default function ForwardModal({ payloads, onClose, onDone }: Props) {
     if (pickedKeys.length === 0) return;
     setBusy(true);
     setErr(null);
+    // Track tujuan terakhir yang BERHASIL — nanti auto-navigate ke sini (ala WA)
+    let lastTarget: { type: string; id: string } | null = null;
     try {
       for (const key of pickedKeys) {
         const [type, id] = key.split(":");
@@ -65,6 +73,12 @@ export default function ForwardModal({ payloads, onClose, onDone }: Props) {
               body.attachment_duration = p.attachment_duration;
           }
           if (p.poll_id) body.poll_id = p.poll_id;
+          // Forwarded info passthrough — biar API bisa simpan "Diteruskan dari {nama}"
+          if (p.is_forwarded) {
+            body.is_forwarded = true;
+            if (p.forwarded_from_user_id) body.forwarded_from_user_id = p.forwarded_from_user_id;
+            if (p.forwarded_from_name) body.forwarded_from_name = p.forwarded_from_name;
+          }
           if (type === "dm") body.receiver_id = id;
           const url = type === "dm" ? "/api/dm" : `/api/groups/${id}/messages`;
           const r = await fetch(url, {
@@ -78,8 +92,19 @@ export default function ForwardModal({ payloads, onClose, onDone }: Props) {
             return;
           }
         }
+        // Semua payload untuk target ini sukses → simpan sebagai lastTarget
+        lastTarget = { type, id };
       }
       onDone();
+      // Auto-navigate ke tujuan terakhir yang sukses (ala WhatsApp)
+      // Kalau pilih multi-tujuan, navigate ke yang paling bawah di urutan
+      if (lastTarget) {
+        const targetUrl =
+          lastTarget.type === "dm"
+            ? `/dm/${lastTarget.id}`
+            : `/group/${lastTarget.id}`;
+        router.push(targetUrl);
+      }
     } finally {
       setBusy(false);
     }

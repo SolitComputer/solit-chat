@@ -4,13 +4,15 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { sendPushToUsers } from "@/lib/push";
+import { attachReactions } from "@/lib/reactions";
 
 export const runtime = "nodejs";
 
 const SELECT =
   "id, sender_id, receiver_id, content, is_read, is_deleted, edited_at, created_at, " +
   "attachment_url, attachment_type, attachment_name, attachment_size, attachment_duration, " +
-  "reply_to_id, pinned_at, poll_id, attachments";
+  "reply_to_id, pinned_at, poll_id, attachments, " +
+  "is_forwarded, forwarded_from_user_id, forwarded_from_name";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -89,9 +91,15 @@ export const GET = withAuth(async (req, _ctx, user) => {
 
   const withSigned = await attachSignedUrls((data ?? []) as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);
+  // Attach reactions per pesan (grouped by emoji + flag `me`)
+  const withReactions = await attachReactions(
+    withPolls,
+    "dm_message_reactions",
+    user.id
+  );
   return NextResponse.json({
     success: true,
-    messages: withPolls,
+    messages: withReactions,
     read_changed: readChanged,
   });
 });
@@ -157,6 +165,17 @@ export const POST = withAuth(async (req, _ctx, user) => {
     insertBody.attachments = album;
   }
 
+  // Forwarded info (opsional) — hanya diisi kalau pesan ini hasil forward
+  if (body?.is_forwarded === true) {
+    insertBody.is_forwarded = true;
+    if (typeof body?.forwarded_from_user_id === "string" && UUID.test(body.forwarded_from_user_id)) {
+      insertBody.forwarded_from_user_id = body.forwarded_from_user_id;
+    }
+    if (typeof body?.forwarded_from_name === "string") {
+      insertBody.forwarded_from_name = body.forwarded_from_name.slice(0, 120);
+    }
+  }
+
   const { data, error } = await supabaseAdmin
     .from("messages")
     .insert(insertBody)
@@ -196,5 +215,6 @@ export const POST = withAuth(async (req, _ctx, user) => {
       data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
     }).catch(() => {});
   }
-  return NextResponse.json({ success: true, message: withPoll });
+  // Fresh message baru dibuat → belum mungkin ada reactions, langsung []
+  return NextResponse.json({ success: true, message: { ...withPoll, reactions: [] } });
 });

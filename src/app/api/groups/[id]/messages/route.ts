@@ -5,6 +5,7 @@ import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { sendPushToUsers } from "@/lib/push";
 import { extractMentions } from "@/lib/mentions";
+import { attachReactions } from "@/lib/reactions";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,8 @@ const SELECT =
   "id, group_id, sender_id, sender_name, sender_role, content, reply_to_id, " +
   "is_deleted, edited_at, created_at, pinned_at, poll_id, attachment_duration, " +
   "attachment_url, attachment_type, attachment_name, attachment_size, " +
-  "mentions_user_ids, mentions_all, attachments";
+  "mentions_user_ids, mentions_all, attachments, " +
+  "is_forwarded, forwarded_from_user_id, forwarded_from_name";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Sanitasi array album dari body — cuma field yang diizinin, cap 20 item.
@@ -145,14 +147,20 @@ export const GET = withAuth(async (req, ctx, user) => {
   const withSigned = await attachSignedUrls((msgs ?? []) as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);
   const withPhotos = await attachSenderPhotos(withPolls as any[]);
-  const withCounts = withPhotos.map((m: any) => ({
+   const withCounts = withPhotos.map((m: any) => ({
     ...m,
     read_count: readCount.get(m.id) ?? 0,
   }));
+  // Attach reactions per pesan (grouped by emoji + flag `me`)
+  const withReactions = await attachReactions(
+    withCounts,
+    "group_message_reactions",
+    user.id
+  );
 
   return NextResponse.json({
     success: true,
-    messages: withCounts,
+    messages: withReactions,
     member_count,
     member_ids: mids,
   });
@@ -217,6 +225,17 @@ export const POST = withAuth(async (req, ctx, user) => {
   const album = sanitizeAlbum(body?.attachments);
   const hasAlbum = album.length > 0;
 
+  // Forwarded info (opsional) — hanya diisi kalau pesan ini hasil forward
+  const is_forwarded = body?.is_forwarded === true;
+  const forwarded_from_user_id =
+    is_forwarded && typeof body?.forwarded_from_user_id === "string" && UUID.test(body.forwarded_from_user_id)
+      ? body.forwarded_from_user_id
+      : null;
+  const forwarded_from_name =
+    is_forwarded && typeof body?.forwarded_from_name === "string"
+      ? body.forwarded_from_name.slice(0, 120)
+      : null;
+
   if (!text && !attachment_url && !poll_id && !hasAlbum) {
     return NextResponse.json({ success: false, message: "Pesan kosong" }, { status: 400 });
   }
@@ -247,6 +266,9 @@ export const POST = withAuth(async (req, ctx, user) => {
       attachments: hasAlbum ? album : null,
       mentions_user_ids: mentions.user_ids.length > 0 ? mentions.user_ids : null,
       mentions_all: mentions.all,
+      is_forwarded,
+      forwarded_from_user_id,
+      forwarded_from_name,
     })
     .select(SELECT)
     .single();
@@ -317,7 +339,8 @@ export const POST = withAuth(async (req, ctx, user) => {
 
   return NextResponse.json({
     success: true,
-    message: { ...withPhoto, read_count: 0 },
+    // Fresh message baru dibuat → tidak mungkin ada reactions, langsung []
+    message: { ...withPhoto, read_count: 0, reactions: [] },
     member_count: ids.length,
     member_ids: ids,
   });

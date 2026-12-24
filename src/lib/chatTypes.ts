@@ -9,6 +9,16 @@ export type AlbumItem = {
   caption?: string | null;  // caption per-foto (kebuka pas di-zoom)
 };
 
+// Reaction emoji untuk 1 pesan — grouped by emoji dengan count.
+// NOTE: tipe ini duplicate ringan dari src/lib/reactions.ts, biar UI
+// nggak perlu import dari server-only module.
+export type MessageReaction = {
+  emoji: string;
+  count: number;
+  users: string[]; // user IDs
+  me: boolean;     // apakah current user juga react dengan emoji ini
+};
+
 // Shape bubble yang diterima UI (DM & grup disamakan di client).
 export type BubbleMsg = {
   id: string;
@@ -42,6 +52,14 @@ export type BubbleMsg = {
   read_count?: number;
   mentions_user_ids?: string[] | null;
   mentions_all?: boolean | null;
+
+  // Forwarded info (ala Telegram "Forwarded from")
+  is_forwarded?: boolean;
+  forwarded_from_user_id?: string | null;
+  forwarded_from_name?: string | null;
+
+  // Reactions (grup & DM) — di-attach server-side oleh attachReactions()
+  reactions?: MessageReaction[];
 };
 
 export type ConvKind = "dm" | "group";

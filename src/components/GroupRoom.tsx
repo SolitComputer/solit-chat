@@ -245,6 +245,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       deleted: () => loadMessages(),
       pinned: () => loadMessages(),
       voted: () => loadMessages(),
+      reaction: () => loadMessages(),
     });
     return () => release();
   }, [me, groupId, loadDetail, loadMessages, markRead]);
@@ -273,16 +274,29 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     broadcastTopic(userTopic(me), "inbox", { by: me });
   }
 
-  // Pencet chip @mention → buka profil anggota (Info Kontak).
+  // Pencet chip @mention / avatar / nama sender → buka profil anggota (Info Kontak).
   function openMemberProfile(uid: string) {
     const m = members.find((x) => x.user_id === uid);
-    if (!m) return;
-    setProfileUser({
-      id: uid,
-      name: m.name,
-      role: m.user_role,
-      photoUrl: m.profile_photo_url ?? null,
-    });
+    if (m) {
+      setProfileUser({
+        id: uid,
+        name: m.name,
+        role: m.user_role,
+        photoUrl: m.profile_photo_url ?? null,
+      });
+      return;
+    }
+    // Fallback: user sudah keluar grup atau members belum ter-load
+    // Ambil data dari pesan terakhir user ini supaya panel tetap muncul.
+    const msg = messages.find((x) => x.sender_id === uid);
+    if (msg) {
+      setProfileUser({
+        id: uid,
+        name: msg.sender_name ?? "Pengguna",
+        role: "",
+        photoUrl: msg.sender_photo_url ?? null,
+      });
+    }
   }
 
   const messageMap = useMemo(() => {
@@ -473,6 +487,32 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     inboxPingAll();
   }
 
+  // Reaction toggle — POST ke /api/groups/[id]/messages/[msgId]/reactions
+  // Backend handle: klik emoji sama = hapus, emoji beda = ganti, belum ada = tambah.
+  async function doReact(messageId: string, emoji: string) {
+    try {
+      const r = await fetch(
+        `/api/groups/${groupId}/messages/${messageId}/reactions`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ emoji }),
+        }
+      );
+      const d = await r.json();
+      if (!d.success) {
+        alert(d.message || "Gagal memberi reaction");
+        return;
+      }
+      // Reload messages supaya chip reaction langsung muncul/update di bubble
+      await loadMessages();
+      // Broadcast ke anggota lain supaya UI mereka ikut refresh
+      roomBroadcast("reaction");
+    } catch (e) {
+      alert("Gagal memberi reaction: " + String(e));
+    }
+  }
+
   async function doPinToggle(m: BubbleMsg) {
     const action = m.pinned_at ? "unpin" : "pin";
     await fetch(`/api/groups/${groupId}/messages/${m.id}`, {
@@ -538,6 +578,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         attachment_size: m.attachment_size,
         attachment_duration: m.attachment_duration ?? null,
         poll_id: m.poll_id ?? null,
+        // Forward info (ala Telegram "Forwarded from") — kalau pesan ini
+        // sudah hasil forward, PERTAHANKAN original sender (bukan chain user).
+        is_forwarded: true,
+        forwarded_from_user_id: m.forwarded_from_user_id ?? m.sender_id,
+        forwarded_from_name: m.forwarded_from_name ?? m.sender_name ?? null,
       }));
     setForwardPayload(payloads);
   }
@@ -980,6 +1025,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
                   }}
                   onJumpReply={jumpTo}
                   onOpenMention={openMemberProfile}
+                  onReactMessage={(msgId, emoji) => doReact(msgId, emoji)}
                   onSendReply={(text) => sendReplyTo(m, text)}
                   onPollUpdate={(p) => onPollUpdate(p, m.id)}
                 />
@@ -1024,6 +1070,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           items={menuItemsFor(ctxMenu.msg)}
           onPick={(a) => onMenuPick(a, ctxMenu.msg)}
           onClose={() => setCtxMenu(null)}
+          onReact={(emoji) => doReact(ctxMenu.msg.id, emoji)}
+          onOpenMoreEmoji={() => {
+            // TODO Phase 3: buka EmojiPicker fullscreen (reuse EmojiPicker existing)
+            alert("Picker emoji lengkap segera hadir");
+          }}
         />
       )}
 

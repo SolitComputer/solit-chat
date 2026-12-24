@@ -224,11 +224,12 @@ export default function GroupInfoPanel({
         }
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-[#0e7490] text-white px-4 py-3 flex items-center gap-3">
+        {/* Header minimal ala WA Web */}
+        <div className="bg-white text-slate-900 px-2 py-2.5 flex items-center gap-3 shrink-0 border-b border-slate-100 min-h-[60px]">
           <button
             type="button"
             onClick={onClose}
-            className="-ml-1 text-white/90 hover:text-white"
+            className="w-10 h-10 rounded-full hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center shrink-0"
             aria-label="Kembali"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -236,19 +237,21 @@ export default function GroupInfoPanel({
               <polyline points="12 19 5 12 12 5" />
             </svg>
           </button>
-          <div className="font-medium flex-1">Info Grup</div>
+          <div className="text-[15px] font-semibold flex-1">Info Grup</div>
         </div>
 
-        {/* Header */}
-        <div className="px-4 py-5 flex flex-col items-center bg-slate-100 border-b">
+        {/* Identitas grup ala WA: foto bulat besar + nama + "Group · N members" + 4 tombol aksi */}
+        <div className="bg-white flex flex-col items-center px-4 pt-8 pb-5 border-b border-slate-100">
           <div className="relative">
-            <Avatar
-              id={`group:${group.id}`}
-              name={group.name}
-              photoUrl={group.avatar_url ?? null}
-              size={84}
-              shape="square"
-            />
+            <div className="rounded-full ring-1 ring-black/5 overflow-hidden shadow-[var(--sh-sm)]">
+              <Avatar
+                id={`group:${group.id}`}
+                name={group.name}
+                photoUrl={group.avatar_url ?? null}
+                size={160}
+                shape="circle"
+              />
+            </div>
             {isOwner && (
               <>
                 <button
@@ -257,9 +260,9 @@ export default function GroupInfoPanel({
                   disabled={busy}
                   title="Ganti foto grup"
                   aria-label="Ganti foto grup"
-                  className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#0e7490] text-white flex items-center justify-center shadow ring-2 ring-white disabled:opacity-50"
+                  className="absolute bottom-1 right-1 w-9 h-9 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center shadow-[var(--sh-sm)] ring-2 ring-white disabled:opacity-50"
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
                     <circle cx="12" cy="13" r="4" />
                   </svg>
@@ -278,23 +281,21 @@ export default function GroupInfoPanel({
               </>
             )}
           </div>
+
           {mode === "rename" ? (
-            <div className="w-full mt-3">
+            <div className="w-full max-w-xs mt-4">
               <input
                 autoFocus
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 maxLength={60}
-                className="w-full border rounded-lg px-3 py-2 text-sm outline-none focus:border-[#0e7490] text-center"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[15px] outline-none focus:border-[color:var(--brand-600)] text-center"
               />
-              <div className="flex justify-center gap-2 mt-2">
+              <div className="flex justify-center gap-2 mt-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    setMode("view");
-                    setNewName(group.name);
-                  }}
-                  className="px-3 py-1 text-xs rounded hover:bg-gray-100"
+                  onClick={() => { setMode("view"); setNewName(group.name); }}
+                  className="px-4 py-1.5 text-sm rounded hover:bg-slate-100 text-slate-700"
                 >
                   Batal
                 </button>
@@ -302,7 +303,7 @@ export default function GroupInfoPanel({
                   type="button"
                   onClick={doRename}
                   disabled={busy}
-                  className="px-3 py-1 text-xs rounded bg-[#0e7490] text-white disabled:opacity-50"
+                  className="px-4 py-1.5 text-sm rounded bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white disabled:opacity-50"
                 >
                   Simpan
                 </button>
@@ -310,29 +311,24 @@ export default function GroupInfoPanel({
             </div>
           ) : (
             <>
-              <div className="mt-3 text-lg font-semibold text-center flex items-center gap-2">
+              <div className="mt-4 text-[22px] font-semibold text-center text-slate-900 leading-tight flex items-center gap-2">
                 {group.name}
                 {isOwner && (
                   <button
                     type="button"
                     onClick={() => setMode("rename")}
                     title="Ubah nama"
-                    className="text-gray-500 hover:text-[#0e7490]"
+                    className="text-slate-400 hover:text-[color:var(--brand-700)] shrink-0"
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M12 20h9" />
                       <path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" />
                     </svg>
                   </button>
                 )}
               </div>
-              {group.description && (
-                <div className="text-xs text-gray-500 text-center mt-1">
-                  {group.description}
-                </div>
-              )}
-              <div className="text-[11px] text-gray-400 mt-1">
-                Dibuat {new Date(group.created_at).toLocaleDateString("id-ID")}
+              <div className="text-[13px] text-slate-500 mt-1">
+                Grup · <span className="font-semibold text-[color:var(--brand-700)]">{members.length} anggota</span>
               </div>
               {isOwner && group.avatar_url && (
                 <button
@@ -346,13 +342,88 @@ export default function GroupInfoPanel({
               )}
             </>
           )}
+
+          {/* Row 4 tombol aksi — Voice / Video / Add / Search */}
+          <div className="mt-6 flex items-center justify-center gap-5">
+            <button
+              type="button"
+              onClick={() => alert("Fitur Voice Call belum tersedia")}
+              className="flex flex-col items-center gap-1.5 group"
+              title="Voice Call (coming soon)"
+            >
+              <span className="w-12 h-12 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center group-hover:bg-slate-200 group-active:scale-95 transition">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z" />
+                </svg>
+              </span>
+              <span className="text-[11px] font-medium text-slate-600">Voice</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => alert("Fitur Video Call belum tersedia")}
+              className="flex flex-col items-center gap-1.5 group"
+              title="Video Call (coming soon)"
+            >
+              <span className="w-12 h-12 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center group-hover:bg-slate-200 group-active:scale-95 transition">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="23 7 16 12 23 17 23 7" />
+                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                </svg>
+              </span>
+              <span className="text-[11px] font-medium text-slate-600">Video</span>
+            </button>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => setMode("add")}
+                className="flex flex-col items-center gap-1.5 group"
+                title="Tambah anggota"
+              >
+                <span className="w-12 h-12 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-700)] flex items-center justify-center group-hover:bg-[color:var(--brand-100)] group-active:scale-95 transition">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                    <circle cx="8.5" cy="7" r="4" />
+                    <line x1="20" y1="8" x2="20" y2="14" />
+                    <line x1="23" y1="11" x2="17" y2="11" />
+                  </svg>
+                </span>
+                <span className="text-[11px] font-semibold text-[color:var(--brand-700)]">Add</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => alert("Fitur cari di grup — gunakan menu ⋮ → Cari di header chat")}
+              className="flex flex-col items-center gap-1.5 group"
+              title="Cari pesan"
+            >
+              <span className="w-12 h-12 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center group-hover:bg-slate-200 group-active:scale-95 transition">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </span>
+              <span className="text-[11px] font-medium text-slate-600">Search</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Description section — kalau grup punya description, tampilin di card terpisah */}
+        {group.description && (
+          <div className="bg-white mt-2 px-4 py-4 border-b border-slate-100">
+            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Deskripsi</div>
+            <div className="text-[14px] text-slate-700 whitespace-pre-wrap">{group.description}</div>
+          </div>
+        )}
+
+        <div className="px-4 py-2 text-[11px] text-slate-400">
+          Grup dibuat {new Date(group.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}
         </div>
 
         {/* Anggota / Tambah */}
         {mode !== "add" ? (
-          <div className="flex-1 overflow-y-auto">
-            <div className="px-4 pt-3 pb-1 flex items-center justify-between">
-              <div className="text-xs text-gray-500">
+          <div className="flex-1 overflow-y-auto bg-slate-50">
+            <div className="bg-white mt-2 px-4 pt-4 pb-1 flex items-center justify-between border-t border-slate-100">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
                 {members.length} Anggota
               </div>
               {isOwner && (
