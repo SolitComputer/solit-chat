@@ -6,6 +6,7 @@ import Avatar from "@/components/Avatar";
 import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from "@/components/Composer";
 import MessageBubble from "@/components/MessageBubble";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
+import EmojiPickerModal from "@/components/EmojiPickerModal";
 import ForwardModal from "@/components/ForwardModal";
 import PinnedBanner from "@/components/PinnedBanner";
 import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
@@ -59,6 +60,14 @@ export default function DmRoom({ userId }: { userId: string }) {
   // DESKTOP: menu dari right-click / 2-finger tap di area wallpaper chat
   const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
+  // BARU: full emoji picker (muncul saat klik "+" di reaction row context menu).
+  // Posisi x/y dipake buat render picker di tempat yang sama dgn ContextMenu yg
+  // baru ditutup, biar interaksi user feel smooth (ga pindah ke tengah layar).
+  const [emojiPicker, setEmojiPicker] = useState<{
+    msgId: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
@@ -138,6 +147,9 @@ export default function DmRoom({ userId }: { userId: string }) {
     function onBack(e: Event) {
       const ev = e as CustomEvent<{ handled: { v: boolean } }>;
       if (showThemePicker) { setShowThemePicker(false); ev.detail.handled.v = true; return; }
+      // BARU: tutup emoji picker lebih dulu dari forward/ctxMenu — stack overlay-nya
+      // paling atas, jadi back button Android harus tutup dia duluan.
+      if (emojiPicker) { setEmojiPicker(null); ev.detail.handled.v = true; return; }
       if (forwardPayload) { setForwardPayload(null); ev.detail.handled.v = true; return; }
       if (ctxMenu) { setCtxMenu(null); ev.detail.handled.v = true; return; }
       if (showProfile) { setShowProfile(false); ev.detail.handled.v = true; return; }
@@ -156,7 +168,9 @@ export default function DmRoom({ userId }: { userId: string }) {
       if (e.key !== "Escape") return;
       // Jangan intercept kalo lagi ada overlay / search / select — biarin
       // handler masing-masing yang handle Escape-nya.
-      if (forwardPayload || ctxMenu || showProfile || searchOpen || selectMode || replyTo || editing || showThemePicker) return;
+      // BARU: emoji picker juga dianggap overlay — Escape saat picker kebuka
+      // tidak push ke "/", biar EmojiPickerModal yg handle Escape-nya sendiri.
+      if (emojiPicker || forwardPayload || ctxMenu || showProfile || searchOpen || selectMode || replyTo || editing || showThemePicker) return;
       router.push("/");
     }
     window.addEventListener("app:back", onBack);
@@ -165,7 +179,7 @@ export default function DmRoom({ userId }: { userId: string }) {
       window.removeEventListener("app:back", onBack);
       window.removeEventListener("keydown", onKey);
     };
-  }, [forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
+  }, [emojiPicker, forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -1008,6 +1022,17 @@ export default function DmRoom({ userId }: { userId: string }) {
             doReact(ctxMenu.msg.id, emoji);
             setCtxMenu(null);
           }}
+          // BARU: klik tombol "+" di reaction row → buka full emoji picker di posisi
+          // yang sama dengan context menu (smooth, ga pindah). ContextMenu sendiri
+          // akan auto-call onClose() setelah onOpenMoreEmoji, jadi di sini cukup
+          // setState emojiPicker — close context menu di-handle library internal.
+          onOpenMoreEmoji={() => {
+            setEmojiPicker({
+              msgId: ctxMenu.msg.id,
+              x: ctxMenu.x,
+              y: ctxMenu.y,
+            });
+          }}
         />
       )}
 
@@ -1061,6 +1086,20 @@ export default function DmRoom({ userId }: { userId: string }) {
             setSelectMode(false);
             setSelected({});
           }}
+        />
+      )}
+
+      {/* BARU: Full emoji picker ala WA Web — muncul saat user klik "+" di
+          reaction row context menu. Pilih emoji apapun = langsung toggle react
+          + picker auto-tutup (handled di dalam EmojiPickerModal.handleEmojiClick). */}
+      {emojiPicker && (
+        <EmojiPickerModal
+          x={emojiPicker.x}
+          y={emojiPicker.y}
+          onPick={(emoji) => {
+            doReact(emojiPicker.msgId, emoji);
+          }}
+          onClose={() => setEmojiPicker(null)}
         />
       )}
 

@@ -12,6 +12,7 @@
     "@anthropic-ai/sdk": "^0.30.0",
     "@supabase/supabase-js": "^2.48.1",
     "bcryptjs": "^3.0.3",
+    "emoji-picker-react": "^5.3.0",
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0",
     "firebase-admin": "^14.7.0",
