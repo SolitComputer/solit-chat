@@ -98,11 +98,21 @@ async function attachLastReactionToDM(
   for (const item of items) {
     const reaction = peerReaction.get(item.id);
     if (!reaction) continue;
-    item.last_reaction = reaction;
-    // Update last_time kalau reaction lebih baru dari pesan terakhir
+    // 🐛 FIX BUG: HANYA attach last_reaction kalau reaction lebih baru dari pesan terakhir.
+    //
+    // Sebelumnya: last_reaction selalu attached meski pesan baru sudah dikirim
+    // SETELAH reaction. Hasilnya: Sidebar preview stuck tampil "Kamu reaksi X ke:..."
+    // padahal user baru kirim pesan beberapa menit yang lalu.
+    //
+    // Sekarang: reaction skip attach kalau pesan terakhir lebih baru → Sidebar
+    // ternary `c.last_reaction ? ... : ...` otomatis fallback ke preview pesan.
+    //
+    // Sorting last_time tetap pakai yg lebih baru (sama kayak sebelumnya).
     if (!item.last_time || reaction.created_at > item.last_time) {
+      item.last_reaction = reaction;
       item.last_time = reaction.created_at;
     }
+    // Else: skip attach — pesan terakhir lebih baru, biarin preview tetap pesan.
   }
 }
 
@@ -150,8 +160,11 @@ async function attachLastReactionToGroups(
   for (const item of items) {
     const reaction = groupReaction.get(item.id);
     if (!reaction) continue;
-    item.last_reaction = reaction;
+    // 🐛 FIX BUG: Logic identik dengan attachLastReactionToDM di atas —
+    // reaksi di grup juga HARUS kalah sama pesan grup yang lebih baru.
+    // Tanpa fix ini: preview grup juga stuck di reaksi lama padahal ada pesan baru.
     if (!item.last_time || reaction.created_at > item.last_time) {
+      item.last_reaction = reaction;
       item.last_time = reaction.created_at;
     }
   }
