@@ -818,12 +818,6 @@ export default function Sidebar() {
         <div className="flex-1 min-w-0 app-text-scale">
           <div className="flex items-baseline justify-between gap-2">
             <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-bold text-slate-900" : "font-semibold text-slate-900"}`}>
-              {!isAi && c.pinned_at && (
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-600)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <line x1="12" y1="17" x2="12" y2="22" />
-                  <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
-                </svg>
-              )}
               <span className="truncate">{c.name}{isSelfRow ? " (Anda)" : ""}</span>
               {isAi && (
                 <span className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${isAi === "melody" ? "bg-fuchsia-50 text-fuchsia-700" : "bg-[color:var(--brand-50)] text-[color:var(--brand-700)]"}`}>
@@ -875,6 +869,18 @@ export default function Sidebar() {
                 )}
                 <span className="truncate">{c.last_message || "—"}</span>
               </div>
+            )}
+            {/* Pin icon ala WA Web — pojok kanan bawah, sejajar dengan badge unread */}
+            {!isAi && c.pinned_at && (
+              <span
+                className="shrink-0 text-slate-400 dark:text-slate-500"
+                title="Chat disematkan"
+                aria-label="Disematkan"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <path d="M16 12V4h1a1 1 0 000-2H7a1 1 0 000 2h1v8l-2 2v2h5.2v6l.8.8.8-.8v-6H18v-2l-2-2z" />
+                </svg>
+              </span>
             )}
             {c.unread_count > 0 && (
               <span className="bg-grad-brand text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[0_2px_6px_rgba(13,148,136,0.35)] tabular-nums animate-pulse-badge">

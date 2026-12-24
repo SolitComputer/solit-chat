@@ -8,7 +8,7 @@ import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
 
 type U = { id: string; name: string; role: string; profile_photo_url?: string | null };
-type Me = { id: string; name: string; role: string; roles?: string[] };
+type Me = { id: string; name: string; role: string; roles?: string[]; profile_photo_url?: string | null };
 
 export default function PilihKontakPage() {
   const router = useRouter();
@@ -154,7 +154,7 @@ export default function PilihKontakPage() {
             className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-700 text-left transition-colors border-b border-slate-100/60 dark:border-slate-800/60"
           >
             <span className="relative shrink-0">
-              <Avatar id={me.id} name={me.name} photoUrl={null} size={48} />
+              <Avatar id={me.id} name={me.name} photoUrl={me.profile_photo_url ?? null} size={48} />
               <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center ring-2 ring-white dark:ring-slate-900">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
