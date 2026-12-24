@@ -395,6 +395,84 @@ type AlbumGridItem = {
   caption?: string | null;
 };
 
+// BATCH ALBUM: 1 sel thumbnail di grid — punya state loading (shimmer) &
+// gagal-muat, biar nggak pernah kotak putih polos lagi.
+function AlbumThumb({ url, name, isVideo }: { url?: string | null; name?: string | null; isVideo: boolean }) {
+  const [loaded, setLoaded] = useState(false);
+  const [err, setErr] = useState(false);
+  const hasUrl = !!url;
+
+  // DIAGNOSA: url kosong = server balikin attachments_signed[].url null
+  // (signing meleset). Penanda beda (kuning) dari "Gagal muat" (url ada tapi 404).
+  if (!hasUrl) {
+    return (
+      <span className="absolute inset-0 bg-amber-50 flex flex-col items-center justify-center gap-1 text-amber-600">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <line x1="3" y1="3" x2="21" y2="21" />
+        </svg>
+        <span className="text-[10px] font-medium">URL kosong</span>
+      </span>
+    );
+  }
+
+  return (
+    <>
+      {/* Lagi loading → shimmer + ikon foto */}
+      {!loaded && !err && (
+        <span className="absolute inset-0 animate-pulse bg-slate-200 flex items-center justify-center">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="text-slate-400">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="M21 15l-5-5L5 21" />
+          </svg>
+        </span>
+      )}
+      {/* Gagal muat (url ada tapi error) */}
+      {hasUrl && err && (
+        <span className="absolute inset-0 bg-slate-100 flex flex-col items-center justify-center gap-1 text-slate-400">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M21 15l-5-5L5 21" />
+            <line x1="3" y1="3" x2="21" y2="21" />
+          </svg>
+          <span className="text-[10px]">Gagal muat</span>
+        </span>
+      )}
+      {/* Media asli — fade-in pas kelar */}
+      {hasUrl && !err && (
+        isVideo ? (
+          <video
+            src={url!}
+            muted
+            preload="metadata"
+            onLoadedData={() => setLoaded(true)}
+            onError={() => setErr(true)}
+            className={`w-full h-full object-cover transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={url!}
+            alt={name ?? ""}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLoaded(true)}
+            onError={() => setErr(true)}
+            className={`w-full h-full object-cover transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+        )
+      )}
+      {/* Badge play buat video */}
+      {isVideo && hasUrl && !err && (
+        <span className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z" /></svg>
+        </span>
+      )}
+    </>
+  );
+}
+
 // BATCH ALBUM: viewer foto album fullscreen yang BISA DI-SWIPE kiri/kanan
 // (ala WhatsApp). Semua foto di-render dalam 1 track horizontal; geser jari →
 // ikut gerak + snap ke foto berikut/sebelumnya. Panah = buat desktop.
@@ -643,31 +721,19 @@ export function AlbumGrid({
         className={`grid ${n === 1 ? "grid-cols-1" : "grid-cols-2"} gap-0.5 -mx-1 -mt-1 mb-1 rounded-lg overflow-hidden ring-1 ring-black/10 bg-[color:var(--surface-sunken)]`}
         style={{ width: "100%", minWidth: "14rem", maxWidth: "20rem" }}
       >
-        {shown.map((it, i) => {
-          const url = it.url ?? "";
-          const isVideo = it.type === "video";
+              {shown.map((it, i) => {
           const wide = n === 3 && i === 0; // 3 foto → foto pertama lebar penuh
           const last = i === shown.length - 1;
           return (
             <button
-              key={`${url}-${i}`}
+              key={`${it.url ?? ""}-${i}`}
               type="button"
               onClick={() => setOpenIdx(i)}
               className={`relative block overflow-hidden bg-black/5 ${wide ? "col-span-2 aspect-[2/1]" : "aspect-square"}`}
             >
-              {isVideo ? (
-                <video src={url} muted preload="metadata" className="w-full h-full object-cover" />
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={url} alt={it.name ?? ""} loading="lazy" decoding="async" className="w-full h-full object-cover" />
-              )}
-              {isVideo && (
-                <span className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z" /></svg>
-                </span>
-              )}
+              <AlbumThumb url={it.url} name={it.name} isVideo={it.type === "video"} />
               {last && extra > 0 && (
-                <span className="absolute inset-0 bg-black/55 text-white flex items-center justify-center text-2xl font-semibold pointer-events-none">
+                <span className="absolute inset-0 bg-black/55 text-white flex items-center justify-center text-2xl font-semibold pointer-events-none z-10">
                   +{extra}
                 </span>
               )}
