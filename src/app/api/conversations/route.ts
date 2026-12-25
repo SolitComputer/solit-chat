@@ -235,13 +235,38 @@ export const GET = withAuth(async (req, _ctx, user) => {
 
   const otherIds = Array.from(dmByOther.keys());
   const userMap = new Map<string, { id: string; name: string; role: string; profile_photo_url: string | null }>();
+  // Foto profil DM disimpan sebagai STORAGE PATH di private bucket.
+  // Tanpa signed URL, <img src="users/xxx/foto.jpg"> di Sidebar → 404 → fallback inisial.
+  // Pola ini identik dengan sign avatar grup di bawah — biar konsisten & avatar DM muncul.
+  const dmAvatarMap = new Map<string, string>();
   if (otherIds.length > 0) {
     const { data: users } = await supabaseAdmin
       .from("users")
       .select("id, name, role, profile_photo_url")
       .in("id", otherIds);
     (users ?? []).forEach((u: any) => userMap.set(u.id, u));
+
+    // Kumpulin path avatar yang butuh di-sign (skip URL penuh http/https).
+    const dmAvatarPaths = (users ?? [])
+      .map((u: any) => u.profile_photo_url)
+      .filter(
+        (u: any): u is string =>
+          typeof u === "string" && u.length > 0 && !/^https?:\/\//i.test(u)
+      );
+    if (dmAvatarPaths.length > 0) {
+      const { data: signed } = await supabaseAdmin.storage
+        .from(CHAT_BUCKET)
+        .createSignedUrls(Array.from(new Set(dmAvatarPaths)), 3600);
+      (signed ?? []).forEach((s: any) => {
+        if (s?.path && s?.signedUrl) dmAvatarMap.set(s.path, s.signedUrl);
+      });
+    }
   }
+  const resolveDmAvatar = (u: string | null | undefined): string | null => {
+    if (!u) return null;
+    if (/^https?:\/\//i.test(u)) return u; // URL eksternal → pakai apa adanya
+    return dmAvatarMap.get(u) ?? null;     // path → signed URL; nggak ketemu → null
+  };
 
   const dmItems: ConvItem[] = [];
   dmByOther.forEach((v, otherId) => {
@@ -252,7 +277,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
       type: "dm",
       id: otherId,
       name: u.name,
-      profile_photo_url: u.profile_photo_url ?? null,
+      profile_photo_url: resolveDmAvatar(u.profile_photo_url),
       last_message: previewFrom(v.last),
       last_time: v.last.created_at,
       unread_count: v.unread,
