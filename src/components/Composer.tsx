@@ -16,6 +16,7 @@ import type { BubbleMsg } from "@/lib/chatTypes";
 import { avatarColor } from "@/lib/avatar";
 import { injectMention } from "@/lib/mentions";
 import { getDraft, setDraft } from "@/lib/drafts";
+import { uploadFileSmart } from "@/lib/uploadClient";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
@@ -74,6 +75,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null); // 0..100 saat upload file besar
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -378,16 +380,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     let attachment: OutgoingAttachment | null = null;
     if (file) {
       setUploading(true);
+      setUploadPct(0);
       try {
-        const fd = new FormData();
-        fd.append("file", file);
-        const r = await fetch("/api/upload", { method: "POST", body: fd });
-        const d = await r.json();
-        if (!d.success) {
-          setErr(d.message || "Upload gagal");
-          setUploading(false);
-          return;
-        }
+        // Upload langsung ke Supabase Storage (bypass /api/upload) + progress bar.
+        const d = await uploadFileSmart(file, (p) => setUploadPct(p.percent));
         let kind: OutgoingAttachment["type"] = "file";
         if (file.type.startsWith("image/")) kind = "image";
         else if (file.type.startsWith("video/")) kind = "video";
@@ -397,12 +393,14 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           name: d.name,
           size: d.size,
         };
-      } catch {
-        setErr("Upload gagal");
+      } catch (e: any) {
+        setErr(e?.message || "Upload gagal");
         setUploading(false);
+        setUploadPct(null);
         return;
       }
       setUploading(false);
+      setUploadPct(null);
     }
 
     setSending(true);
@@ -455,17 +453,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   async function sendVoice(f: File, durationSec: number) {
     setRecording(false);
     setUploading(true);
+    setUploadPct(0);
     setErr(null);
     try {
-      const fd = new FormData();
-      fd.append("file", f);
-      const r = await fetch("/api/upload", { method: "POST", body: fd });
-      const d = await r.json();
-      if (!d.success) {
-        setErr(d.message || "Upload gagal");
-        return;
-      }
+      const d = await uploadFileSmart(f, (p) => setUploadPct(p.percent));
       setUploading(false);
+      setUploadPct(null);
       setSending(true);
       await onSend(
         "",
@@ -482,6 +475,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setErr(e?.message || "Gagal kirim voice note");
     } finally {
       setUploading(false);
+      setUploadPct(null);
       setSending(false);
       focusDesktop();
     }
@@ -490,17 +484,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   async function sendVideoNote(f: File, durationSec: number) {
     setCameraOpen(false);
     setUploading(true);
+    setUploadPct(0);
     setErr(null);
     try {
-      const fd = new FormData();
-      fd.append("file", f);
-      const r = await fetch("/api/upload", { method: "POST", body: fd });
-      const d = await r.json();
-      if (!d.success) {
-        setErr(d.message || "Upload gagal");
-        return;
-      }
+      const d = await uploadFileSmart(f, (p) => setUploadPct(p.percent));
       setUploading(false);
+      setUploadPct(null);
       setSending(true);
       await onSend(
         "",
@@ -517,6 +506,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setErr(e?.message || "Gagal kirim pesan kamera");
     } finally {
       setUploading(false);
+      setUploadPct(null);
       setSending(false);
       focusDesktop();
     }
@@ -809,7 +799,11 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
             aria-label={editing ? "Simpan" : "Kirim"}
           >
             {uploading ? (
-              <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              uploadPct !== null && uploadPct > 0 ? (
+                <span className="text-[10px] font-bold tabular-nums leading-none">{uploadPct}%</span>
+              ) : (
+                <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              )
             ) : editing ? (
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="20 6 9 17 4 12" />
@@ -873,15 +867,15 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
           onClose={() => setMultiPhotos(null)}
           onSendAll={async (items: MultiPhotoItem[]) => {
             // Upload SEMUA dulu, kumpulin jadi 1 array.
+            // Progress dihitung berdasarkan (file yang udah selesai + persen file aktif) / total.
+            const total = items.length;
             const album: OutgoingAlbumItem[] = [];
-            for (const it of items) {
-              const fd = new FormData();
-              fd.append("file", it.file);
-              const r = await fetch("/api/upload", { method: "POST", body: fd });
-              const d = await r.json();
-              if (!d.success) {
-                throw new Error(d.message || "Upload gagal");
-              }
+            for (let idx = 0; idx < items.length; idx++) {
+              const it = items[idx];
+              const d = await uploadFileSmart(it.file, (p) => {
+                const overall = Math.round(((idx + p.percent / 100) / total) * 100);
+                setUploadPct(overall);
+              });
               album.push({
                 url: d.path,
                 type: it.file.type.startsWith("video/") ? "video" : "image",
@@ -890,6 +884,7 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
                 caption: it.caption.trim() || undefined,
               });
             }
+            setUploadPct(null);
             // 1 media → kirim sebagai attachment tunggal biasa (bukan album isi 1).
             if (album.length === 1) {
               const only = album[0];
