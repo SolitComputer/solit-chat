@@ -1,7 +1,9 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { formatBytes } from "@/lib/format";
+import { downloadFileSmart, attachmentTypeLabel } from "@/lib/downloadClient";
 
 type Props = {
   url?: string | null;
@@ -37,6 +39,218 @@ function isVideoLike(type?: string | null, name?: string | null): boolean {
   if (typeof type === "string" && type.toLowerCase().startsWith("video/")) return true;
   if (name && VIDEO_EXT_RE.test(name)) return true;
   return false;
+}
+
+// --- Download progress state & button ---
+
+type DlState = "idle" | "downloading" | "done" | "error";
+
+function useDownload(attachType?: string | null, attachName?: string | null) {
+  const [state, setState] = useState<DlState>("idle");
+  const [percent, setPercent] = useState(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const start = useCallback(
+    (url: string, filename: string) => {
+      if (state === "downloading") return;
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setState("downloading");
+      setPercent(0);
+
+      const proxyUrl = `/api/download?url=${encodeURIComponent(url)}&name=${encodeURIComponent(filename)}`;
+
+      downloadFileSmart(
+        proxyUrl,
+        filename,
+        (p) => setPercent(p.percent),
+        ctrl.signal
+      )
+        .then(() => {
+          setState("done");
+          setPercent(100);
+          const label = attachmentTypeLabel(attachType, attachName);
+          toast.success(`${label} sudah terdownload`);
+        })
+        .catch((err: Error) => {
+          if (err.name === "AbortError") {
+            setState("idle");
+            setPercent(0);
+            return;
+          }
+          setState("error");
+          toast.error("Gagal download — coba lagi");
+        })
+        .finally(() => {
+          abortRef.current = null;
+        });
+    },
+    [state, attachType, attachName]
+  );
+
+  const cancel = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
+  const retry = start;
+
+  return { state, percent, start, cancel, retry };
+}
+
+function DownloadButton({
+  url,
+  filename,
+  attachType,
+  attachName,
+  className,
+  size = 36,
+  iconSize = 18,
+}: {
+  url: string;
+  filename: string;
+  attachType?: string | null;
+  attachName?: string | null;
+  className?: string;
+  size?: number;
+  iconSize?: number;
+}) {
+  const { state, percent, start, cancel } = useDownload(attachType, attachName);
+
+  const r = (size - 4) / 2;
+  const circ = 2 * Math.PI * r;
+  const offset = circ * (1 - percent / 100);
+
+  if (state === "done") {
+    return (
+      <span
+        className={`inline-flex items-center justify-center text-emerald-600 ${className ?? ""}`}
+        style={{ width: size, height: size }}
+        title="Sudah terdownload"
+      >
+        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (state === "downloading") {
+    return (
+      <button
+        type="button"
+        onClick={cancel}
+        className={`relative inline-flex items-center justify-center hover:opacity-80 ${className ?? ""}`}
+        style={{ width: size, height: size }}
+        title="Batalkan download"
+        aria-label="Batalkan download"
+      >
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="absolute inset-0" style={{ transform: "rotate(-90deg)" }}>
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth="2.5" opacity={0.15} />
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#0891b2" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={offset} style={{ transition: "stroke-dashoffset 150ms linear" }} />
+        </svg>
+        <span className="text-[10px] font-semibold text-cyan-700 tabular-nums">{percent}%</span>
+      </button>
+    );
+  }
+
+  if (state === "error") {
+    return (
+      <button
+        type="button"
+        onClick={() => start(url, filename)}
+        className={`inline-flex items-center justify-center text-red-500 hover:text-red-600 ${className ?? ""}`}
+        style={{ width: size, height: size }}
+        title="Gagal — tap untuk coba lagi"
+        aria-label="Coba download lagi"
+      >
+        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="23 4 23 10 17 10" />
+          <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" />
+        </svg>
+      </button>
+    );
+  }
+
+  // idle
+  return (
+    <button
+      type="button"
+      onClick={() => start(url, filename)}
+      className={`inline-flex items-center justify-center text-slate-500 hover:text-cyan-700 ${className ?? ""}`}
+      style={{ width: size, height: size }}
+      title="Download"
+      aria-label="Download"
+    >
+      <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+        <polyline points="7 10 12 15 17 10" />
+        <line x1="12" y1="15" x2="12" y2="3" />
+      </svg>
+    </button>
+  );
+}
+
+// Lightbox download button — putih, untuk pakai di atas background gelap
+function LightboxDownloadButton({
+  url,
+  filename,
+  attachType,
+  attachName,
+}: {
+  url: string;
+  filename: string;
+  attachType?: string | null;
+  attachName?: string | null;
+}) {
+  const { state, percent, start, cancel } = useDownload(attachType, attachName);
+
+  if (state === "done") {
+    return (
+      <span className="w-10 h-10 rounded-full flex items-center justify-center text-emerald-400" title="Sudah terdownload">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (state === "downloading") {
+    const sz = 40;
+    const r = (sz - 4) / 2;
+    const circ = 2 * Math.PI * r;
+    const offset = circ * (1 - percent / 100);
+    return (
+      <button type="button" onClick={cancel} className="relative w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center" title="Batalkan download" aria-label="Batalkan download">
+        <svg width={sz} height={sz} viewBox={`0 0 ${sz} ${sz}`} className="absolute inset-0" style={{ transform: "rotate(-90deg)" }}>
+          <circle cx={sz / 2} cy={sz / 2} r={r} fill="none" stroke="white" strokeWidth="2.5" opacity={0.2} />
+          <circle cx={sz / 2} cy={sz / 2} r={r} fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={offset} style={{ transition: "stroke-dashoffset 150ms linear" }} />
+        </svg>
+        <span className="text-[10px] font-semibold text-white tabular-nums">{percent}%</span>
+      </button>
+    );
+  }
+
+  if (state === "error") {
+    return (
+      <button type="button" onClick={() => start(url, filename)} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center text-red-400" title="Gagal — tap untuk coba lagi" aria-label="Coba download lagi">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="23 4 23 10 17 10" />
+          <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" />
+        </svg>
+      </button>
+    );
+  }
+
+  return (
+    <button type="button" onClick={() => start(url, filename)} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center text-white shrink-0" title="Download" aria-label="Download">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+        <polyline points="7 10 12 15 17 10" />
+        <line x1="12" y1="15" x2="12" y2="3" />
+      </svg>
+    </button>
+  );
 }
 
 function fmtSeconds(n: number): string {
@@ -583,19 +797,6 @@ function AlbumLightbox({
     }
   }
 
-  function downloadCurrent() {
-    const src = current?.url;
-    if (!src) return;
-    const filename = current?.name || "foto";
-    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename)}`;
-    const a = document.createElement("a");
-    a.href = proxyUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
   if (typeof document === "undefined") return null;
 
   const node = (
@@ -611,9 +812,7 @@ function AlbumLightbox({
             {idx + 1} dari {count}{fmtWhen(sentAt) ? ` · ${fmtWhen(sentAt)}` : ""}
           </div>
         </div>
-        <button type="button" onClick={downloadCurrent} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0" aria-label="Download" title="Download">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
-        </button>
+        <LightboxDownloadButton url={current?.url ?? ""} filename={current?.name ?? "foto"} attachType={current?.type} attachName={current?.name} />
       </div>
 
       {/* Track foto — swipe kiri/kanan */}
@@ -794,20 +993,6 @@ export default function AttachmentView({
     }
   }
 
-  function downloadImage(src: string, filename: string) {
-    // Pakai backend proxy /api/download → Content-Disposition: attachment
-    // bikin browser pasti DOWNLOAD (bukan preview di tab baru). Same-origin
-    // juga, jadi `download` attribute HTML dihormati browser.
-    // Lihat src/app/api/download/route.ts.
-    const proxyUrl = `/api/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(filename || "image")}`;
-    const a = document.createElement("a");
-    a.href = proxyUrl;
-    a.download = filename || "image";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
   if (type === "voice") {
     return <VoicePlayer url={url} duration={duration} tone={tone} />;
   }
@@ -834,7 +1019,7 @@ export default function AttachmentView({
             handleSendReply={handleSendReply}
             onForward={onForward}
             onClose={() => setBig(false)}
-            onDownload={() => downloadImage(url!, name ?? "foto")}
+            attachType={type}
           />
         )}
       </>
@@ -843,18 +1028,18 @@ export default function AttachmentView({
 
   if (isVideoLike(type, name)) {
     return (
-      <div className={`overflow-hidden ring-1 ring-black/10 bg-black ${bleed ? "rounded-2xl" : "rounded-lg -mx-1 -mt-1 mb-1"}`}>
+      <div className={`relative overflow-hidden ring-1 ring-black/10 bg-black ${bleed ? "rounded-2xl" : "rounded-lg -mx-1 -mt-1 mb-1"}`}>
         <video src={url} controls preload="metadata" className="max-h-72 w-auto max-w-full block" />
+        <div className="absolute top-2 right-2">
+          <DownloadButton url={url} filename={name ?? "video"} attachType={type} attachName={name} size={32} iconSize={16} className="bg-black/50 rounded-full text-white hover:!text-white" />
+        </div>
       </div>
     );
   }
 
   const cardBg = tone === "out" ? "bg-white/70" : "bg-slate-100";
   return (
-    <a
-      href={`/api/download?url=${encodeURIComponent(url)}&name=${encodeURIComponent(name ?? "file")}`}
-      className={`flex items-center gap-2 ${cardBg} rounded-lg px-2 py-2 hover:opacity-90`}
-    >
+    <div className={`flex items-center gap-2 ${cardBg} rounded-lg px-2 py-2`}>
       <div className="w-9 h-9 rounded bg-white flex items-center justify-center text-slate-500 shrink-0">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
@@ -865,7 +1050,8 @@ export default function AttachmentView({
         <div className="text-sm truncate">{name ?? "Lampiran"}</div>
         <div className="text-xs text-slate-500">{formatBytes(size)}</div>
       </div>
-    </a>
+      <DownloadButton url={url} filename={name ?? "file"} attachType={type} attachName={name} />
+    </div>
   );
 }
 
@@ -888,6 +1074,7 @@ export function Lightbox({
   onDownload,
   onPrev,
   onNext,
+  attachType,
 }: {
   url: string;
   name?: string | null;
@@ -902,8 +1089,9 @@ export function Lightbox({
   onForward?: () => void;
   onClose: () => void;
   onDownload?: () => void;
-  onPrev?: () => void; // album: ke foto sebelumnya
-  onNext?: () => void; // album: ke foto berikutnya
+  onPrev?: () => void;
+  onNext?: () => void;
+  attachType?: string | null;
 }) {
   // Tutup pakai tombol back Android / Esc.
   useEffect(() => {
@@ -949,7 +1137,7 @@ export function Lightbox({
             <div className="text-[11px] text-white/70 truncate">{fmtWhen(sentAt)}</div>
           )}
         </div>
-        {onDownload && (
+        {onDownload ? (
           <button
             type="button"
             onClick={onDownload}
@@ -963,6 +1151,8 @@ export function Lightbox({
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
           </button>
+        ) : (
+          <LightboxDownloadButton url={url} filename={name ?? "foto"} attachType={attachType} attachName={name} />
         )}
         {onForward && (
           <button

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import AndroidBackHandler from "@/components/AndroidBackHandler";
 import SplashScreen from "@/components/SplashScreen";
+import { Toaster } from "sonner";
 import "./globals.css";
 
 const jakarta = Plus_Jakarta_Sans({
@@ -51,6 +52,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body suppressHydrationWarning>
         <SplashScreen />
         <AndroidBackHandler />
+        <Toaster
+          position="bottom-center"
+          toastOptions={{
+            style: { fontSize: "14px" },
+            duration: 3000,
+          }}
+          richColors
+        />
         {children}
       </body>
     </html>
