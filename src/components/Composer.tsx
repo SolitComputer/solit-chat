@@ -7,7 +7,7 @@ import MediaPicker, { GifItem } from "@/components/MediaPicker";
 import PollModal from "@/components/PollModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
 import CameraMessageRecorder from "@/components/CameraMessageRecorder";
-import MultiPhotoPreview, { MultiPhotoItem } from "@/components/MultiPhotoPreview";
+import MultiPhotoPreview from "@/components/MultiPhotoPreview";
 import MentionPicker, { MentionPick } from "@/components/MentionPicker";
 import type { GroupMember } from "@/components/GroupInfoPanel";
 import { formatBytes } from "@/lib/format";
@@ -17,6 +17,7 @@ import { avatarColor } from "@/lib/avatar";
 import { injectMention } from "@/lib/mentions";
 import { getDraft, setDraft } from "@/lib/drafts";
 import { uploadFileSmart } from "@/lib/uploadClient";
+import UploadProgressBar from "@/components/UploadProgressBar";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
@@ -75,7 +76,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [uploadPct, setUploadPct] = useState<number | null>(null); // 0..100 saat upload file besar
+   const [uploadPct, setUploadPct] = useState<number | null>(null); // 0..100 saat upload file besar
+  const [uploadLoaded, setUploadLoaded] = useState<number>(0); // byte sudah terunggah — buat display "1.2 MB / 5 MB"
+  const [uploadTotal, setUploadTotal] = useState<number>(0); // total byte file saat ini
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -381,9 +384,15 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     if (file) {
       setUploading(true);
       setUploadPct(0);
+      setUploadLoaded(0);
+      setUploadTotal(file.size);
       try {
         // Upload langsung ke Supabase Storage (bypass /api/upload) + progress bar.
-        const d = await uploadFileSmart(file, (p) => setUploadPct(p.percent));
+        const d = await uploadFileSmart(file, (p) => {
+          setUploadPct(p.percent);
+          setUploadLoaded(p.loaded);
+          setUploadTotal(p.total);
+        });
         let kind: OutgoingAttachment["type"] = "file";
         if (file.type.startsWith("image/")) kind = "image";
         else if (file.type.startsWith("video/")) kind = "video";
@@ -397,10 +406,14 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         setErr(e?.message || "Upload gagal");
         setUploading(false);
         setUploadPct(null);
+        setUploadLoaded(0);
+        setUploadTotal(0);
         return;
       }
       setUploading(false);
       setUploadPct(null);
+      setUploadLoaded(0);
+      setUploadTotal(0);
     }
 
     setSending(true);
@@ -454,11 +467,19 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setRecording(false);
     setUploading(true);
     setUploadPct(0);
+    setUploadLoaded(0);
+    setUploadTotal(f.size);
     setErr(null);
     try {
-      const d = await uploadFileSmart(f, (p) => setUploadPct(p.percent));
+      const d = await uploadFileSmart(f, (p) => {
+        setUploadPct(p.percent);
+        setUploadLoaded(p.loaded);
+        setUploadTotal(p.total);
+      });
       setUploading(false);
       setUploadPct(null);
+      setUploadLoaded(0);
+      setUploadTotal(0);
       setSending(true);
       await onSend(
         "",
@@ -476,6 +497,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     } finally {
       setUploading(false);
       setUploadPct(null);
+      setUploadLoaded(0);
+      setUploadTotal(0);
       setSending(false);
       focusDesktop();
     }
@@ -485,11 +508,19 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setCameraOpen(false);
     setUploading(true);
     setUploadPct(0);
+    setUploadLoaded(0);
+    setUploadTotal(f.size);
     setErr(null);
     try {
-      const d = await uploadFileSmart(f, (p) => setUploadPct(p.percent));
+      const d = await uploadFileSmart(f, (p) => {
+        setUploadPct(p.percent);
+        setUploadLoaded(p.loaded);
+        setUploadTotal(p.total);
+      });
       setUploading(false);
       setUploadPct(null);
+      setUploadLoaded(0);
+      setUploadTotal(0);
       setSending(true);
       await onSend(
         "",
@@ -507,6 +538,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     } finally {
       setUploading(false);
       setUploadPct(null);
+      setUploadLoaded(0);
+      setUploadTotal(0);
       setSending(false);
       focusDesktop();
     }
@@ -586,7 +619,18 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           )}
           <div className="flex-1 min-w-0">
             <div className="text-sm truncate">{file.name}</div>
-            <div className="text-xs text-slate-500">{formatBytes(file.size)}</div>
+            {uploading ? (
+              <UploadProgressBar
+                progress={uploadPct ?? 0}
+                status="uploading"
+                loaded={uploadLoaded}
+                total={uploadTotal || file.size}
+                variant="bar"
+                className="mt-1"
+              />
+            ) : (
+              <div className="text-xs text-slate-500">{formatBytes(file.size)}</div>
+            )}
           </div>
           {previewUrl && (
             <button
@@ -860,34 +904,27 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
           onDone={onAnnotated}
         />
       )}
-      {/* BATCH 3 #5: overlay kirim banyak foto sekaligus. */}
+      {/* BATCH 3 #5: overlay kirim banyak foto sekaligus.
+          Upload progress ditampilkan per-foto di dalam MultiPhotoPreview — bukan di sini.
+          Composer cuma kasih fungsi uploadOne (1 file) + onAllUploaded (dipanggil setelah
+          semua item sukses, siap kirim ke backend tanpa upload ulang). */}
       {multiPhotos && (
         <MultiPhotoPreview
           initialFiles={multiPhotos}
           onClose={() => setMultiPhotos(null)}
-          onSendAll={async (items: MultiPhotoItem[]) => {
-            // Upload SEMUA dulu, kumpulin jadi 1 array.
-            // Progress dihitung berdasarkan (file yang udah selesai + persen file aktif) / total.
-            const total = items.length;
-            const album: OutgoingAlbumItem[] = [];
-            for (let idx = 0; idx < items.length; idx++) {
-              const it = items[idx];
-              const d = await uploadFileSmart(it.file, (p) => {
-                const overall = Math.round(((idx + p.percent / 100) / total) * 100);
-                setUploadPct(overall);
-              });
-              album.push({
-                url: d.path,
-                type: it.file.type.startsWith("video/") ? "video" : "image",
-                name: d.name,
-                size: d.size,
-                caption: it.caption.trim() || undefined,
-              });
-            }
-            setUploadPct(null);
+          uploadOne={async (f, onProgress) => {
+            const d = await uploadFileSmart(f, onProgress);
+            return {
+              url: d.path,
+              type: f.type.startsWith("video/") ? "video" : "image",
+              name: d.name,
+              size: d.size,
+            };
+          }}
+          onAllUploaded={async (results) => {
             // 1 media → kirim sebagai attachment tunggal biasa (bukan album isi 1).
-            if (album.length === 1) {
-              const only = album[0];
+            if (results.length === 1) {
+              const only = results[0];
               await onSend(
                 only.caption ?? "",
                 { url: only.url, type: only.type, name: only.name, size: only.size },
@@ -896,7 +933,7 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
               return;
             }
             // >1 media → KIRIM SEKALI sebagai 1 pesan album (grid ala WA).
-            await onSend("", null, null, album);
+            await onSend("", null, null, results);
           }}
         />
       )}

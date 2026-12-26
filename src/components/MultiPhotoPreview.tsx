@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ImageCropModal from "@/components/ImageCropModal";
 import ImageAnnotateModal from "@/components/ImageAnnotateModal";
+import UploadProgressBar, { type UploadStatus } from "@/components/UploadProgressBar";
 
 export type MultiPhotoItem = {
   file: File;
@@ -15,18 +16,34 @@ export type MultiPhotoItem = {
   caption: string;
 };
 
+// Hasil upload 1 item — path di storage + metadata siap kirim ke parent.
+export type UploadedMediaItem = {
+  url: string;                        // path storage (BUKAN URL eksternal)
+  type: "image" | "video";
+  name: string;
+  size: number;
+  caption?: string;                   // caption per foto (opsional, diisi dari input user)
+};
+
 type Props = {
   initialFiles: File[];
   onClose: () => void;
-  // Kirim semua: parent tanggung jawab upload + send sequential.
-  // Return setelah semua selesai (atau throw).
-  onSendAll: (items: MultiPhotoItem[]) => Promise<void>;
+  // Upload 1 file — dipanggil berulang (termasuk saat retry per-item).
+  // HARUS mem-forward event progress biar bar jalan real-time.
+  uploadOne: (
+    file: File,
+    onProgress: (p: { loaded: number; total: number; percent: number }) => void
+  ) => Promise<{ url: string; type: "image" | "video"; name: string; size: number }>;
+  // Dipanggil 1x setelah SEMUA item sukses di-upload (dengan caption ter-isi).
+  // Parent tinggal kirim ke backend tanpa upload lagi.
+  onAllUploaded: (results: UploadedMediaItem[]) => Promise<void>;
 };
 
 export default function MultiPhotoPreview({
   initialFiles,
   onClose,
-  onSendAll,
+  uploadOne,
+  onAllUploaded,
 }: Props) {
   const [items, setItems] = useState<MultiPhotoItem[]>(() =>
     initialFiles
@@ -39,6 +56,15 @@ export default function MultiPhotoPreview({
   const [showCrop, setShowCrop] = useState(false);
   const [showAnnotate, setShowAnnotate] = useState(false);
   const addInputRef = useRef<HTMLInputElement>(null);
+  // State upload per-item — key = index di `items`.
+  //   uploadStatus[idx]   : 'uploading' | 'done' | 'error' (undefined = belum mulai)
+  //   uploadProgress[idx] : 0..100 (real-time dari XHR onprogress)
+  //   uploadResult[idx]   : hasil upload sukses (path + metadata) — dipakai saat rakit `results` final
+  //   uploadError[idx]    : pesan error terakhir (buat tooltip + tombol retry)
+  const [uploadStatus, setUploadStatus] = useState<Record<number, UploadStatus>>({});
+  const [uploadProgress, setUploadProgress] = useState<Record<number, number>>({});
+  const [uploadResult, setUploadResult] = useState<Record<number, { url: string; type: "image" | "video"; name: string; size: number }>>({});
+  const [uploadError, setUploadError] = useState<Record<number, string>>({});
 
   // Revoke object URLs saat unmount.
   useEffect(() => {
@@ -152,12 +178,65 @@ export default function MultiPhotoPreview({
     a.remove();
   }
 
+  // Upload 1 item ke parent. Return {ok:true, data} kalau sukses, {ok:false} kalau gagal.
+  // State progress/status di-sync ke React state juga (untuk UI thumbnail rail).
+  async function uploadItem(idx: number): Promise<
+    | { ok: true; data: { url: string; type: "image" | "video"; name: string; size: number } }
+    | { ok: false }
+  > {
+    const it = items[idx];
+    if (!it) return { ok: false };
+    setUploadStatus((p) => ({ ...p, [idx]: "uploading" }));
+    setUploadProgress((p) => ({ ...p, [idx]: 0 }));
+    setUploadError((p) => {
+      const next = { ...p };
+      delete next[idx];
+      return next;
+    });
+    try {
+      const d = await uploadOne(it.file, (pr) => {
+        setUploadProgress((p) => ({ ...p, [idx]: pr.percent }));
+      });
+      setUploadResult((p) => ({ ...p, [idx]: d }));
+      setUploadStatus((p) => ({ ...p, [idx]: "done" }));
+      setUploadProgress((p) => ({ ...p, [idx]: 100 }));
+      return { ok: true, data: d };
+    } catch (e) {
+      const msg = (e as Error)?.message || "Upload gagal";
+      setUploadStatus((p) => ({ ...p, [idx]: "error" }));
+      setUploadError((p) => ({ ...p, [idx]: msg }));
+      return { ok: false };
+    }
+  }
+
+  async function retryItem(idx: number) {
+    if (sending) return; // jangan retry saat lagi loop kirim massal
+    await uploadItem(idx);
+  }
+
   async function sendAll() {
     if (sending || items.length === 0) return;
     setErr(null);
     setSending(true);
+    // Upload tiap item berurutan (hindari saturasi bandwidth upload parallel).
+    // Item yang sudah "done" (hasil retry sebelumnya) di-skip — pakai hasilnya langsung.
+    const results: UploadedMediaItem[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const prev = uploadResult[i];
+      if (uploadStatus[i] === "done" && prev) {
+        results.push({ ...prev, caption: items[i].caption.trim() || undefined });
+        continue;
+      }
+      const r = await uploadItem(i);
+      if (!r.ok) {
+        setErr("Ada file yang gagal diunggah. Coba lagi item yang gagal, lalu tekan Kirim.");
+        setSending(false);
+        return;
+      }
+      results.push({ ...r.data, caption: items[i].caption.trim() || undefined });
+    }
     try {
-      await onSendAll(items);
+      await onAllUploaded(results);
     } catch (e) {
       setErr((e as Error)?.message || "Gagal kirim");
       setSending(false);
@@ -295,6 +374,8 @@ export default function MultiPhotoPreview({
         <div className="flex-1 overflow-x-auto flex gap-2">
           {items.map((it, i) => {
             const isVideo = it.file.type.startsWith("video/");
+            const status = uploadStatus[i];
+            const pct = uploadProgress[i] ?? 0;
             return (
               <button
                 key={it.previewUrl}
@@ -303,7 +384,18 @@ export default function MultiPhotoPreview({
                 className={`relative shrink-0 w-14 h-14 rounded-lg overflow-hidden ring-2 transition ${
                   i === safeActive ? "ring-[color:var(--brand-400)]" : "ring-transparent"
                 }`}
-                disabled={sending}
+                // Thumbnail tetap bisa diklik saat ada error (biar user bisa pilih thumb itu
+                // sebelum tekan "Coba lagi"). Kalau lagi upload massal, lock.
+                disabled={sending && status !== "error"}
+                title={
+                  status === "uploading"
+                    ? `Mengunggah ${pct}%`
+                    : status === "done"
+                      ? "Berhasil diunggah"
+                      : status === "error"
+                        ? uploadError[i] || "Upload gagal"
+                        : undefined
+                }
               >
                 {isVideo ? (
                   <>
@@ -313,11 +405,14 @@ export default function MultiPhotoPreview({
                       preload="metadata"
                       className="w-full h-full object-cover"
                     />
-                    <span className="absolute inset-0 flex items-center justify-center bg-black/30">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" className="text-white drop-shadow">
-                        <polygon points="5 3 19 12 5 21 5 3" />
-                      </svg>
-                    </span>
+                    {/* Ikon play video — di-hide kalau ada status upload biar nggak nabrak overlay */}
+                    {!status && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" className="text-white drop-shadow">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                      </span>
+                    )}
                   </>
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -325,6 +420,16 @@ export default function MultiPhotoPreview({
                     src={it.previewUrl}
                     alt=""
                     className="w-full h-full object-cover"
+                  />
+                )}
+                {/* Overlay progress — muncul saat upload / selesai / error.
+                    Saat error: UploadProgressBar sendiri yang render tombol "Coba lagi". */}
+                {status && (
+                  <UploadProgressBar
+                    progress={pct}
+                    status={status}
+                    variant="overlay"
+                    onRetry={status === "error" ? () => retryItem(i) : undefined}
                   />
                 )}
               </button>

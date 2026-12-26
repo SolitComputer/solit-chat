@@ -6,7 +6,7 @@ import { CHAT_BUCKET, ensureChatBucket } from "@/lib/storage";
 export const runtime = "nodejs";
 
 const MAX_SIZE_DEFAULT = 20 * 1024 * 1024; // 20 MB untuk gambar/dokumen/audio
-const MAX_SIZE_VIDEO = 30 * 1024 * 1024; // 30 MB khusus video (video note 60 dtk)
+const MAX_SIZE_VIDEO = 100 * 1024 * 1024; // 100 MB untuk video regular
 
 export const POST = withAuth(async (req, _ctx, user) => {
   let fd: FormData;
