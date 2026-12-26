@@ -273,6 +273,41 @@ function MessageBubble({
     msg.attachment_type === "video_note" &&
     !!msg.attachment_url;
 
+  // "Media polos" = foto/video/album TANPA caption/reply/forward/poll/nama-pengirim.
+  // → tampil full-bleed tanpa bingkai bubble teal (ala WA), timestamp overlay di media.
+  const _mt = (msg.attachment_type || "").toLowerCase();
+  const _mn = msg.attachment_name || "";
+  const singleVisual =
+    !!msg.attachment_url &&
+    (_mt === "image" ||
+      _mt === "gif" ||
+      _mt === "video" ||
+      _mt.startsWith("image/") ||
+      _mt.startsWith("video/") ||
+      /\.(jpe?g|png|webp|heic|heif|bmp|avif|svg|tiff?|gif|mp4|mov|m4v|webm|mkv|avi|3gp|3g2)$/i.test(_mn));
+  const isAlbum =
+    Array.isArray(msg.attachments_signed) && msg.attachments_signed.length > 0;
+  const groupNameShown = conv === "group" && !mine;
+  const isPlainMedia =
+    !msg.is_deleted &&
+    !isVideoNote &&
+    (isAlbum || singleVisual) &&
+    !msg.content &&
+    !msg.poll &&
+    !msg.poll_id &&
+    !replyTo &&
+    !msg.is_forwarded &&
+    !groupNameShown;
+
+  // Video single punya bar kontrol bawaan di BAWAH → timestamp overlay ditaruh di
+  // ATAS biar nggak nabrak kontrol. (Album & foto tetap di bawah-kanan ala WA.)
+  const isPlainVideo =
+    isPlainMedia &&
+    !isAlbum &&
+    (_mt === "video" ||
+      _mt.startsWith("video/") ||
+      /\.(mp4|mov|m4v|webm|mkv|avi|3gp|3g2)$/i.test(_mn));
+
   // Radius dinamis — pesan "nyambung" dari sender sama di-rapetin corner-nya
   // ala Telegram/iMessage: tail ada di pesan pertama, sisanya smooth.
   const cornerClass = mine
@@ -284,8 +319,13 @@ function MessageBubble({
       : "rounded-2xl rounded-tl-sm";
   // bubble-out = teal solid putih; bubble-in = putih + border halus.
   const toneClass = mine ? "bubble-out" : "bubble-in ring-1 ring-[color:var(--bubble-in-ring)]";
-  const bubbleClass = isVideoNote
-    ? "relative max-w-[78%] md:max-w-[65%]"
+  const bubbleClass = (isVideoNote || isPlainMedia)
+    ? [
+        "relative max-w-[78%] md:max-w-[65%]",
+        isPlainMedia && highlight ? "rounded-2xl ring-2 ring-amber-400" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
     : [
         "relative max-w-[78%] md:max-w-[65%] px-2 py-1.5 text-[14px]",
         cornerClass,
@@ -374,7 +414,7 @@ function MessageBubble({
       >
         {/* Badge pin pojok (lama) di-REMOVE — digantikan icon pin inline di meta row (lihat bawah).
             Pattern WA Web: pin ditandai subtle di dekat timestamp, bukan badge brand-color besar. */}
-        {conv === "group" && !mine && showSender && (
+        {conv === "group" && !mine && ( 
           <button
             type="button"
             onClick={(e) => {
@@ -469,6 +509,7 @@ function MessageBubble({
                 items={msg.attachments_signed}
                 senderName={mine ? "Anda" : (msg.sender_name ?? "")}
                 sentAt={msg.created_at}
+                bleed={isPlainMedia}
                 onSendReply={onSendReply}
               />
             ) : msg.attachment_url ? (
@@ -482,6 +523,7 @@ function MessageBubble({
                 caption={msg.content}
                 senderName={mine ? "Anda" : (msg.sender_name ?? "")}
                 sentAt={msg.created_at}
+                bleed={isPlainMedia}
                 onForward={onForward}
                 onSendReply={onSendReply}
               />
@@ -501,7 +543,9 @@ function MessageBubble({
           className={`flex items-center gap-1 text-[10px] ${
             isVideoNote
               ? `${mine ? "justify-end" : "justify-start"} pt-1 text-slate-600 [text-shadow:0_1px_1px_rgba(255,255,255,0.6)]`
-              : `justify-end pl-2 pr-1 pt-0.5 ${mine ? "text-white/80" : "text-slate-500"}`
+              : isPlainMedia
+                ? `absolute right-1 z-10 justify-end px-1.5 py-0.5 rounded-full bg-black/45 text-white pointer-events-none ${isPlainVideo ? "top-8" : "bottom-1"}`
+                : `justify-end pl-2 pr-1 pt-0.5 ${mine ? "text-white/80" : "text-slate-500"}`
           }`}
         >
           {msg.edited_at && !msg.is_deleted && (
@@ -526,7 +570,7 @@ function MessageBubble({
             </svg>
           )}
           <span className="tabular-nums">{formatTime(msg.created_at)}</span>
-          {tickState && <Ticks state={tickState} inverted={!isVideoNote && mine} />}
+          {tickState && <Ticks state={tickState} inverted={isPlainMedia || (!isVideoNote && mine)} />}
         </div>
 
         {/* Reaction chip ala WA Web — pill putih overlap di pojok bawah bubble */}

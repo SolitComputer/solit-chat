@@ -15,6 +15,7 @@ type Props = {
   sentAt?: string | null; // waktu kirim (ISO) → header lightbox gaya WA
   onForward?: () => void; // teruskan foto dari preview (poin 22)
   onSendReply?: (text: string) => void | Promise<void>; // balas foto dari dalam lightbox (ala WA)
+  bleed?: boolean; // true → media full-bleed tanpa bingkai bubble (ala WA)
 };
 
 // Deteksi media berdasarkan type field (string pendek "image"/"gif"/"video",
@@ -332,10 +333,12 @@ const imgRatioCache = new Map<string, number>(); // url → width/height
 function ChatImage({
   url,
   name,
+  bleed,
   onOpen,
 }: {
   url: string;
   name?: string | null;
+  bleed?: boolean;
   onOpen: () => void;
 }) {
   const [ratio, setRatio] = useState<number | null>(() => imgRatioCache.get(url) ?? null);
@@ -345,7 +348,7 @@ function ChatImage({
     <button
       type="button"
       onClick={onOpen}
-      className="block overflow-hidden rounded-lg -mx-1 -mt-1 mb-1 ring-1 ring-black/10 bg-[color:var(--surface-sunken)]"
+      className={`block overflow-hidden ring-1 ring-black/10 bg-[color:var(--surface-sunken)] ${bleed ? "rounded-2xl" : "rounded-lg -mx-1 -mt-1 mb-1"}`}
       style={
         ratio
           ? {
@@ -702,11 +705,13 @@ export function AlbumGrid({
   items,
   senderName,
   sentAt,
+  bleed,
   onSendReply,
 }: {
   items: AlbumGridItem[];
   senderName?: string | null;
   sentAt?: string | null;
+  bleed?: boolean;
   onSendReply?: (text: string) => void | Promise<void>;
 }) {
   const [openIdx, setOpenIdx] = useState<number | null>(null);
@@ -718,7 +723,7 @@ export function AlbumGrid({
   return (
     <>
       <div
-        className={`grid ${n === 1 ? "grid-cols-1" : "grid-cols-2"} gap-0.5 -mx-1 -mt-1 mb-1 rounded-lg overflow-hidden ring-1 ring-black/10 bg-[color:var(--surface-sunken)]`}
+        className={`grid ${n === 1 ? "grid-cols-1" : "grid-cols-2"} gap-0.5 overflow-hidden ring-1 ring-black/10 bg-[color:var(--surface-sunken)] ${bleed ? "rounded-2xl" : "rounded-lg -mx-1 -mt-1 mb-1"}`}
         style={{ width: "100%", minWidth: "14rem", maxWidth: "20rem" }}
       >
               {shown.map((it, i) => {
@@ -766,6 +771,7 @@ export default function AttachmentView({
   caption,
   senderName,
   sentAt,
+  bleed,
   onForward,
   onSendReply,
 }: Props) {
@@ -813,7 +819,7 @@ export default function AttachmentView({
   if (isImageLike(type, name)) {
     return (
       <>
-        <ChatImage url={url} name={name} onOpen={() => setBig(true)} />
+        <ChatImage url={url} name={name} bleed={bleed} onOpen={() => setBig(true)} />
         {big && (
           <Lightbox
             url={url}
@@ -837,7 +843,7 @@ export default function AttachmentView({
 
   if (isVideoLike(type, name)) {
     return (
-      <div className="-mx-1 -mt-1 mb-1 rounded-lg overflow-hidden ring-1 ring-black/10 bg-black">
+      <div className={`overflow-hidden ring-1 ring-black/10 bg-black ${bleed ? "rounded-2xl" : "rounded-lg -mx-1 -mt-1 mb-1"}`}>
         <video src={url} controls preload="metadata" className="max-h-72 w-auto max-w-full block" />
       </div>
     );
