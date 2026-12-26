@@ -20,15 +20,34 @@ export async function uploadFileSmart(
   file: File,
   onProgress?: UploadProgressFn
 ): Promise<UploadResult> {
-  // Upload via /api/upload (same-origin → BYPASS CORS Supabase self-hosted).
-  // XHR dipakai biar event upload.onprogress tetap jalan real-time
-  // (fetch() di browser TIDAK support progress event untuk upload body).
-  const fd = new FormData();
-  fd.append("file", file);
+  // Langkah 1 — minta izin upload
+  const prep = await fetch("/api/upload/signed-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: file.name,
+      size: file.size,
+      contentType: file.type || "application/octet-stream",
+    }),
+  });
+  const prepJson = await prep.json();
+  if (!prepJson.success) {
+    throw new Error(prepJson.message || "Gagal menyiapkan upload");
+  }
+  const { path, signedUrl, type, name, size } = prepJson as {
+    path: string;
+    signedUrl: string;
+    type: "image" | "video" | "file";
+    name: string;
+    size: number;
+  };
 
-  return new Promise<UploadResult>((resolve, reject) => {
+  // Langkah 2 — upload langsung ke Supabase pakai XHR (support progress)
+  await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/upload", true);
+    xhr.open("PUT", signedUrl, true);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("x-upsert", "false");
 
     if (onProgress) {
       xhr.upload.onprogress = (e) => {
@@ -43,35 +62,14 @@ export async function uploadFileSmart(
     }
 
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          const json = JSON.parse(xhr.responseText);
-          if (json.success) {
-            resolve({
-              path: json.path,
-              type: json.type,
-              name: json.name,
-              size: json.size,
-            });
-          } else {
-            reject(new Error(json.message || "Upload gagal"));
-          }
-        } catch {
-          reject(new Error("Response server tidak valid"));
-        }
-      } else {
-        // Coba parse error message dari body kalau ada
-        try {
-          const json = JSON.parse(xhr.responseText);
-          reject(new Error(json.message || `Upload gagal (status ${xhr.status})`));
-        } catch {
-          reject(new Error(`Upload gagal (status ${xhr.status})`));
-        }
-      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error(`Upload gagal (status ${xhr.status})`));
     };
     xhr.onerror = () => reject(new Error("Upload gagal — koneksi terputus"));
     xhr.onabort = () => reject(new Error("Upload dibatalkan"));
 
-    xhr.send(fd);
+    xhr.send(file);
   });
+
+  return { path, type, name, size };
 }

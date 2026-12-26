@@ -5,10 +5,8 @@ import { CHAT_BUCKET, ensureChatBucket } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
-// Batas ukuran file — video dinaikin biar video panjang bisa dikirim.
-// Pastikan juga setting bucket di Supabase dashboard >= angka ini.
-const MAX_SIZE_DEFAULT = 20 * 1024 * 1024; // 20 MB untuk gambar/dokumen/audio
-const MAX_SIZE_VIDEO = 500 * 1024 * 1024;  // 500 MB untuk video
+const MAX_SIZE_DEFAULT = 20 * 1024 * 1024; // 20 MB
+const MAX_SIZE_VIDEO = 500 * 1024 * 1024;  // 500 MB
 
 export const POST = withAuth(async (req, _ctx, user) => {
   let body: { name?: string; size?: number; contentType?: string };
@@ -42,7 +40,6 @@ export const POST = withAuth(async (req, _ctx, user) => {
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  // Path WAJIB diawali "<user.id>/" — bikin storage per-user, anti akses file orang lain.
   const path = `${user.id}/${uuid}-${safe}`;
 
   const { data, error } = await supabaseAdmin.storage
