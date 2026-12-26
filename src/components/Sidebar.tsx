@@ -1489,9 +1489,14 @@ export default function Sidebar() {
             <section className="w-1/5 h-full overflow-y-auto overflow-x-hidden bg-slate-50">
               {/* Hero gradient + avatar + nama + jabatan */}
               <div className="relative shrink-0 bg-grad-profile px-2 pt-6 pb-12 overflow-hidden safe-top">
-                {/* Decorative soft blobs — kedalaman tanpa ganggu text */}
-                <div aria-hidden className="absolute -top-20 -right-12 w-56 h-56 rounded-full bg-white/10 blur-3xl pointer-events-none" />
-                <div aria-hidden className="absolute -bottom-24 -left-16 w-60 h-60 rounded-full bg-white/[0.08] blur-3xl pointer-events-none" />
+                {/* Decorative soft blobs — cuma render pas tab Profil aktif, biar
+                    blur gede nggak bebanin composite pager pas swipe tab lain (hemat lag WebView). */}
+                {activeTab === 4 && (
+                  <>
+                    <div aria-hidden className="absolute -top-20 -right-12 w-56 h-56 rounded-full bg-white/10 blur-2xl pointer-events-none" />
+                    <div aria-hidden className="absolute -bottom-24 -left-16 w-60 h-60 rounded-full bg-white/[0.08] blur-2xl pointer-events-none" />
+                  </>
+                )}
                 <div className="relative px-3 text-lg font-bold text-white tracking-tight">Profil</div>
                 <div className="relative flex flex-col items-center mt-3">
                   <div className="rounded-full p-1 bg-gradient-to-b from-white/40 to-white/5 shadow-[0_12px_28px_rgba(0,0,0,0.22)]">

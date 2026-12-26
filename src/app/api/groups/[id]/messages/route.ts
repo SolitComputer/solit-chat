@@ -105,7 +105,10 @@ export const GET = withAuth(async (req, ctx, user) => {
   }
 
   const { searchParams } = new URL(req.url);
-  const limit = Math.min(parseInt(searchParams.get("limit") ?? "200"), 500);
+  const limit = Math.min(parseInt(searchParams.get("limit") ?? "40"), 100);
+  const beforeRaw = searchParams.get("before");
+  const before =
+    beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
 
   // Bersihkan Obrolan (poin 11): sembunyikan pesan sebelum cleared_at untuk user ini.
   const { data: clr } = await supabaseAdmin
@@ -122,12 +125,18 @@ export const GET = withAuth(async (req, ctx, user) => {
     .select(SELECT)
     .eq("group_id", id);
   if (clearedAt) msgQuery = msgQuery.gt("created_at", clearedAt);
-  const { data: msgs, error } = await msgQuery
-    .order("created_at", { ascending: true })
+  if (before) msgQuery = msgQuery.lt("created_at", before);
+  // Ambil TERBARU dulu (desc) + limit → batch terbaru / batch lebih lama.
+  const { data: rawMsgs, error } = await msgQuery
+    .order("created_at", { ascending: false })
     .limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
+  // Masih ada pesan lebih lama kalau batch ini penuh.
+  const hasMore = (rawMsgs?.length ?? 0) === limit;
+  // Balik ke urutan kronologis (lama → baru) buat ditampilkan.
+  const msgs = ((rawMsgs ?? []) as any[]).reverse();
 
   const ids = (msgs ?? []).map((m: any) => m.id);
   const readCount = new Map<string, number>();
@@ -161,6 +170,7 @@ export const GET = withAuth(async (req, ctx, user) => {
   return NextResponse.json({
     success: true,
     messages: withReactions,
+    has_more: hasMore,
     member_count,
     member_ids: mids,
   });

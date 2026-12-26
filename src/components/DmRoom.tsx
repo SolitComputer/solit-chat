@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import Avatar from "@/components/Avatar";
@@ -201,12 +201,17 @@ export default function DmRoom({ userId }: { userId: string }) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  // Pagination "muat pesan lebih lama".
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const prependRef = useRef<{ h: number; t: number } | null>(null);
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/dm?with=${userId}`);
     const d = await r.json();
     if (d.success) {
       setMessages(d.messages);
+      setHasMore(!!d.has_more);
          setCachedMessages(`dm:${userId}`, d.messages); // simpan ke localStorage → buka lagi instan
       // Setiap kali GET ini men-mark messages jadi "read" di DB, kita HARUS kabari
       // ruang pengirim biar ticks 1→2 realtime. Kalau nggak, centang cuma update
@@ -218,6 +223,39 @@ export default function DmRoom({ userId }: { userId: string }) {
       }
     }
   }, [userId, me]);
+
+  // Muat batch pesan lebih lama (scroll mentok atas / klik tombol).
+  const loadOlder = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    const oldest = messages[0];
+    if (!oldest || oldest.id.startsWith("optimistic-")) return;
+    setLoadingMore(true);
+    const scroller = scrollerRef.current;
+    const prevH = scroller ? scroller.scrollHeight : 0;
+    const prevT = scroller ? scroller.scrollTop : 0;
+    try {
+      const r = await fetch(
+        `/api/dm?with=${userId}&limit=40&before=${encodeURIComponent(oldest.created_at)}`
+      );
+      const d = await r.json();
+      if (d.success && Array.isArray(d.messages)) {
+        setHasMore(!!d.has_more);
+        if (d.messages.length > 0) {
+          setMessages((prev) => {
+            const seen = new Set(prev.map((m) => m.id));
+            const older = (d.messages as BubbleMsg[]).filter((m) => !seen.has(m.id));
+            if (older.length === 0) return prev;
+            prependRef.current = { h: prevH, t: prevT };
+            return [...older, ...prev];
+          });
+        }
+      }
+    } catch {
+      /* jaringan mati — biarin, bisa dicoba lagi */
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, messages, userId]);
 
   useEffect(() => {
     // /api/me gak pernah berubah 1 sesi → fetch sekali, sisanya dari cache.
@@ -302,8 +340,17 @@ export default function DmRoom({ userId }: { userId: string }) {
   // Auto-scroll: pertama buka chat LANGSUNG ke bawah (tanpa animasi),
   // pesan baru berikutnya baru smooth.
   const firstScrollRef = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (messages.length === 0) return;
+    const scroller = scrollerRef.current;
+    // Habis prepend pesan lama → pertahankan posisi scroll (jangan loncat ke bawah).
+    if (prependRef.current && scroller) {
+      const { h, t } = prependRef.current;
+      prependRef.current = null;
+      scroller.scrollTop = scroller.scrollHeight - h + t;
+      return;
+    }
+    // Pesan baru / pertama buka → ke bawah.
     bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
     firstScrollRef.current = false;
   }, [messages.length]);
@@ -669,6 +716,7 @@ export default function DmRoom({ userId }: { userId: string }) {
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     setAtBottom(dist < 120);
+    if (el.scrollTop < 80) loadOlder();
   }
 
   function selectSinglePin(msg: BubbleMsg): "pin" | "unpin" | null {
@@ -926,6 +974,18 @@ export default function DmRoom({ userId }: { userId: string }) {
             subtitle={`Mulai percakapan dengan ${other?.name ?? "user ini"}.`}
             className="mt-6"
           />
+        )}
+        {hasMore && !loading && (
+          <div className="flex justify-center py-2">
+            <button
+              type="button"
+              onClick={loadOlder}
+              disabled={loadingMore}
+              className="text-[12.5px] font-medium text-[color:var(--brand-700)] bg-white ring-1 ring-[color:var(--border-default)] rounded-full px-3 py-1 hover:bg-slate-50 disabled:opacity-50 transition"
+            >
+              {loadingMore ? "Memuat…" : "Muat pesan lebih lama"}
+            </button>
+          </div>
         )}
         {groupedMsgs.map((g) => (
           <section key={g.key} className="pb-1">

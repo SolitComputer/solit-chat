@@ -39,10 +39,14 @@ function sanitizeAlbum(raw: unknown): Array<{
 
 // GET /api/dm?with=<userId> — ambil riwayat DM dengan satu user.
 // Juga menandai pesan masuk is_read=true (tanpa broadcast — client yang broadcast "read").
+// PAGINATION: default ambil 40 TERBARU; ?before=<ISO> buat "muat pesan lebih lama".
 export const GET = withAuth(async (req, _ctx, user) => {
   const { searchParams } = new URL(req.url);
   const withId = searchParams.get("with");
-  const limit = Math.min(parseInt(searchParams.get("limit") ?? "200"), 500);
+  const limit = Math.min(parseInt(searchParams.get("limit") ?? "40"), 100);
+  const beforeRaw = searchParams.get("before");
+  const before =
+    beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
   if (!withId || !UUID.test(withId)) {
     return NextResponse.json({ success: false, message: "Parameter 'with' tidak valid" }, { status: 400 });
   }
@@ -64,32 +68,41 @@ export const GET = withAuth(async (req, _ctx, user) => {
         `and(sender_id.eq.${withId},receiver_id.eq.${user.id})`
     );
   if (clearedAt) msgQuery = msgQuery.gt("created_at", clearedAt);
+  if (before) msgQuery = msgQuery.lt("created_at", before);
+  // Ambil TERBARU dulu (desc) + limit → batch terbaru / batch lebih lama.
   const { data, error } = await msgQuery
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false })
     .limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
+  // Masih ada pesan lebih lama kalau batch ini penuh.
+  const hasMore = (data?.length ?? 0) === limit;
+  // Balik ke urutan kronologis (lama → baru) buat ditampilkan.
+  const rows = ((data ?? []) as any[]).reverse();
 
-  // Tandai pesan masuk dari lawan jadi sudah dibaca.
+  // Tandai pesan masuk dari lawan jadi sudah dibaca — HANYA pas buka chat
+  // (bukan saat pagination "muat lebih lama").
   let readChanged = false;
-  const { data: toRead } = await supabaseAdmin
-    .from("messages")
-    .select("id")
-    .eq("sender_id", withId)
-    .eq("receiver_id", user.id)
-    .eq("is_read", false);
-  if (toRead && toRead.length > 0) {
-    await supabaseAdmin
+  if (!before) {
+    const { data: toRead } = await supabaseAdmin
       .from("messages")
-      .update({ is_read: true })
+      .select("id")
       .eq("sender_id", withId)
       .eq("receiver_id", user.id)
       .eq("is_read", false);
-    readChanged = true;
+    if (toRead && toRead.length > 0) {
+      await supabaseAdmin
+        .from("messages")
+        .update({ is_read: true })
+        .eq("sender_id", withId)
+        .eq("receiver_id", user.id)
+        .eq("is_read", false);
+      readChanged = true;
+    }
   }
 
-  const withSigned = await attachSignedUrls((data ?? []) as any[]);
+  const withSigned = await attachSignedUrls(rows as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);
   // Attach reactions per pesan (grouped by emoji + flag `me`)
   const withReactions = await attachReactions(
@@ -100,6 +113,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
   return NextResponse.json({
     success: true,
     messages: withReactions,
+    has_more: hasMore,
     read_changed: readChanged,
   });
 });
