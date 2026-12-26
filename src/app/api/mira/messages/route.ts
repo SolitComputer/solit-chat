@@ -2036,24 +2036,10 @@ async function processOnePengajuan(
     }
   }
 
-  if (res.requesterIsApprover && (res.status === "acc_by_ai" || res.status === "rejected_by_ai")) {
-    const otherAdmins = (await getUserIdsByRole("ADMIN")).filter((uid) => uid !== user.id);
-    if (otherAdmins.length > 0) {
-      const hasil = res.status === "acc_by_ai" ? "DISETUJUI" : "DITOLAK";
-      const fyiMsg =
-        `ℹ️ FYI — pengajuan dari sesama pemegang wewenang\n` +
-        `${user.name} (${user.role}) mengajukan ${rupiah(data.nominal)} (${data.kategori}) untuk "${data.keperluan}".\n` +
-        `Keputusan Mira: ${hasil} otomatis. Ini pemberitahuan, bukan permintaan persetujuan.`;
-      for (const uid of otherAdmins) {
-        await sendMiraMessageTo(uid, fyiMsg, { decision_id: res.decisionId, fyi: true });
-      }
-      sendPushToUsers(otherAdmins, {
-        title: "Mira",
-        body: `FYI: ${user.name} (${user.role}) — pengajuan ${rupiah(data.nominal)} ${hasil.toLowerCase()} otomatis.`,
-        data: { type: "mira_fyi", decision_id: res.decisionId },
-      }).catch(() => {});
-    }
-  }
+  // FYI ke sesama pemegang wewenang DIMATIKAN (keputusan user):
+  // pengajuan dari ADMIN/CEO TETAP auto-ACC seperti biasa (lihat blok acc_by_ai
+  // di atas → notif Purchasing + fund_requests di-approve), hanya pesan/notif
+  // "FYI — pengajuan dari sesama pemegang wewenang" yang tidak lagi dikirim.
 
   return { res, frId, frErr: !!frErrObj };
 }
