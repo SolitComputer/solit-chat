@@ -20,18 +20,48 @@ export function downloadFileSmart(
     xhr.open("GET", url, true);
     xhr.responseType = "blob";
 
+    // Fallback indeterminate: kalau server nggak kirim Content-Length
+    // (chunked encoding, dll), fake progress naik pelan 0→90%, lompat 100%
+    // pas onload. Biar ring progress tetap gerak — nggak stuck 0% kayak dulu.
+    let fakePercent = 0;
+    let fakeTicker: ReturnType<typeof setInterval> | null = null;
+    const startFakeTicker = () => {
+      if (fakeTicker) return;
+      fakeTicker = setInterval(() => {
+        if (fakePercent >= 90) return;
+        // Naik makin pelan makin mendekati 90% (ease-out)
+        const step = Math.max(1, Math.round((90 - fakePercent) / 15));
+        fakePercent = Math.min(90, fakePercent + step);
+        onProgress?.({ loaded: 0, total: 0, percent: fakePercent });
+      }, 300);
+    };
+    const stopFakeTicker = () => {
+      if (fakeTicker) {
+        clearInterval(fakeTicker);
+        fakeTicker = null;
+      }
+    };
+
     xhr.onprogress = (e) => {
       if (!onProgress) return;
       if (e.lengthComputable && e.total > 0) {
+        // Mode akurat — stop ticker kalau sempat jalan
+        stopFakeTicker();
         onProgress({
           loaded: e.loaded,
           total: e.total,
           percent: Math.round((e.loaded / e.total) * 100),
         });
+      } else {
+        // Mode indeterminate — nyalain fake ticker
+        startFakeTicker();
       }
     };
 
     xhr.onload = () => {
+      stopFakeTicker();
+      // Finalisasi ke 100% biar ring beneran penuh sebelum berubah jadi checkmark
+      onProgress?.({ loaded: 1, total: 1, percent: 100 });
       if (xhr.status >= 200 && xhr.status < 300) {
         const blob = xhr.response as Blob;
         const blobUrl = URL.createObjectURL(blob);
@@ -50,10 +80,12 @@ export function downloadFileSmart(
     };
 
     xhr.onerror = () => {
+      stopFakeTicker();
       reject(new Error("Gagal download — cek koneksi internet"));
     };
 
     xhr.onabort = () => {
+      stopFakeTicker();
       reject(new DOMException("Download dibatalkan", "AbortError"));
     };
 

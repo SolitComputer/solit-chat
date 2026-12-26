@@ -57,10 +57,17 @@ export const GET = withAuth(async (req) => {
       "Content-Type": contentType,
       "Content-Disposition": `attachment; filename*=UTF-8''${safeName}`,
       "Cache-Control": "private, max-age=3600",
+      // ↓ CRITICAL buat progress bar — paksa Next.js JANGAN re-encode chunked.
+      // Tanpa identity, Next.js strip Content-Length → XHR nggak bisa itung %.
+      "Content-Encoding": "identity",
+      // Opsional tapi membantu: kasih tahu client transfer bukan chunked
+      "Accept-Ranges": "bytes",
     };
     if (contentLength) headers["Content-Length"] = contentLength;
 
     // Stream body ke client — nggak perlu load whole file ke memory.
+    // IMPORTANT: Content-Length wajib di-set EKSPLISIT dari Supabase response
+    // biar browser XHR bisa report download progress yang akurat (0→100%).
     return new NextResponse(r.body, { status: 200, headers });
   } catch {
     return NextResponse.json(
