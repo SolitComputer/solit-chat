@@ -620,6 +620,11 @@ export default function DmRoom({ userId }: { userId: string }) {
         onClick: () => setSearchOpen(true),
       },
       {
+        key: "refresh",
+        label: "Refresh",
+        onClick: () => { void load(); },
+      },
+      {
         key: "theme",
         label: "Tema Obrolan",
         onClick: () => setShowThemePicker(true),
