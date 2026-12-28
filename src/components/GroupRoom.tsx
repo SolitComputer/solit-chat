@@ -25,6 +25,7 @@ import { useTypingIndicator, typingLabel } from "@/lib/useTyping";
 import { useJumpTarget } from "@/lib/useJumpTarget";
 import { useConvMute } from "@/lib/useConvMute";
 import MuteModal from "@/components/MuteModal";
+import DeleteMessageDialog from "@/components/DeleteMessageDialog";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
@@ -522,9 +523,36 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     inboxPingAll();
   }
 
+  // Dialog hapus ala WA: "Hapus untuk semua orang" / "Hapus untuk saya".
+  const [delTargets, setDelTargets] = useState<BubbleMsg[] | null>(null);
+
+  // "Hapus untuk saya" — sembunyikan pesan HANYA dari tampilan user ini (pesan asli utuh,
+  // lawan bicara & POS tetap lihat). Per-user → tidak perlu broadcast ke room.
+  async function doHide(msgs: BubbleMsg[]) {
+    setSelected({});
+    setSelectMode(false);
+    const ids = msgs.filter((m) => !m.id.startsWith("optimistic-")).map((m) => m.id);
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setMessages((prev) => prev.filter((m) => !idSet.has(m.id)));
+    try {
+      const r = await fetch("/api/hidden", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_type: "group", message_ids: ids }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d?.success) throw new Error(d?.message || "Gagal menghapus pesan");
+    } catch (e: any) {
+      alert(e?.message || "Gagal menghapus pesan");
+    }
+    await loadMessages();
+    // Sidebar sendiri ikut refresh (preview pesan terakhir bisa berubah).
+    if (me) broadcastTopic(userTopic(me), "inbox", { by: me });
+  }
+
   async function doDelete(ids: string[]) {
     if (ids.length === 0) return;
-    if (!confirm(`Hapus ${ids.length} pesan?`)) return;
     for (const id of ids) {
       await fetch(`/api/groups/${groupId}/messages/${id}`, { method: "DELETE" });
     }
@@ -635,6 +663,28 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     setForwardPayload(payloads);
   }
 
+
+  // ⭐ Beri / hapus bintang (per-user). Optimistic update, rollback kalau gagal.
+  async function doStar(msgs: BubbleMsg[], starred: boolean) {
+    const ids = msgs.filter((m) => !m.is_deleted && !m.id.startsWith("optimistic-")).map((m) => m.id);
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const before = new Map(messages.filter((m) => idSet.has(m.id)).map((m) => [m.id, !!m.starred]));
+    setMessages((prev) => prev.map((m) => (idSet.has(m.id) ? { ...m, starred } : m)));
+    try {
+      const r = await fetch("/api/starred", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_type: "group", message_ids: ids, starred }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d?.success) throw new Error(d?.message || "Gagal menyimpan bintang");
+    } catch (e: any) {
+      setMessages((prev) => prev.map((m) => (before.has(m.id) ? { ...m, starred: before.get(m.id) } : m)));
+      alert(e?.message || "Gagal menyimpan bintang");
+    }
+  }
+
   function onMenuPick(action: MenuAction, msg: BubbleMsg) {
     if (action === "reply") {
       setReplyTo(msg);
@@ -649,13 +699,15 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     } else if (action === "edit") {
       setEditing(msg);
       setReplyTo(null);
+    } else if (action === "star" || action === "unstar") {
+      void doStar([msg], action === "star");
     } else if (action === "select") {
       setSelectMode(true);
       setSelected({ [msg.id]: true });
     } else if (action === "info") {
       setInfoMsg(msg);
     } else if (action === "delete") {
-      doDelete([msg.id]);
+      setDelTargets([msg]);
     }
   }
 
@@ -677,10 +729,13 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id && canStillEdit(msg.created_at)) {
       items.push({ key: "edit", label: "Edit" });
     }
-    items.push({ key: "select", label: "Pilih" });
-    if ((mine || amAdmin) && !msg.is_deleted) {
-      items.push({ key: "delete", label: "Hapus", danger: true });
+    if (!msg.is_deleted) {
+      items.push(msg.starred ? { key: "unstar", label: "Hapus bintang" } : { key: "star", label: "Beri bintang" });
     }
+    items.push({ key: "select", label: "Pilih" });
+    // Selalu ada: "Hapus untuk saya" boleh untuk pesan siapa pun (termasuk "Pesan dihapus").
+    // Opsi "untuk semua orang" ditentukan di DeleteMessageDialog (pesan sendiri / admin).
+    items.push({ key: "delete", label: "Hapus", danger: true });
     return items;
   }
 
@@ -780,22 +835,17 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       setInfoMsg(selectedMsgs[0]);
       setSelectMode(false);
       setSelected({});
+    } else if (action === "star" || action === "unstar") {
+      void doStar(selectedMsgs, action === "star");
+      setSelectMode(false);
+      setSelected({});
     } else if (action === "delete") {
-      doDelete(
-        selectedMsgs
-          .filter((m) => m.sender_id === me || amAdmin)
-          .map((m) => m.id)
-      );
+      setDelTargets(selectedMsgs);
     }
   }
 
   const singleSel = selectedMsgs.length === 1 ? selectedMsgs[0] : null;
   const amAdminSel = meUser ? isAdminHelper(meUser) : false;
-  const allDeletable =
-    selectedMsgs.length > 0 &&
-    selectedMsgs.every(
-      (m) => !m.is_deleted && (m.sender_id === me || amAdminSel)
-    );
 
   if (notMember) {
     return (
@@ -851,9 +901,16 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             !singleSel.poll_id &&
             canStillEdit(singleSel.created_at)
           }
-          canDelete={allDeletable}
+          canDelete={selectedMsgs.length > 0}
           canInfo={!!singleSel && singleSel.sender_id === me && !singleSel.is_deleted}
           pinLabel={singleSel ? (singleSel.pinned_at ? "unpin" : "pin") : null}
+          starLabel={
+            selectedMsgs.length === 0 || selectedMsgs.some((m) => m.is_deleted)
+              ? null
+              : selectedMsgs.every((m) => m.starred)
+                ? "unstar"
+                : "star"
+          }
           onAction={handleSelectAction}
           onCancel={() => {
             setSelectMode(false);
@@ -987,14 +1044,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             type="button"
             disabled={selectedIds.length === 0}
             onClick={() =>
-              doDelete(
-                selectedIds.filter((id) => {
-                  const m = messageMap.get(id);
-                  if (!m) return false;
-                  const amAdmin = meUser ? isAdminHelper(meUser) : false;
-                  return m.sender_id === me || amAdmin;
-                })
-              )
+              setDelTargets(selectedIds.map((id) => messageMap.get(id)).filter(Boolean) as BubbleMsg[])
             }
             className="text-sm text-red-600 disabled:opacity-40 font-medium"
           >
@@ -1200,6 +1250,17 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       )}
 
       {showMute && <MuteModal onPick={mute} onClose={() => setShowMute(false)} />}
+      {delTargets && delTargets.length > 0 && (
+        <DeleteMessageDialog
+          count={delTargets.length}
+          canEveryone={delTargets.every(
+            (m) => !m.is_deleted && !m.id.startsWith("optimistic-") && (m.sender_id === me || amAdminSel)
+          )}
+          onEveryone={() => doDelete(delTargets.map((m) => m.id))}
+          onMe={() => doHide(delTargets)}
+          onClose={() => setDelTargets(null)}
+        />
+      )}
 
       {infoMsg && (
         <MessageInfoPanel

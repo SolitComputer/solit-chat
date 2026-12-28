@@ -5,6 +5,8 @@ import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { attachFallbackLabel } from "@/lib/shareAttach";
 import { clearMarkedUnread, mutedUserIds } from "@/lib/convState";
+import { attachStarred } from "@/lib/starred";
+import { filterHidden } from "@/lib/hiddenMessages";
 import { sendPushToUsers } from "@/lib/push";
 import { attachReactions } from "@/lib/reactions";
 
@@ -114,7 +116,9 @@ export const GET = withAuth(async (req, _ctx, user) => {
     }
   }
 
-  const withSigned = await attachSignedUrls(rows as any[]);
+  // "Hapus untuk saya" → buang pesan yang disembunyikan user ini.
+  const visibleRows = await filterHidden(rows as any[], "dm", user.id);
+  const withSigned = await attachSignedUrls(visibleRows as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);
   // Attach reactions per pesan (grouped by emoji + flag `me`)
   const withReactions = await attachReactions(
@@ -122,9 +126,11 @@ export const GET = withAuth(async (req, _ctx, user) => {
     "dm_message_reactions",
     user.id
   );
+  // Flag ⭐ per-user (Pesan Berbintang)
+  const withStar = await attachStarred(withReactions as any[], "dm", user.id);
   return NextResponse.json({
     success: true,
-    messages: withReactions,
+    messages: withStar,
     has_more: hasMore,
     has_newer: hasNewer,
     read_changed: readChanged,

@@ -1474,6 +1474,16 @@ export default function Sidebar() {
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
+                        router.push("/berbintang");
+                      }}
+                      className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
+                    >
+                      Pesan Berbintang
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
                         setShowNotifSound(true);
                       }}
                       className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700"
@@ -1749,6 +1759,9 @@ export default function Sidebar() {
             <div className="absolute right-3 top-[58px] w-44 bg-white rounded-lg shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] z-40 overflow-hidden">
               <button type="button" onClick={() => { setMenuOpen(false); router.push("/groups/new"); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700">
                 Grup Baru
+              </button>
+              <button type="button" onClick={() => { setMenuOpen(false); router.push("/berbintang"); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700">
+                Pesan Berbintang
               </button>
               <button type="button" onClick={() => { setMenuOpen(false); setShowNotifSound(true); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 text-slate-700">
                 Nada Notifikasi

@@ -8,6 +8,8 @@ export type SelectAction =
   | "unpin"
   | "edit"
   | "info"
+  | "star"
+  | "unstar"
   | "delete";
 
 type Props = {
@@ -18,6 +20,7 @@ type Props = {
   canDelete: boolean; // semua mine (atau admin grup)
   canInfo?: boolean; // 1 dipilih + pesan sendiri (grup) → lihat "Dibaca oleh"
   pinLabel: "pin" | "unpin" | null; // 1 dipilih → "pin"/"unpin"; else null
+  starLabel?: "star" | "unstar" | null; // semua terpilih berbintang → "unstar", selain itu "star"
   onAction: (a: SelectAction) => void;
   onCancel: () => void;
 };
@@ -30,6 +33,7 @@ export default function MobileSelectBar({
   canDelete,
   canInfo,
   pinLabel,
+  starLabel,
   onAction,
   onCancel,
 }: Props) {
@@ -81,6 +85,16 @@ export default function MobileSelectBar({
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <line x1="12" y1="17" x2="12" y2="22" />
             <path d="M5 17h14v-1.76a2 2 0 00-1.11-1.79L15 12V7a1 1 0 011-1 2 2 0 00-2-2h-4a2 2 0 00-2 2 1 1 0 011 1v5l-2.89 1.45A2 2 0 005 15.24V17z" />
+          </svg>
+        </IconBtn>
+      )}
+      {starLabel && (
+        <IconBtn
+          label={starLabel === "star" ? "Beri bintang" : "Hapus bintang"}
+          onClick={() => onAction(starLabel)}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill={starLabel === "unstar" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
           </svg>
         </IconBtn>
       )}

@@ -60,6 +60,9 @@ export type BubbleMsg = {
 
   // Reactions (grup & DM) — di-attach server-side oleh attachReactions()
   reactions?: MessageReaction[];
+
+  // Pesan Berbintang (per-user) — di-attach server-side oleh attachStarred()
+  starred?: boolean;
 };
 
 export type ConvKind = "dm" | "group";

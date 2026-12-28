@@ -5,6 +5,8 @@ import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { attachFallbackLabel } from "@/lib/shareAttach";
 import { mutedUserIds } from "@/lib/convState";
+import { attachStarred } from "@/lib/starred";
+import { filterHidden } from "@/lib/hiddenMessages";
 import { sendPushToUsers } from "@/lib/push";
 import { extractMentions } from "@/lib/mentions";
 import { attachReactions } from "@/lib/reactions";
@@ -146,7 +148,9 @@ export const GET = withAuth(async (req, ctx, user) => {
   const hasMore = since ? true : (rawMsgs?.length ?? 0) === limit;
   const hasNewer = since ? (rawMsgs?.length ?? 0) === sinceLimit : false;
   // Kronologis (lama → baru) buat ditampilkan.
-  const msgs = since ? ((rawMsgs ?? []) as any[]) : ((rawMsgs ?? []) as any[]).reverse();
+  const allMsgs = since ? ((rawMsgs ?? []) as any[]) : ((rawMsgs ?? []) as any[]).reverse();
+  // "Hapus untuk saya" → buang pesan yang disembunyikan user ini.
+  const msgs = await filterHidden(allMsgs, "group", user.id);
 
   const ids = (msgs ?? []).map((m: any) => m.id);
   const readCount = new Map<string, number>();
@@ -176,10 +180,12 @@ export const GET = withAuth(async (req, ctx, user) => {
     "group_message_reactions",
     user.id
   );
+  // Flag ⭐ per-user (Pesan Berbintang)
+  const withStar = await attachStarred(withReactions as any[], "group", user.id);
 
   return NextResponse.json({
     success: true,
-    messages: withReactions,
+    messages: withStar,
     has_more: hasMore,
     has_newer: hasNewer,
     member_count,

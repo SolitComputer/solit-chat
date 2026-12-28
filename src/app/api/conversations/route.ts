@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CHAT_BUCKET } from "@/lib/storage";
 import { attachFallbackLabel } from "@/lib/shareAttach";
 import { isMutedUntil } from "@/lib/convState";
+import { hiddenMessageIds } from "@/lib/hiddenMessages";
 
 export const runtime = "nodejs";
 
@@ -213,6 +214,8 @@ export const GET = withAuth(async (req, _ctx, user) => {
     const t = clearedMap.get(key);
     return !!t && new Date(createdAt) <= new Date(t);
   };
+  // "Hapus untuk saya" — pesan yang disembunyikan user tidak jadi preview / unread.
+  const hiddenIds = await hiddenMessageIds(user.id);
 
   // DM
   const { data: dmRows, error: dmErr } = await supabaseAdmin
@@ -232,6 +235,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
     const other = m.sender_id === user.id ? m.receiver_id : m.sender_id;
     if (!other) continue;
     if (isCleared(`dm:${other}`, m.created_at)) continue; // disembunyikan oleh "bersihkan obrolan"
+    if (hiddenIds.has(m.id)) continue; // "hapus untuk saya"
     const slot = dmByOther.get(other);
     if (!slot) {
       dmByOther.set(other, {
@@ -366,6 +370,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
     const lastPerGroup = new Map<string, any>();
     for (const m of allMsgs ?? []) {
       if (isCleared(`group:${m.group_id}`, m.created_at)) continue;
+      if (hiddenIds.has(m.id)) continue; // "hapus untuk saya"
       if (!lastPerGroup.has(m.group_id)) lastPerGroup.set(m.group_id, m);
     }
 
@@ -373,6 +378,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
     for (const m of allMsgs ?? []) {
       if (m.sender_id === user.id) continue;
       if (isCleared(`group:${m.group_id}`, m.created_at)) continue;
+      if (hiddenIds.has(m.id)) continue;
       const lr = lastReadMap.get(m.group_id);
       if (!lr || new Date(m.created_at) > new Date(lr)) {
         unreadPerGroup.set(m.group_id, (unreadPerGroup.get(m.group_id) ?? 0) + 1);

@@ -603,6 +603,12 @@ function MessageBubble({
               - opacity-80 → sedikit lebih subtle dari timestamp, nggak bersaing sama ticks.
               - 11px → selaras sama font-size meta row (text-[10px]).
               - shrink-0 → nggak ikut collapse kalau bubble sempit. */}
+          {/* ⭐ Pesan berbintang (per-user) — ala WA, di kiri jam. */}
+          {msg.starred && !msg.is_deleted && (
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" className="opacity-80 shrink-0" aria-label="Berbintang">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+          )}
           {msg.pinned_at && !msg.is_deleted && (
             <svg
               width="11"

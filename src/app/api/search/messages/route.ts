@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { hiddenMessageIds } from "@/lib/hiddenMessages";
 
 export const runtime = "nodejs";
 
 // GET /api/search/messages?q=<kata> — cari pesan teks di SEMUA chat milik user:
 //   - DM (messages) di mana user = pengirim/penerima
 //   - Grup (group_messages) di grup yang user jadi anggota
-// Pesan terhapus (is_deleted) & pesan sebelum "Bersihkan Obrolan" (chat_cleared) tidak ikut.
+// Pesan terhapus (is_deleted), "Hapus untuk saya" & pesan sebelum "Bersihkan Obrolan" (chat_cleared) tidak ikut.
 // Read-only — tidak mengubah data apa pun.
 
 const PER_SOURCE = 60;
@@ -89,11 +90,16 @@ export const GET = withAuth(async (req, _ctx, user) => {
     return !c || new Date(createdAt).getTime() > new Date(c).getTime();
   };
 
+  // "Hapus untuk saya" → jangan muncul di hasil pencarian.
+  const hidden = await hiddenMessageIds(user.id);
   const dmRows = ((dmRes.data ?? []) as any[]).filter((m) => {
+    if (hidden.has(m.id)) return false;
     const peer = m.sender_id === user.id ? m.receiver_id : m.sender_id;
     return notCleared(`dm:${peer}`, m.created_at);
   });
-  const grRows = ((grRes.data ?? []) as any[]).filter((m) => notCleared(`group:${m.group_id}`, m.created_at));
+  const grRows = ((grRes.data ?? []) as any[]).filter(
+    (m) => !hidden.has(m.id) && notCleared(`group:${m.group_id}`, m.created_at)
+  );
 
   // Lengkapi nama: user (lawan DM + pengirim) & nama grup.
   const userIds = new Set<string>();
