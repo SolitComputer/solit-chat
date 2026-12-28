@@ -535,6 +535,227 @@ async function sendMiraMessageTo(
   }
   return true;
 }
+// ---------- KERJA PANJANG: jeda otomatis + Lanjutkan (ADMIN/CEO) ----------
+// Laporan/analisa berat butuh banyak langkah alat. Supaya koneksi tidak putus,
+// kerja dibagi per SESI. Sebelum tiap putaran baru, kode cek batas sesi; kalau
+// lewat → jejak kerja (pikiran + query + hasil) disimpan ke tabel mira_tugas dan
+// Mira mengirim kartu jeda dengan tombol "Lanjutkan". Kartu jeda ditulis KODE
+// dari fakta (berapa langkah sudah jalan), bukan janji otak.
+const SESI_MAX_LANGKAH = 8; // putaran alat per sesi sebelum jeda
+const SESI_MAX_MS = 80_000; // batas waktu per sesi (aman dari potongan ±100 dtk)
+const TUGAS_MAX_LANGKAH = 60; // batas total satu tugas → setelah itu wajib menyimpulkan
+const TUGAS_KEDALUWARSA_JAM = 6;
+const BATAS_KONTEKS_CHAR = 350_000; // ±90rb token; lewat ini hasil query lama dipangkas
+const RE_LANJUTKAN = new RegExp(`^LANJUTKAN\\s+(${UUID_PAT})\\s*$`, "i");
+const RE_KATA_LANJUT = /^(lanjut|lanjutkan|lanjutin|terusin|teruskan|gas lanjut)\b[\s.!,]*$/i;
+
+type TugasRow = { id: string; messages: any[]; langkah_total: number; permintaan: string | null };
+type TugasLanjutResult = { ok: true; tugas: TugasRow } | { ok: false; pesan: string } | null;
+
+// SINYAL dari sistem ke otak: ditempel ke pesan user terakhir (yang berisi hasil alat).
+function tempelSinyal(msgs: any[], teks: string): void {
+  const last = msgs[msgs.length - 1];
+  if (!last || last.role !== "user") return;
+  if (Array.isArray(last.content)) last.content = [...last.content, { type: "text", text: teks }];
+  else last.content = `${String(last.content ?? "")}\n\n${teks}`;
+}
+
+// Hemat ruang: kalau jejak kerja kebesaran, isi hasil query LAMA (kecuali 3 terakhir)
+// diganti catatan singkat. Blok thinking tidak disentuh (wajib utuh).
+function pangkasHasilLama(msgs: any[]): void {
+  const ukur = () => JSON.stringify(msgs).length;
+  if (ukur() <= BATAS_KONTEKS_CHAR) return;
+  const idxs: number[] = [];
+  msgs.forEach((m, i) => {
+    if (m?.role === "user" && Array.isArray(m.content) && m.content.some((b: any) => b?.type === "tool_result")) idxs.push(i);
+  });
+  for (const i of idxs.slice(0, -3)) {
+    for (const b of msgs[i].content) {
+      if (b?.type === "tool_result" && typeof b.content === "string" && b.content.length > 300 && !b.content.startsWith("[dipangkas")) {
+        b.content = "[dipangkas sistem untuk menghemat ruang — ini hasil query lama. Pakai ringkasan temuan yang sudah kamu tulis.]";
+      }
+    }
+    if (ukur() <= BATAS_KONTEKS_CHAR) return;
+  }
+}
+
+function hitungQuery(msgs: any[]): number {
+  let n = 0;
+  for (const m of msgs) {
+    if (m?.role !== "assistant" || !Array.isArray(m.content)) continue;
+    for (const b of m.content) if (b?.type === "tool_use" && b?.name === "baca_database") n++;
+  }
+  return n;
+}
+
+// Panggil otak. Kerja panjang (ADMIN/CEO) pakai adaptive thinking — kalau model/akun
+// belum mendukung, dicatat sekali lalu lanjut tanpa thinking (bukan gagal total).
+let thinkingTidakDidukung = false;
+async function panggilOtak(anthropic: any, params: any, pakaiThinking: boolean): Promise<any> {
+  if (pakaiThinking && !thinkingTidakDidukung) {
+    try {
+      return await anthropic.messages.create({ ...params, thinking: { type: "adaptive" } });
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      const adaBlokThinking = (params.messages as any[]).some(
+        (m) => Array.isArray(m?.content) && m.content.some((b: any) => b?.type === "thinking" || b?.type === "redacted_thinking")
+      );
+      if (/thinking|adaptive/i.test(msg) && !adaBlokThinking) {
+        console.warn("[mira] adaptive thinking ditolak, lanjut tanpa thinking:", msg.slice(0, 200));
+        thinkingTidakDidukung = true;
+      } else {
+        throw e;
+      }
+    }
+  }
+  return anthropic.messages.create(params);
+}
+
+// "Detak": selama otak bekerja, server mengirim 1 spasi tiap 10 detik supaya
+// Cloudflare/nginx tidak memutus koneksi. Spasi di depan JSON aman untuk res.json().
+function responsDenganDetak(kerja: () => Promise<NextResponse>): NextResponse {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const detak = setInterval(() => {
+        try {
+          controller.enqueue(enc.encode(" "));
+        } catch {
+          // stream sudah ditutup
+        }
+      }, 10_000);
+      try {
+        const res = await kerja();
+        controller.enqueue(enc.encode(await res.text()));
+      } catch (e) {
+        console.error("[mira] kerja panjang gagal:", e);
+        controller.enqueue(
+          enc.encode(JSON.stringify({ success: false, message: "Ada kendala teknis di sisi Mira. Coba lagi beberapa saat lagi ya." }))
+        );
+      } finally {
+        clearInterval(detak);
+        controller.close();
+      }
+    },
+  });
+  return new NextResponse(stream, {
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+async function tandaiTugas(id: string, status: "selesai" | "batal" | "kedaluwarsa"): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from("mira_tugas")
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) console.error("[mira tugas] gagal ubah status:", error.message);
+}
+
+// Simpan jejak kerja yang dijeda. Return id tugas, atau null kalau GAGAL simpan
+// (SINYAL: kalau gagal, kartu jeda tidak boleh menjanjikan "Lanjutkan").
+async function simpanTugasTerjeda(
+  userId: string,
+  idLama: string | null,
+  permintaan: string,
+  messages: any[],
+  langkahTotal: number
+): Promise<string | null> {
+  const now = new Date().toISOString();
+  if (idLama) {
+    const { error } = await supabaseAdmin
+      .from("mira_tugas")
+      .update({ messages, langkah_total: langkahTotal, updated_at: now })
+      .eq("id", idLama)
+      .eq("user_id", userId);
+    if (error) {
+      console.error("[mira tugas] gagal update:", error.message);
+      return null;
+    }
+    return idLama;
+  }
+  // Satu tugas aktif per orang: tugas lama yang masih terjeda diganti.
+  await supabaseAdmin
+    .from("mira_tugas")
+    .update({ status: "batal", updated_at: now })
+    .eq("user_id", userId)
+    .eq("status", "terjeda");
+  const { data, error } = await supabaseAdmin
+    .from("mira_tugas")
+    .insert({ user_id: userId, permintaan: permintaan.slice(0, 500), messages, langkah_total: langkahTotal })
+    .select("id")
+    .single();
+  if (error || !data) {
+    console.error("[mira tugas] gagal insert:", error?.message);
+    return null;
+  }
+  return String((data as any).id);
+}
+
+// Deteksi permintaan melanjutkan tugas: tombol "LANJUTKAN <id>", atau ketik "lanjut"
+// TEPAT setelah kartu jeda (pesan asisten terakhir). Selain itu → null (bukan lanjut-tugas).
+async function cariTugasUntukDilanjut(user: AuthUser, raw: string): Promise<TugasLanjutResult> {
+  if (!canSeeSensitive(user)) return null;
+  const t = raw.trim();
+  let id: string | null = null;
+  const m = t.match(RE_LANJUTKAN);
+  if (m) {
+    id = m[1];
+  } else if (RE_KATA_LANJUT.test(t)) {
+    const { data } = await supabaseAdmin
+      .from("ai_cfo_messages")
+      .select("metadata")
+      .eq("user_id", user.id)
+      .eq("role", "assistant")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const tid = ((data ?? []) as any[])[0]?.metadata?.tugas_terjeda;
+    if (typeof tid === "string") id = tid;
+  }
+  if (!id) return null;
+
+  const { data: row } = await supabaseAdmin
+    .from("mira_tugas")
+    .select("id, status, messages, langkah_total, permintaan, updated_at")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (!row) return { ok: false, pesan: "Tugas yang mau dilanjutkan tidak ditemukan. Coba minta laporannya lagi ya." };
+  const r: any = row;
+  if (r.status !== "terjeda") {
+    return {
+      ok: false,
+      pesan:
+        r.status === "selesai"
+          ? "Tugas itu sudah selesai dikerjakan — hasilnya ada di atas."
+          : "Tugas itu sudah tidak aktif (diganti tugas baru atau kedaluwarsa). Kalau masih perlu, minta laporannya lagi ya.",
+    };
+  }
+  const umurJam = (Date.now() - Date.parse(String(r.updated_at))) / 3_600_000;
+  if (umurJam > TUGAS_KEDALUWARSA_JAM) {
+    await tandaiTugas(String(r.id), "kedaluwarsa");
+    return {
+      ok: false,
+      pesan: `Tugas itu sudah kedaluwarsa (terjeda lebih dari ${TUGAS_KEDALUWARSA_JAM} jam), jadi tidak dilanjutkan. Minta laporannya lagi ya.`,
+    };
+  }
+  if (!Array.isArray(r.messages) || r.messages.length === 0) {
+    return { ok: false, pesan: "Jejak kerja tugas itu kosong, jadi tidak bisa dilanjutkan. Minta laporannya lagi ya." };
+  }
+  return {
+    ok: true,
+    tugas: {
+      id: String(r.id),
+      messages: r.messages,
+      langkah_total: Number(r.langkah_total ?? 0),
+      permintaan: r.permintaan ?? null,
+    },
+  };
+}
+
 // ---------- GET ----------
 export const GET = withAuth(async (req, _ctx, user) => {
   if (!canUseMira(user)) {
@@ -706,6 +927,16 @@ export const POST = withAuth(async (req, _ctx, user) => {
       : null;
   const userMsg = await insertMsg(user.id, "user", raw, userMetadata);
 
+  // ---------- (L) LANJUTKAN TUGAS TERJEDA (ADMIN/CEO) ----------
+  // Tombol "Lanjutkan" atau ketik "lanjut" tepat setelah kartu jeda. Kalau valid,
+  // pesan ini dilewatkan dari semua refleks dan langsung ke otak (A), yang
+  // meneruskan jejak kerja tersimpan.
+  const tugasLanjut = await cariTugasUntukDilanjut(user, raw);
+  if (tugasLanjut && !tugasLanjut.ok) {
+    const reply = await insertMsg(user.id, "assistant", tugasLanjut.pesan);
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+  }
+
   // ---------- (C) APPROVAL — ADMIN ONLY, DETERMINISTIC REGEX ----------
   const mSetuju = raw.match(RE_SETUJU);
   const mTolak = raw.match(RE_TOLAK);
@@ -771,7 +1002,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (C.2) PENDING APPROVAL CONFIRMATION (natural) ----------
   // Admin sudah lihat konfirmasi Mira dan sekarang menjawab.
   const pendingApproval = await getPendingApproval(user.id);
-  if (!image && pendingApproval && canApprove([user.role, ...(user.roles ?? [])])) {
+   if (!image && !tugasLanjut && pendingApproval && canApprove([user.role, ...(user.roles ?? [])])) {
     const pa = pendingApproval.data;
     if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
       await clearPendingApproval(pendingApproval.msgId);
@@ -821,10 +1052,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // OTAK utuh — tidak salah dibaca jadi pengajuan baru atau jawaban pending lain.
   const replyDecIdPagar: string | null =
     replyToOriginalMeta?.decision_id ?? replyToOriginalMeta?.pending_approval?.decisionId ?? null;
+    // Pagar yang sama dipakai untuk "Lanjutkan" tugas terjeda (L): langsung ke otak.
   const keOtakApproval =
-    !image &&
-    canApprove([user.role, ...(user.roles ?? [])]) &&
-    (looksLikeApprovalAction(raw) ?? (replyDecIdPagar ? looksLikeApprovalActionLoose(raw) : null)) !== null;
+    tugasLanjut !== null ||
+    (!image &&
+      canApprove([user.role, ...(user.roles ?? [])]) &&
+      (looksLikeApprovalAction(raw) ?? (replyDecIdPagar ? looksLikeApprovalActionLoose(raw) : null)) !== null);
 
   // ---------- (T.0) KONFIRMASI TITIP PESAN ----------
   // Ditaruh sebelum alur pengajuan/batch supaya "ya"/"batal" dibaca sebagai
@@ -1015,6 +1248,7 @@ if (!image && !keOtakApproval && pendingKlar) {
 
   if (
     !image &&
+    !keOtakApproval &&
     pending &&
     !pending.data.rekonsiliasi &&
     !pending.data.draft &&
@@ -1360,6 +1594,9 @@ if (!image && !keOtakApproval && pendingKlar) {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
+  // Kerja otak dibungkus fungsi supaya kerja panjang (ADMIN/CEO) bisa dikirim
+  // dengan "detak" (lihat responsDenganDetak) — isi fungsinya tidak berubah.
+  const kerjaOtak = async (): Promise<NextResponse> => {
   try {
     const cfg = await getMiraConfig();
     const vars = defaultVars(cfg);
@@ -1672,8 +1909,22 @@ if (!image && !keOtakApproval && pendingKlar) {
     // Tool-use loop: Mira bisa panggil baca_database, kita eksekusi, lalu
     // kirim hasilnya balik ke Mira sampai dia selesai (stop_reason = "end_turn").
     // Maks 3 iterasi tool-use untuk cegah loop tak terhingga.
-    const MAX_TOOL_ROUNDS = 3;
-    let currentMessages = [...messages];
+    const MAX_TOOL_ROUNDS = 3; // batas langkah untuk role selain ADMIN/CEO
+    const kerjaPanjang = canUseDbTool; // ADMIN/CEO: thinking + jeda/Lanjutkan
+    const tugasAktif = tugasLanjut?.ok ? tugasLanjut.tugas : null;
+    let currentMessages: any[] = tugasAktif ? tugasAktif.messages : [...messages];
+    if (tugasAktif) {
+      tempelSinyal(
+        currentMessages,
+        `[SISTEM] Kerjamu tadi dijeda otomatis supaya koneksi tidak putus, dan sekarang dilanjutkan atas permintaan penanya. ` +
+          `Teruskan dari langkah terakhir (jangan mengulang dari awal). Langkah terpakai: ${tugasAktif.langkah_total} dari ${TUGAS_MAX_LANGKAH}.`
+      );
+    }
+    const mulaiSesi = Date.now();
+    let langkahTotal = tugasAktif?.langkah_total ?? 0;
+    let langkahSesi = 0;
+    let jeda = false;
+    let langkahHabis = false;
     let finalText = "";
     // Kartu konfirmasi titip yang disiapkan alat siapkan_titip (maks 1 per pesan).
       let titipCard: { pending: PendingTitipData; text: string } | null = null;
@@ -1682,16 +1933,37 @@ if (!image && !keOtakApproval && pendingKlar) {
     // Kartu approval yang disiapkan alat siapkan_approval (maks 1 kartu per balasan).
     let approvalCard: ApprovalCard | null = null;
 
-    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+    while (true) {
+      // REM langkah & waktu — dicek SEBELUM memanggil otak lagi.
+      if (langkahSesi > 0) {
+        const batasTugas = kerjaPanjang ? TUGAS_MAX_LANGKAH : MAX_TOOL_ROUNDS;
+        if (langkahTotal >= batasTugas) {
+          // SINYAL ke otak: langkah habis → wajib menyimpulkan dengan jujur, tanpa alat.
+          langkahHabis = true;
+          tempelSinyal(
+            currentMessages,
+            `[SISTEM] Batas langkah untuk tugas ini sudah habis (${batasTugas}). JANGAN panggil alat lagi dan JANGAN bilang akan menarik data. ` +
+              `Susun jawaban terbaik dari data yang sudah kamu dapat, lalu sebutkan terus terang bagian yang belum sempat dikerjakan.`
+          );
+        } else if (kerjaPanjang && (langkahSesi >= SESI_MAX_LANGKAH || Date.now() - mulaiSesi > SESI_MAX_MS)) {
+          jeda = true;
+          break;
+        }
+      }
+      if (kerjaPanjang) pangkasHasilLama(currentMessages);
+
       const reqParams: any = {
         model,
-        max_tokens: 4096,
+        max_tokens: kerjaPanjang ? 16000 : 4096,
         system: sysWithCtx,
         messages: currentMessages,
       };
-      if (tools.length > 0) reqParams.tools = tools;
+      if (tools.length > 0) {
+        reqParams.tools = tools;
+        if (langkahHabis) reqParams.tool_choice = { type: "none" };
+      }
 
-      const resp = await anthropic.messages.create(reqParams);
+      const resp = await panggilOtak(anthropic, reqParams, kerjaPanjang);
 
       // Kumpulkan teks dari respons
       const textParts: string[] = [];
@@ -1702,8 +1974,8 @@ if (!image && !keOtakApproval && pendingKlar) {
       }
       if (textParts.length > 0) finalText = textParts.join("\n").trim();
 
-      // Kalau tidak ada tool_use atau sudah mentok iterasi → selesai.
-      if (toolUses.length === 0 || resp.stop_reason !== "tool_use" || round === MAX_TOOL_ROUNDS) {
+      // Jawaban final (tanpa alat) atau langkah sudah habis → selesai.
+      if (toolUses.length === 0 || resp.stop_reason !== "tool_use" || langkahHabis) {
         break;
       }
 
@@ -1771,8 +2043,35 @@ if (!image && !keOtakApproval && pendingKlar) {
           });
         }
       }
-      currentMessages.push({ role: "user", content: toolResults } as any);
+           currentMessages.push({ role: "user", content: toolResults } as any);
+      langkahSesi += 1;
+      langkahTotal += 1;
     }
+
+       if (jeda) {
+      // Simpan jejak kerja, lalu kartu jeda dari KODE (fakta, bukan janji otak).
+      const idTugas = await simpanTugasTerjeda(user.id, tugasAktif?.id ?? null, raw, currentMessages, langkahTotal);
+      const teksJeda = idTugas
+        ? `⏸️ Pekerjaannya masih berjalan — aku jeda dulu supaya koneksi tidak putus.\n` +
+          `Sejauh ini sudah ${langkahTotal} langkah (${hitungQuery(currentMessages)} kali menarik data), dari batas ${TUGAS_MAX_LANGKAH} langkah.\n` +
+          `Tekan **Lanjutkan** (atau ketik *lanjut*) untuk meneruskan dari titik terakhir.\n` +
+          `<pilihan>\nLanjutkan | LANJUTKAN ${idTugas}\n</pilihan>`
+        : `⚠️ Pekerjaannya belum selesai, dan jejak kerjanya GAGAL disimpan karena kendala sistem — jadi tidak bisa dilanjutkan. ` +
+          `Coba minta lagi dengan cakupan lebih kecil (misalnya per bulan).`;
+      const meta: Record<string, any> = {
+        ...(idTugas ? { tugas_terjeda: idTugas } : {}),
+        ...(chartSpec ? { chart: chartSpec } : {}),
+      };
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        tempelFooterIngatan(teksJeda, ingatanState),
+        Object.keys(meta).length > 0 ? meta : null
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    // Tugas lanjutan yang sampai di sini = selesai.
+    if (tugasAktif) await tandaiTugas(tugasAktif.id, "selesai");
 
     if (approvalCard) {
       // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_approval
@@ -1818,6 +2117,8 @@ if (!image && !keOtakApproval && pendingKlar) {
     );
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
+  };
+  return canSeeSensitive(user) ? responsDenganDetak(kerjaOtak) : kerjaOtak();
 });
 
 // ---------- FINALIZE PENGAJUAN (shared helper) ----------
