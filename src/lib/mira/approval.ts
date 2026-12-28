@@ -159,22 +159,39 @@ export async function executeDecisionAction(params: {
     payload: { by: actor.id, name: actor.name, role: actor.role, alasan: reason, fund_request_id: frId },
   });
 
-  // Notify pemohon
+  // Notify pemohon — pesan chat terstruktur + push HP teks polos.
   const pemohonMsg =
     action === "approve"
-      ? `Pengajuan kamu sebesar ${rupiah(d.nominal)} untuk "${d.kategori}" DISETUJUI oleh ${actor.name}. Pencairan akan diproses manual oleh Purchasing.`
-      : `Maaf, pengajuan kamu sebesar ${rupiah(d.nominal)} untuk "${d.kategori}" DITOLAK oleh ${actor.name}.${reason ? `\nAlasan: ${reason}` : ""}`;
+      ? `✅ **Pengajuan kamu DISETUJUI**\n\n` +
+        `Nominal: **${rupiah(d.nominal)}**\n` +
+        `Kategori: ${d.kategori}\n` +
+        `Disetujui oleh: ${actor.name}\n\n` +
+        `Pencairan akan diproses manual oleh tim Purchasing.`
+      : `❌ **Pengajuan kamu DITOLAK**\n\n` +
+        `Nominal: **${rupiah(d.nominal)}**\n` +
+        `Kategori: ${d.kategori}\n` +
+        `Ditolak oleh: ${actor.name}` +
+        (reason ? `\nAlasan: ${reason}` : "");
+  const pemohonPush =
+    action === "approve"
+      ? `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) DISETUJUI oleh ${actor.name}.`
+      : `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) DITOLAK oleh ${actor.name}.`;
   await sendMiraMessageTo(d.requester_id, pemohonMsg, { decision_id: decisionId });
   sendPushToUsers([d.requester_id], {
     title: "Mira",
-    body: pemohonMsg.slice(0, 180),
+    body: pemohonPush.slice(0, 180),
     data: { type: "mira_decision", decision_id: decisionId },
   }).catch(() => {});
 
   // Kalau approved, notify PURCHASING
   if (action === "approve") {
     const purchIds = await getUserIdsByRole("PURCHASING");
-    const purchMsg = `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) untuk "${d.keperluan}" DISETUJUI oleh ${actor.name} — siap dicairkan manual.`;
+    const purchMsg =
+      `✅ **Siap dicairkan** — disetujui ${actor.name}\n\n` +
+      `Nominal: **${rupiah(d.nominal)}**\n` +
+      `Kategori: ${d.kategori}\n` +
+      `Keperluan: ${d.keperluan}`;
+    const purchPush = `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) DISETUJUI oleh ${actor.name} — siap dicairkan manual.`;
     for (const uid of purchIds) {
       if (uid === actor.id) continue;
       await sendMiraMessageTo(uid, purchMsg, { decision_id: decisionId });
@@ -182,7 +199,7 @@ export async function executeDecisionAction(params: {
     if (purchIds.length > 0) {
       sendPushToUsers(purchIds, {
         title: "Mira",
-        body: purchMsg.slice(0, 180),
+        body: purchPush.slice(0, 180),
         data: { type: "mira_ready_disburse", decision_id: decisionId },
       }).catch(() => {});
     }

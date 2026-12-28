@@ -2331,9 +2331,17 @@ async function processOnePengajuan(
 
   if (res.status === "acc_by_ai") {
     const purchIds = await getUserIdsByRole("PURCHASING");
-    const buktiTag = bukti_foto_path ? " (bukti terlampir)" : "";
-    const metodeTag = method === "SALDO" ? " [Saldo]" : " [Cash]";
-    const purchMsg = `Pengajuan ${rupiah(data.nominal)} (${data.kategori})${metodeTag} dari ${user.name} untuk "${data.keperluan}"${buktiTag} sudah disetujui Mira dan siap dicairkan.`;
+    const metodeLabel = method === "SALDO" ? "Saldo" : "Cash";
+    const purchMsg =
+      `✅ **Siap dicairkan** — disetujui Mira\n\n` +
+      `Pemohon: ${user.name}\n` +
+      `Nominal: **${rupiah(data.nominal)}**\n` +
+      `Kategori: ${data.kategori}\n` +
+      `Metode: ${metodeLabel}\n` +
+      `Keperluan: ${data.keperluan}` +
+      (bukti_foto_path ? `\nBukti: terlampir (cek di POS)` : "");
+    // Push notif HP = teks polos 1 kalimat (tanpa ** / baris baru).
+    const purchPush = `Pengajuan ${rupiah(data.nominal)} (${data.kategori}) [${metodeLabel}] dari ${user.name} sudah disetujui Mira dan siap dicairkan.`;
     for (const uid of purchIds) {
       if (uid === user.id) continue;
       await sendMiraMessageTo(uid, purchMsg, { decision_id: res.decisionId });
@@ -2341,21 +2349,32 @@ async function processOnePengajuan(
     if (purchIds.length > 0) {
       sendPushToUsers(purchIds, {
         title: "Mira",
-        body: purchMsg.slice(0, 180),
+        body: purchPush.slice(0, 180),
         data: { type: "mira_ready_disburse", decision_id: res.decisionId },
       }).catch(() => { });
     }
   } else if (res.status === "pending_human") {
     const adminIds = await getUserIdsByRole("ADMIN");
-    const buktiLine = bukti_foto_path ? `\nBukti: terlampir (cek di POS)` : "";
-    const metodeLine = `\nMetode: ${method === "SALDO" ? "Saldo" : "Cash"}`;
+      const metodeLabel = method === "SALDO" ? "Saldo" : "Cash";
+    // KEPALA_MARKETING → "Kepala Marketing" (lebih enak dibaca).
+    const roleLabel = String(user.role ?? "")
+      .replace(/_/g, " ")
+      .toLowerCase()
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+    const analisaLines =
+      res.alasan.length > 0 ? res.alasan.map((a) => `- ${a}`).join("\n") : "- (tidak ada catatan)";
     const adminMsg =
-      `🟡 ESKALASI dari Mira\n` +
-      `Pemohon: ${user.name} (${user.role})\n` +
-      `Pengajuan: ${rupiah(data.nominal)} — ${data.kategori}${metodeLine}\n` +
-      `Keperluan: ${data.keperluan}${buktiLine}\n\n` +
-      `Analisa Mira:\n- ${res.alasan.join("\n- ")}\n\n` +
-      `Tekan tombol di bawah, atau ketik \`TOLAK ${res.decisionId} <alasan>\` kalau mau menolak dengan alasan.\n` +
+      `🟡 **Eskalasi dari Mira** — butuh keputusan Admin\n\n` +
+      `Pemohon: ${user.name} (${roleLabel})\n` +
+      `Nominal: **${rupiah(data.nominal)}**\n` +
+      `Kategori: ${data.kategori}\n` +
+      `Metode: ${metodeLabel}\n` +
+      `Keperluan: ${data.keperluan}` +
+      (bukti_foto_path ? `\nBukti: terlampir (cek di POS)` : "") +
+      `\n\nAnalisa Mira:\n` +
+      analisaLines +
+      `\n\nSetujui atau tolak lewat tombol di bawah. Kalau mau menolak dengan alasan, ketik:\n` +
+      `\`TOLAK ${res.decisionId} <alasan>\`\n` +
       `<pilihan>\nSetujui | SETUJU ${res.decisionId}\nTolak | TOLAK ${res.decisionId}\n</pilihan>`;
     for (const uid of adminIds) {
       if (uid === user.id) continue;
