@@ -9,6 +9,9 @@ type Props = {
     multiple?: boolean
   ) => void;
   onPickPoll: () => void;
+  // Opsional: kalau tidak di-pass, item Lokasi / Kontak tidak ditampilkan.
+  onPickLocation?: () => void;
+  onPickContact?: () => void;
   onClose: () => void;
 };
 
@@ -19,7 +22,7 @@ type Item = {
   capture?: "environment" | "user";
   color: string;
   icon: React.ReactNode;
-  action: "file" | "poll";
+  action: "file" | "poll" | "location" | "contact";
   multiple?: boolean;
 };
 
@@ -67,6 +70,30 @@ const ITEMS: Item[] = [
     ),
   },
   {
+    key: "location",
+    label: "Lokasi",
+    color: "#10b981",
+    action: "location",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 21s-7-7.5-7-12a7 7 0 0 1 14 0c0 4.5-7 12-7 12z" />
+        <circle cx="12" cy="9" r="2.5" />
+      </svg>
+    ),
+  },
+  {
+    key: "contact",
+    label: "Kontak",
+    color: "#0ea5e9",
+    action: "contact",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4 21v-1a7 7 0 0 1 14 0v1" />
+      </svg>
+    ),
+  },
+  {
     key: "poll",
     label: "Polling",
     color: "#f59e0b",
@@ -79,7 +106,7 @@ const ITEMS: Item[] = [
   },
 ];
 
-export default function AttachPopup({ onPickFile, onPickPoll, onClose }: Props) {
+export default function AttachPopup({ onPickFile, onPickPoll, onPickLocation, onPickContact, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -96,12 +123,16 @@ export default function AttachPopup({ onPickFile, onPickPoll, onClose }: Props) 
         ref={ref}
         className="absolute bottom-full mb-2 left-0 z-40 bg-white rounded-xl shadow-xl border p-2 w-56"
       >
-        {ITEMS.map((it) => (
+        {ITEMS.filter(
+          (it) => (it.action !== "location" || !!onPickLocation) && (it.action !== "contact" || !!onPickContact)
+        ).map((it) => (
           <button
             key={it.key}
             type="button"
             onClick={() => {
               if (it.action === "poll") onPickPoll();
+              else if (it.action === "location") onPickLocation?.();
+              else if (it.action === "contact") onPickContact?.();
               else onPickFile(it.accept ?? "*/*", it.capture, it.multiple);
               onClose();
             }}

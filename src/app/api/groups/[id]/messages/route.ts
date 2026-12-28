@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
+import { attachFallbackLabel } from "@/lib/shareAttach";
 import { sendPushToUsers } from "@/lib/push";
 import { extractMentions } from "@/lib/mentions";
 import { attachReactions } from "@/lib/reactions";
@@ -109,6 +110,11 @@ export const GET = withAuth(async (req, ctx, user) => {
   const beforeRaw = searchParams.get("before");
   const before =
     beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
+  // Mode "loncat ke pesan" (dari pencarian global): ?since=<ISO> → ambil pesan
+  // MULAI dari waktu itu ke depan (urut naik), maks 200. has_newer = masih ada lanjutannya.
+  const sinceRaw = searchParams.get("since");
+  const since =
+    !before && sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? sinceRaw : null;
 
   // Bersihkan Obrolan (poin 11): sembunyikan pesan sebelum cleared_at untuk user ini.
   const { data: clr } = await supabaseAdmin
@@ -126,17 +132,20 @@ export const GET = withAuth(async (req, ctx, user) => {
     .eq("group_id", id);
   if (clearedAt) msgQuery = msgQuery.gt("created_at", clearedAt);
   if (before) msgQuery = msgQuery.lt("created_at", before);
-  // Ambil TERBARU dulu (desc) + limit → batch terbaru / batch lebih lama.
-  const { data: rawMsgs, error } = await msgQuery
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  if (since) msgQuery = msgQuery.gte("created_at", since);
+  const sinceLimit = 200;
+  // Normal: TERBARU dulu (desc) + limit. Mode since: urut naik dari titik itu.
+  const { data: rawMsgs, error } = since
+    ? await msgQuery.order("created_at", { ascending: true }).limit(sinceLimit)
+    : await msgQuery.order("created_at", { ascending: false }).limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
   // Masih ada pesan lebih lama kalau batch ini penuh.
-  const hasMore = (rawMsgs?.length ?? 0) === limit;
-  // Balik ke urutan kronologis (lama → baru) buat ditampilkan.
-  const msgs = ((rawMsgs ?? []) as any[]).reverse();
+  const hasMore = since ? true : (rawMsgs?.length ?? 0) === limit;
+  const hasNewer = since ? (rawMsgs?.length ?? 0) === sinceLimit : false;
+  // Kronologis (lama → baru) buat ditampilkan.
+  const msgs = since ? ((rawMsgs ?? []) as any[]) : ((rawMsgs ?? []) as any[]).reverse();
 
   const ids = (msgs ?? []).map((m: any) => m.id);
   const readCount = new Map<string, number>();
@@ -171,6 +180,7 @@ export const GET = withAuth(async (req, ctx, user) => {
     success: true,
     messages: withReactions,
     has_more: hasMore,
+    has_newer: hasNewer,
     member_count,
     member_ids: mids,
   });
@@ -313,6 +323,8 @@ export const POST = withAuth(async (req, ctx, user) => {
             ? "🎤 Pesan suara"
             : attachment_type === "video"
             ? "🎥 Video"
+            : attachment_type === "location" || attachment_type === "contact"
+            ? attachFallbackLabel(attachment_type, attachment_name)
             : "📎 Lampiran"
           : poll_id
           ? "📊 Polling"

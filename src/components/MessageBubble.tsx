@@ -1,6 +1,7 @@
 "use client";
 import { memo, useRef, useState } from "react";
 import AttachmentView, { AlbumGrid } from "@/components/AttachmentView";
+import { attachFallbackLabel } from "@/lib/shareAttach";
 import Avatar from "@/components/Avatar";
 import PollView from "@/components/PollView";
 import Ticks from "@/components/Ticks";
@@ -9,6 +10,8 @@ import { formatTime } from "@/lib/format";
 import type { BubbleMsg, ConvKind } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
 import { parseMentions, type MentionMember } from "@/lib/mentions";
+import { firstUrl, splitLinks } from "@/lib/links";
+import LinkPreviewCard from "@/components/LinkPreviewCard";
 
 type Props = {
   msg: BubbleMsg;
@@ -79,6 +82,43 @@ function splitHighlight(
   return out;
 }
 
+// Teks + link yang bisa diklik (highlight pencarian tetap jalan, juga di dalam link).
+function linkifyHighlight(
+  text: string,
+  query: string,
+  activeHit: boolean,
+  keyPrefix: string,
+  mine: boolean,
+  clickable: boolean
+): React.ReactNode[] {
+  const parts = splitLinks(text);
+  if (parts.length === 1 && parts[0].kind === "text") return splitHighlight(text, query, activeHit, keyPrefix);
+  const out: React.ReactNode[] = [];
+  parts.forEach((p, i) => {
+    const kp = `${keyPrefix}-p${i}`;
+    if (p.kind === "text") {
+      splitHighlight(p.text, query, activeHit, kp).forEach((n) => out.push(n));
+      return;
+    }
+    out.push(
+      <a
+        key={kp}
+        href={p.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!clickable) e.preventDefault(); // select mode → tap = pilih pesan, bukan buka link
+        }}
+        className={`underline underline-offset-2 break-all ${mine ? "text-white decoration-white/60" : "text-sky-700 decoration-sky-700/40"}`}
+      >
+        {splitHighlight(p.text, query, activeHit, kp)}
+      </a>
+    );
+  });
+  return out;
+}
+
 // Render konten pesan: text biasa + chip @mention / @all. Chip di-highlight
 // kuat kalau target tag = diri sendiri (berlaku juga untuk @all).
 function renderContentWithMentions(
@@ -94,13 +134,13 @@ function renderContentWithMentions(
   const segs = parseMentions(content, members);
   if (segs.length === 0) {
     // Nggak ada mention → scan seluruh content untuk highlight.
-    return splitHighlight(content, searchQuery ?? "", !!isActiveHit, "all");
+    return linkifyHighlight(content, searchQuery ?? "", !!isActiveHit, "all", mine, clickable !== false);
   }
   const out: React.ReactNode[] = [];
   segs.forEach((s, i) => {
     if (s.kind === "text") {
       // Tiap segment text juga di-split untuk substring match.
-      splitHighlight(s.text, searchQuery ?? "", !!isActiveHit, `t-${i}`).forEach((n) => out.push(n));
+      linkifyHighlight(s.text, searchQuery ?? "", !!isActiveHit, `t-${i}`, mine, clickable !== false).forEach((n) => out.push(n));
       return;
     }
     if (s.kind === "mention-all") {
@@ -287,6 +327,8 @@ function MessageBubble({
       /\.(jpe?g|png|webp|heic|heif|bmp|avif|svg|tiff?|gif|mp4|mov|m4v|webm|mkv|avi|3gp|3g2)$/i.test(_mn));
   const isAlbum =
     Array.isArray(msg.attachments_signed) && msg.attachments_signed.length > 0;
+  const previewUrl =
+    !msg.is_deleted && !msg.attachment_url && !isAlbum && !msg.poll_id ? firstUrl(msg.content) : null;
   const groupNameShown = conv === "group" && !mine;
   const isPlainMedia =
     !msg.is_deleted &&
@@ -490,7 +532,7 @@ function MessageBubble({
                       : replyTo.attachment_type === "voice"
                       ? "🎙️ Pesan Suara"
                       : replyTo.attachment_type
-                      ? `📎 ${replyTo.attachment_name ?? "Lampiran"}`
+                      ? attachFallbackLabel(replyTo.attachment_type, replyTo.attachment_name)
                       : replyTo.poll_id
                       ? "📊 Polling"
                       : "..."))}
@@ -530,6 +572,10 @@ function MessageBubble({
             ) : null}
             {msg.poll && (
               <PollView poll={msg.poll} tone={mine ? "out" : "in"} onVoted={onPollUpdate} />
+            )}
+            {/* Pratinjau link: pesan teks biasa (tanpa lampiran/album/polling) yang ada URL-nya. */}
+            {previewUrl && (
+              <LinkPreviewCard url={previewUrl} tone={mine ? "out" : "in"} clickable={!selectMode} />
             )}
             {msg.content && (
               <div className="whitespace-pre-wrap break-words px-1.5 py-0.5 app-text-scale">

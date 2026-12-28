@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
+import { attachFallbackLabel } from "@/lib/shareAttach";
 import { sendPushToUsers } from "@/lib/push";
 import { attachReactions } from "@/lib/reactions";
 
@@ -47,6 +48,11 @@ export const GET = withAuth(async (req, _ctx, user) => {
   const beforeRaw = searchParams.get("before");
   const before =
     beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
+  // Mode "loncat ke pesan" (dari pencarian global): ?since=<ISO> → ambil pesan
+  // MULAI dari waktu itu ke depan (urut naik), maks 200. has_newer = masih ada lanjutannya.
+  const sinceRaw = searchParams.get("since");
+  const since =
+    !before && sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? sinceRaw : null;
   if (!withId || !UUID.test(withId)) {
     return NextResponse.json({ success: false, message: "Parameter 'with' tidak valid" }, { status: 400 });
   }
@@ -69,17 +75,20 @@ export const GET = withAuth(async (req, _ctx, user) => {
     );
   if (clearedAt) msgQuery = msgQuery.gt("created_at", clearedAt);
   if (before) msgQuery = msgQuery.lt("created_at", before);
-  // Ambil TERBARU dulu (desc) + limit → batch terbaru / batch lebih lama.
-  const { data, error } = await msgQuery
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  if (since) msgQuery = msgQuery.gte("created_at", since);
+  const sinceLimit = 200;
+  // Normal: TERBARU dulu (desc) + limit. Mode since: urut naik dari titik itu.
+  const { data, error } = since
+    ? await msgQuery.order("created_at", { ascending: true }).limit(sinceLimit)
+    : await msgQuery.order("created_at", { ascending: false }).limit(limit);
   if (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
-  // Masih ada pesan lebih lama kalau batch ini penuh.
-  const hasMore = (data?.length ?? 0) === limit;
-  // Balik ke urutan kronologis (lama → baru) buat ditampilkan.
-  const rows = ((data ?? []) as any[]).reverse();
+  // Normal: masih ada pesan lebih lama kalau batch penuh. Since: anggap ada (boleh scroll ke atas).
+  const hasMore = since ? true : (data?.length ?? 0) === limit;
+  const hasNewer = since ? (data?.length ?? 0) === sinceLimit : false;
+  // Kronologis (lama → baru) buat ditampilkan.
+  const rows = since ? ((data ?? []) as any[]) : ((data ?? []) as any[]).reverse();
 
   // Tandai pesan masuk dari lawan jadi sudah dibaca — HANYA pas buka chat
   // (bukan saat pagination "muat lebih lama").
@@ -114,6 +123,7 @@ export const GET = withAuth(async (req, _ctx, user) => {
     success: true,
     messages: withReactions,
     has_more: hasMore,
+    has_newer: hasNewer,
     read_changed: readChanged,
   });
 });
@@ -217,6 +227,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         ? "📹 Pesan kamera"
         : attachment_type === "video"
         ? "🎥 Video"
+        : attachment_type === "location" || attachment_type === "contact"
+        ? attachFallbackLabel(attachment_type, attachment_name)
         : "📎 Lampiran"
       : hasPoll
       ? "📊 Polling"

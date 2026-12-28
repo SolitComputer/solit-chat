@@ -5,6 +5,9 @@ import ImageCropModal from "@/components/ImageCropModal";
 import ImageAnnotateModal from "@/components/ImageAnnotateModal";
 import MediaPicker, { GifItem } from "@/components/MediaPicker";
 import PollModal from "@/components/PollModal";
+import LocationShareModal from "@/components/LocationShareModal";
+import ContactShareModal from "@/components/ContactShareModal";
+import { attachFallbackLabel, buildContactUrl, buildLocationUrl } from "@/lib/shareAttach";
 import VoiceRecorder from "@/components/VoiceRecorder";
 import CameraMessageRecorder from "@/components/CameraMessageRecorder";
 import MultiPhotoPreview from "@/components/MultiPhotoPreview";
@@ -21,7 +24,7 @@ import UploadProgressBar from "@/components/UploadProgressBar";
 
 export type OutgoingAttachment = {
   url: string; // storage path OR full external URL (gif)
-  type: "image" | "file" | "video" | "video_note" | "gif" | "voice";
+  type: "image" | "file" | "video" | "video_note" | "gif" | "voice" | "location" | "contact";
   name: string;
   size: number;
   duration?: number; // detik — voice note & video note
@@ -55,6 +58,8 @@ type Props = {
   meId?: string | null;
   // Key draft per-chat (mis. "draft:dm:<id>"). Kalau ada → simpan/muat draft (ala WA).
   draftKey?: string;
+  // Opsional — dipanggil saat user mulai/berhenti mengetik (indikator "sedang mengetik…").
+  onTyping?: (active: boolean) => void;
 };
 
 const Composer = forwardRef<ComposerHandle, Props>(function Composer(
@@ -69,6 +74,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     mentionMembers,
     meId,
     draftKey,
+    onTyping,
   },
   ref
 ) {
@@ -86,6 +92,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [showMedia, setShowMedia] = useState(false); // panel gabungan Emoji | GIF
   const [mediaTab, setMediaTab] = useState<"emoji" | "gif">("emoji");
   const [showPoll, setShowPoll] = useState(false);
+  const [showLocation, setShowLocation] = useState(false);
+  const [showContact, setShowContact] = useState(false);
   const [recording, setRecording] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [showCrop, setShowCrop] = useState(false);
@@ -305,6 +313,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const val = e.target.value;
     setText(val);
     persistDraft(val);
+    if (!editing) onTyping?.(val.trim().length > 0);
     const caret = e.target.selectionEnd ?? val.length;
     updateMentionState(val, caret);
   }
@@ -419,6 +428,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setSending(true);
     try {
       await onSend(content, attachment, null);
+      onTyping?.(false);
       setText("");
       if (draftKey) setDraft(draftKey, ""); // pesan terkirim → draft dihapus
       clearFile();
@@ -447,6 +457,27 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setSending(false);
       focusDesktop();
     }
+  }
+
+  // Lokasi & kontak: lampiran tanpa upload (link disimpan di attachment_url).
+  // Error di-throw lagi supaya modal tetap terbuka & menampilkan pesan error.
+  async function sendShared(att: OutgoingAttachment) {
+    setSending(true);
+    setErr(null);
+    try {
+      await onSend("", att, null);
+    } finally {
+      setSending(false);
+      focusDesktop();
+    }
+  }
+
+  async function sendLocation(lat: number, lng: number, label: string) {
+    await sendShared({ url: buildLocationUrl(lat, lng), type: "location", name: label || "Lokasi", size: 0 });
+  }
+
+  async function sendContact(u: { id: string; name: string }) {
+    await sendShared({ url: buildContactUrl(window.location.origin, u.id), type: "contact", name: u.name, size: 0 });
   }
 
   async function sendPoll(pollId: string) {
@@ -570,7 +601,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                   : replyTo.attachment_type === "gif"
                   ? "🖼️ GIF"
                   : replyTo.attachment_type
-                  ? `📎 ${replyTo.attachment_name ?? "Lampiran"}`
+                  ? attachFallbackLabel(replyTo.attachment_type, replyTo.attachment_name)
                   : replyTo.poll_id
                   ? "📊 Polling"
                   : "")}
@@ -701,6 +732,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               <AttachPopup
                 onPickFile={(accept, cap, mult) => pickFileAccept(accept, cap, mult)}
                 onPickPoll={() => setShowPoll(true)}
+                onPickLocation={() => setShowLocation(true)}
+                onPickContact={() => setShowContact(true)}
                 onClose={() => setShowAttach(false)}
               />
             )}
@@ -884,6 +917,8 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
         />
       )}
       {showPoll && <PollModal onCreated={sendPoll} onClose={() => setShowPoll(false)} />}
+      {showLocation && <LocationShareModal onSend={sendLocation} onClose={() => setShowLocation(false)} />}
+      {showContact && <ContactShareModal onSend={sendContact} onClose={() => setShowContact(false)} />}
       {cameraOpen && (
         <CameraMessageRecorder
           onCancel={() => setCameraOpen(false)}

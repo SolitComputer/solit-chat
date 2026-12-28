@@ -7,6 +7,7 @@ import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from 
 import MessageBubble from "@/components/MessageBubble";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
+import EmojiPickerModal from "@/components/EmojiPickerModal";
 import PinnedBanner from "@/components/PinnedBanner";
 import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
@@ -20,6 +21,8 @@ import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { groupTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
+import { useTypingIndicator, typingLabel } from "@/lib/useTyping";
+import { useJumpTarget } from "@/lib/useJumpTarget";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
@@ -67,6 +70,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
   const [infoMsg, setInfoMsg] = useState<BubbleMsg | null>(null);
+  // Full emoji picker (klik "+" di baris reaksi context menu) — sama seperti DmRoom.
+  const [emojiPicker, setEmojiPicker] = useState<{ msgId: string; x: number; y: number } | null>(null);
 
   const [atBottom, setAtBottom] = useState(true);
   const [dragOver, setDragOver] = useState(false);
@@ -91,6 +96,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     function onBack(e: Event) {
       const ev = e as CustomEvent<{ handled: { v: boolean } }>;
       if (showThemePicker) { setShowThemePicker(false); ev.detail.handled.v = true; return; }
+      if (emojiPicker) { setEmojiPicker(null); ev.detail.handled.v = true; return; }
       if (forwardPayload) { setForwardPayload(null); ev.detail.handled.v = true; return; }
       if (infoMsg) { setInfoMsg(null); ev.detail.handled.v = true; return; }
       if (ctxMenu) { setCtxMenu(null); ev.detail.handled.v = true; return; }
@@ -108,7 +114,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     // DESKTOP: Escape = tutup chat kalo nggak ada overlay / search aktif
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
-      if (showThemePicker || forwardPayload || infoMsg || ctxMenu || showInfo || searchOpen || selectMode || replyTo || editing) return;
+      if (emojiPicker || showThemePicker || forwardPayload || infoMsg || ctxMenu || showInfo || searchOpen || selectMode || replyTo || editing) return;
       router.push("/");
     }
     window.addEventListener("app:back", onBack);
@@ -117,7 +123,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       window.removeEventListener("app:back", onBack);
       window.removeEventListener("keydown", onKey);
     };
-  }, [forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
+  }, [emojiPicker, forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -148,6 +154,9 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const composerRef = useRef<ComposerHandle>(null);
 
   const me = meUser?.id ?? null;
+  // Indikator "sedang mengetik…" anggota grup (sinyal realtime, tanpa DB).
+  const { typers, notifyTyping } = useTypingIndicator(me ? groupTopic(groupId) : null, me, meUser?.name);
+  const typingText = typingLabel(typers);
 
   const loadDetail = useCallback(async () => {
     const r = await fetch(`/api/groups/${groupId}`);
@@ -166,19 +175,44 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     }
   }, [groupId]);
 
+  // Pencarian global: buka grup di posisi pesan tertentu (mode "since").
+  const { jump, clearJump } = useJumpTarget();
+  const [hasNewer, setHasNewer] = useState(false);
+  const [jumpReady, setJumpReady] = useState<string | null>(null);
+
   const loadMessages = useCallback(async () => {
-    const r = await fetch(`/api/groups/${groupId}/messages`);
+    const url = jump
+      ? `/api/groups/${groupId}/messages?since=${encodeURIComponent(jump.at)}`
+      : `/api/groups/${groupId}/messages`;
+    const r = await fetch(url);
     const d = await r.json();
     if (d.success) {
       setMessages(d.messages);
       setMemberCount(d.member_count ?? 0);
-           setCachedMessages(`group:${groupId}`, d.messages);
+      setHasNewer(!!d.has_newer);
+      if (jump) setJumpReady(jump.id);
+      // Mode loncat = potongan riwayat → jangan timpa cache "pesan terbaru".
+      if (!jump) setCachedMessages(`group:${groupId}`, d.messages);
       const _gd = grpDetailCache.get(groupId);
       if (_gd) _gd.memberCount = d.member_count ?? 0;
     } else if (r.status === 403 || r.status === 404) {
       setNotMember(true);
     }
-  }, [groupId]);
+  }, [groupId, jump]);
+
+  // Loncat ke pesan hasil pencarian global (?msg=&at=) begitu pesannya sudah termuat.
+  const jumpedRef = useRef<string | null>(null);
+  useEffect(() => {
+    // Tunggu data mode "since" datang (jumpReady) — kalau loncat dari cache lama,
+    // auto-scroll ke bawah saat data baru masuk bakal narik posisi lagi.
+    if (!jump || jumpReady !== jump.id || jumpedRef.current === jump.id) return;
+    if (!messages.some((m) => m.id === jump.id)) return;
+    jumpedRef.current = jump.id;
+    const t = setTimeout(() => jumpTo(jump.id), 150);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, jump, jumpReady]);
+
 
   // me & members disimpan di ref supaya markRead STABIL (nggak berubah tiap
   // members di-refetch). Dulu markRead depend `members` → tiap loadDetail bikin
@@ -405,6 +439,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     pollId: string | null,
     attachments?: OutgoingAlbumItem[] | null
   ) {
+    if (jump) clearJump(); // kirim dari mode loncat → balik ke pesan terbaru
     const body: Record<string, any> = { content: text };
     if (attachment) {
       body.attachment_url = attachment.url;
@@ -860,11 +895,15 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
               <div className="text-[15px] font-semibold text-slate-900 truncate">
                 {group?.name ?? "..."}
               </div>
-              <div className="text-[12px] text-slate-500 truncate">
-                {memberCount > 0
-                  ? `${memberCount} anggota · ketuk untuk info`
-                  : "..."}
-              </div>
+              {typingText ? (
+                <div className="text-[12px] text-emerald-600 font-medium truncate">{typingText}</div>
+              ) : (
+                <div className="text-[12px] text-slate-500 truncate">
+                  {memberCount > 0
+                    ? `${memberCount} anggota · ketuk untuk info`
+                    : "..."}
+                </div>
+              )}
             </div>
           </button>
           <button
@@ -1036,10 +1075,14 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         <div ref={bottomRef} />
       </div>
 
-      {!atBottom && (
+      {(!atBottom || hasNewer) && (
         <button
           type="button"
-          onClick={scrollToBottom}
+          onClick={() => {
+            // Mode loncat (hasil pencarian) → balik ke pesan terbaru = muat ulang normal.
+            if (jump) clearJump();
+            scrollToBottom();
+          }}
           className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] flex items-center justify-center text-[color:var(--brand-600)] hover:bg-slate-50 transition-transform hover:-translate-y-0.5 animate-fade-in"
           title="Ke pesan terbaru"
           aria-label="Ke pesan terbaru"
@@ -1058,6 +1101,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         onCancelEdit={() => setEditing(null)}
         onSaveEdit={saveEdit}
         onSend={send}
+        onTyping={notifyTyping}
         mentionMembers={members}
         meId={me}
         draftKey={`draft:group:${groupId}`}
@@ -1072,9 +1116,20 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           onClose={() => setCtxMenu(null)}
           onReact={(emoji) => doReact(ctxMenu.msg.id, emoji)}
           onOpenMoreEmoji={() => {
-            // TODO Phase 3: buka EmojiPicker fullscreen (reuse EmojiPicker existing)
-            alert("Picker emoji lengkap segera hadir");
+            // Buka full emoji picker di posisi context menu (ContextMenu auto-close sendiri).
+            setEmojiPicker({ msgId: ctxMenu.msg.id, x: ctxMenu.x, y: ctxMenu.y });
           }}
+        />
+      )}
+
+      {emojiPicker && (
+        <EmojiPickerModal
+          x={emojiPicker.x}
+          y={emojiPicker.y}
+          onPick={(emoji) => {
+            doReact(emojiPicker.msgId, emoji);
+          }}
+          onClose={() => setEmojiPicker(null)}
         />
       )}
 

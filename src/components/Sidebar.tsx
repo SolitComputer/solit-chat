@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
+import GlobalMessageResults from "@/components/GlobalMessageResults";
 import Ticks from "@/components/Ticks";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import { userTopic } from "@/lib/topics";
@@ -1459,6 +1460,8 @@ export default function Sidebar() {
               <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
                 {renderPinned(false, true)}
                 {renderRows(panelChat, "chat")}
+                {/* Pencarian pesan global (≥ 2 huruf) */}
+                <GlobalMessageResults q={q} convs={[...convs, ...archivedConvs]} />
               </div>
             </section>
             {/* Panel 1 — Grup */}
@@ -1576,6 +1579,7 @@ export default function Sidebar() {
         <nav className="hidden md:block flex-1 overflow-y-auto overflow-x-hidden bg-white">
           {renderPinned(viewArchived, false)}
           {renderRows(viewArchived ? panelArchived : panelChat, viewArchived ? "archived" : "chat")}
+          {!viewArchived && <GlobalMessageResults q={q} convs={[...convs, ...archivedConvs]} />}
         </nav>
 
         {/* FAB pensil — klik langsung buka halaman /pilih-kontak (ala WhatsApp).

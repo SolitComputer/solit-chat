@@ -38,6 +38,7 @@ const EVENTS = [
   "members",
   "inbox",
   "reaction",
+  "typing", // indikator "sedang mengetik…" (useTyping.ts) — sinyal saja, tanpa DB
 ] as const;
 
 const topics = new Map<string, Entry>();

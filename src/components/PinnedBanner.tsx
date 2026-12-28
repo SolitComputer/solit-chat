@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { BubbleMsg } from "@/lib/chatTypes";
+import { attachFallbackLabel } from "@/lib/shareAttach";
 
 type Props = {
   pinned: BubbleMsg[];
@@ -27,7 +28,7 @@ function previewOf(m: BubbleMsg): string {
     return "🎙️ Pesan Suara";
   }
   if (m.attachment_type === "audio") return "🎵 Audio";
-  if (m.attachment_type) return `📎 ${m.attachment_name ?? "Lampiran"}`;
+  if (m.attachment_type) return attachFallbackLabel(m.attachment_type, m.attachment_name);
   return "";
 }
 

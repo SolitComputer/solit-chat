@@ -7,6 +7,7 @@ import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from 
 import MessageBubble from "@/components/MessageBubble";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import EmojiPickerModal from "@/components/EmojiPickerModal";
+import MessageInfoPanel from "@/components/MessageInfoPanel";
 import ForwardModal from "@/components/ForwardModal";
 import PinnedBanner from "@/components/PinnedBanner";
 import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
@@ -22,6 +23,8 @@ import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { dmTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
+import { useTypingIndicator } from "@/lib/useTyping";
+import { useJumpTarget } from "@/lib/useJumpTarget";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
@@ -60,6 +63,8 @@ export default function DmRoom({ userId }: { userId: string }) {
   // DESKTOP: menu dari right-click / 2-finger tap di area wallpaper chat
   const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
+  // Info Pesan (status terkirim/dibaca) — pesan milik sendiri.
+  const [infoMsg, setInfoMsg] = useState<BubbleMsg | null>(null);
   // BARU: full emoji picker (muncul saat klik "+" di reaction row context menu).
   // Posisi x/y dipake buat render picker di tempat yang sama dgn ContextMenu yg
   // baru ditutup, biar interaksi user feel smooth (ga pindah ke tengah layar).
@@ -141,6 +146,10 @@ export default function DmRoom({ userId }: { userId: string }) {
   // Self-chat "Pesan Anda" (catatan pribadi) — lawan chat = diri sendiri.
   const isSelf = me === userId;
 
+  // Indikator "sedang mengetik…" (sinyal realtime, tanpa DB). Self-chat → nonaktif.
+  const { typers, notifyTyping } = useTypingIndicator(me && !isSelf ? dmTopic(me, userId) : null, me);
+  const otherTyping = typers.some((t) => t.id === userId);
+
   // BATCH 2.3: tutup overlay (profil user, search, select mode, forward,
   // context menu) via back button Android — sebelum navigasi balik.
   useEffect(() => {
@@ -150,6 +159,7 @@ export default function DmRoom({ userId }: { userId: string }) {
       // BARU: tutup emoji picker lebih dulu dari forward/ctxMenu — stack overlay-nya
       // paling atas, jadi back button Android harus tutup dia duluan.
       if (emojiPicker) { setEmojiPicker(null); ev.detail.handled.v = true; return; }
+      if (infoMsg) { setInfoMsg(null); ev.detail.handled.v = true; return; }
       if (forwardPayload) { setForwardPayload(null); ev.detail.handled.v = true; return; }
       if (ctxMenu) { setCtxMenu(null); ev.detail.handled.v = true; return; }
       if (showProfile) { setShowProfile(false); ev.detail.handled.v = true; return; }
@@ -170,7 +180,7 @@ export default function DmRoom({ userId }: { userId: string }) {
       // handler masing-masing yang handle Escape-nya.
       // BARU: emoji picker juga dianggap overlay — Escape saat picker kebuka
       // tidak push ke "/", biar EmojiPickerModal yg handle Escape-nya sendiri.
-      if (emojiPicker || forwardPayload || ctxMenu || showProfile || searchOpen || selectMode || replyTo || editing || showThemePicker) return;
+      if (emojiPicker || infoMsg || forwardPayload || ctxMenu || showProfile || searchOpen || selectMode || replyTo || editing || showThemePicker) return;
       router.push("/");
     }
     window.addEventListener("app:back", onBack);
@@ -179,7 +189,7 @@ export default function DmRoom({ userId }: { userId: string }) {
       window.removeEventListener("app:back", onBack);
       window.removeEventListener("keydown", onKey);
     };
-  }, [emojiPicker, forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
+  }, [emojiPicker, infoMsg, forwardPayload, ctxMenu, showProfile, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -205,14 +215,24 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const prependRef = useRef<{ h: number; t: number } | null>(null);
+  // Pencarian global: buka chat di posisi pesan tertentu (mode "since").
+  const { jump, clearJump } = useJumpTarget();
+  const [hasNewer, setHasNewer] = useState(false);
+  const [jumpReady, setJumpReady] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const r = await fetch(`/api/dm?with=${userId}`);
+    const url = jump
+      ? `/api/dm?with=${userId}&since=${encodeURIComponent(jump.at)}`
+      : `/api/dm?with=${userId}`;
+    const r = await fetch(url);
     const d = await r.json();
     if (d.success) {
       setMessages(d.messages);
       setHasMore(!!d.has_more);
-         setCachedMessages(`dm:${userId}`, d.messages); // simpan ke localStorage → buka lagi instan
+      setHasNewer(!!d.has_newer);
+      if (jump) setJumpReady(jump.id);
+      // Mode loncat = potongan riwayat → jangan timpa cache "pesan terbaru".
+      if (!jump) setCachedMessages(`dm:${userId}`, d.messages); // simpan ke localStorage → buka lagi instan
       // Setiap kali GET ini men-mark messages jadi "read" di DB, kita HARUS kabari
       // ruang pengirim biar ticks 1→2 realtime. Kalau nggak, centang cuma update
       // waktu user keluar-masuk chat.
@@ -222,7 +242,21 @@ export default function DmRoom({ userId }: { userId: string }) {
         broadcastTopic(userTopic(me), "inbox", { by: me });
       }
     }
-  }, [userId, me]);
+  }, [userId, me, jump]);
+
+  // Loncat ke pesan hasil pencarian global (?msg=&at=) begitu pesannya sudah termuat.
+  const jumpedRef = useRef<string | null>(null);
+  useEffect(() => {
+    // Tunggu data mode "since" datang (jumpReady) — kalau loncat dari cache lama,
+    // auto-scroll ke bawah saat data baru masuk bakal narik posisi lagi.
+    if (!jump || jumpReady !== jump.id || jumpedRef.current === jump.id) return;
+    if (!messages.some((m) => m.id === jump.id)) return;
+    jumpedRef.current = jump.id;
+    const t = setTimeout(() => jumpTo(jump.id), 150);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, jump, jumpReady]);
+
 
   // Muat batch pesan lebih lama (scroll mentok atas / klik tombol).
   const loadOlder = useCallback(async () => {
@@ -405,6 +439,7 @@ export default function DmRoom({ userId }: { userId: string }) {
     pollId: string | null,
     attachments?: OutgoingAlbumItem[] | null
   ) {
+    if (jump) clearJump(); // kirim dari mode loncat → balik ke pesan terbaru
     const body: Record<string, any> = { receiver_id: userId, content: text };
     if (attachment) {
       body.attachment_url = attachment.url;
@@ -598,6 +633,8 @@ export default function DmRoom({ userId }: { userId: string }) {
     } else if (action === "select") {
       setSelectMode(true);
       setSelected({ [msg.id]: true });
+    } else if (action === "info") {
+      setInfoMsg(msg);
     } else if (action === "delete") {
       doDelete([msg.id]);
     }
@@ -654,6 +691,10 @@ export default function DmRoom({ userId }: { userId: string }) {
         ? { key: "unpin", label: "Lepas Pin" }
         : { key: "pin", label: "Pin" }
     );
+    // Info Pesan: hanya pesan milik sendiri & bukan chat ke diri sendiri.
+    if (mine && !msg.is_deleted && !isSelf) {
+      items.push({ key: "info", label: "Info" });
+    }
     if (mine && !msg.is_deleted && !msg.attachment_url && !msg.poll_id && canStillEdit(msg.created_at)) {
       items.push({ key: "edit", label: "Edit" });
     }
@@ -868,7 +909,11 @@ export default function DmRoom({ userId }: { userId: string }) {
                 <div className="text-[12px] text-slate-500 truncate">Catatan pribadi</div>
               ) : (
                 /* BATCH 4a: subtitle presence pakai data asli. */
-                <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
+                otherTyping ? (
+                  <div className="text-[12px] text-emerald-600 font-medium truncate">sedang mengetik…</div>
+                ) : (
+                  <PresenceLine isOnline={otherOnline} lastSeenAt={otherLastSeen} />
+                )
               )}
             </button>
           </div>
@@ -1046,10 +1091,14 @@ export default function DmRoom({ userId }: { userId: string }) {
       </div>
 
       {/* FAB scroll-to-bottom */}
-      {!atBottom && (
+      {(!atBottom || hasNewer) && (
         <button
           type="button"
-          onClick={scrollToBottom}
+          onClick={() => {
+            // Mode loncat (hasil pencarian) → balik ke pesan terbaru = muat ulang normal.
+            if (jump) clearJump();
+            scrollToBottom();
+          }}
           className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] flex items-center justify-center text-[color:var(--brand-600)] hover:bg-slate-50 transition-transform hover:-translate-y-0.5 animate-fade-in"
           title="Ke pesan terbaru"
           aria-label="Ke pesan terbaru"
@@ -1068,6 +1117,7 @@ export default function DmRoom({ userId }: { userId: string }) {
         onCancelEdit={() => setEditing(null)}
         onSaveEdit={saveEdit}
         onSend={send}
+        onTyping={notifyTyping}
         draftKey={`draft:dm:${userId}`}
       />
 
@@ -1167,6 +1217,8 @@ export default function DmRoom({ userId }: { userId: string }) {
           onClose={() => setEmojiPicker(null)}
         />
       )}
+
+      {infoMsg && <MessageInfoPanel message={infoMsg} onClose={() => setInfoMsg(null)} />}
 
       {showProfile && other && (
         <UserProfilePanel

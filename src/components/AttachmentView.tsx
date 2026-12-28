@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { formatBytes } from "@/lib/format";
 import { downloadFileSmart, attachmentTypeLabel } from "@/lib/downloadClient";
+import { ContactCard, LocationCard } from "@/components/ShareCards";
 
 type Props = {
   url?: string | null;
@@ -991,6 +992,14 @@ export default function AttachmentView({
     } finally {
       setSendingReply(false);
     }
+  }
+
+  if (type === "location") {
+    return <LocationCard url={url} name={name} tone={tone} />;
+  }
+
+  if (type === "contact") {
+    return <ContactCard url={url} name={name} tone={tone} />;
   }
 
   if (type === "voice") {

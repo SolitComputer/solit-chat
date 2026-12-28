@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CHAT_BUCKET } from "@/lib/storage";
+import { attachFallbackLabel } from "@/lib/shareAttach";
 
 export const runtime = "nodejs";
 
@@ -48,7 +49,7 @@ function previewFrom(m: {
   if (m.attachment_type === "video") return "🎬 Video";
   if (m.attachment_type === "gif") return "🖼️ GIF";
   if (m.attachment_type === "voice") return "🎙️ Pesan Suara";
-  if (m.attachment_type) return `📎 ${m.attachment_name ?? "Lampiran"}`;
+  if (m.attachment_type) return attachFallbackLabel(m.attachment_type, m.attachment_name);
   return "";
 }
 
