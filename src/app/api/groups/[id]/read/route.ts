@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { clearMarkedUnread } from "@/lib/convState";
 
 export const runtime = "nodejs";
 
@@ -21,6 +22,9 @@ export const POST = withAuth(async (_req, ctx, user) => {
   if (!member) {
     return NextResponse.json({ success: false, message: "Bukan anggota grup" }, { status: 403 });
   }
+
+  // Buka grup = hapus tanda "belum dibaca" manual (kalau ada).
+  void clearMarkedUnread(user.id, "group", id);
 
   const now = new Date().toISOString();
   const { error: lrErr } = await supabaseAdmin

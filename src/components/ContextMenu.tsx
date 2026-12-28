@@ -12,7 +12,11 @@ export type MenuAction =
   | "delete"
   | "info"
   | "archive"
-  | "unarchive";
+  | "unarchive"
+  | "mark_unread"
+  | "mark_read"
+  | "mute"
+  | "unmute";
 
 export type MenuItem = {
   key: MenuAction;
@@ -48,6 +52,10 @@ const DEFAULT_ICONS: Record<MenuAction, React.ReactNode> = {
   info: <IconInfo />,
   archive: <IconArchive />,
   unarchive: <IconUnarchive />,
+  mark_unread: <IconMarkUnread />,
+  mark_read: <IconMarkRead />,
+  mute: <IconBellOff />,
+  unmute: <IconBell />,
 };
 
 export default function ContextMenu({
@@ -257,6 +265,42 @@ function IconUnarchive() {
       <rect x="1" y="3" width="22" height="5" />
       <line x1="12" y1="10" x2="12" y2="18" />
       <polyline points="9 13 12 10 15 13" />
+    </svg>
+  );
+}
+
+function IconMarkUnread() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 12.5V15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h8.5" />
+      <circle cx="19" cy="5" r="3" fill="currentColor" />
+    </svg>
+  );
+}
+function IconMarkRead() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+      <polyline points="8 10 11 13 16 8" />
+    </svg>
+  );
+}
+function IconBellOff() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M13.73 21a2 2 0 01-3.46 0" />
+      <path d="M18.63 13A17.9 17.9 0 0118 8" />
+      <path d="M6.26 6.26A5.86 5.86 0 006 8c0 7-3 9-3 9h14" />
+      <path d="M18 8a6 6 0 00-9.33-5" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  );
+}
+function IconBell() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 01-3.46 0" />
     </svg>
   );
 }

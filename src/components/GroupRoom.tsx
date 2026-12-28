@@ -23,6 +23,8 @@ import { groupTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { useTypingIndicator, typingLabel } from "@/lib/useTyping";
 import { useJumpTarget } from "@/lib/useJumpTarget";
+import { useConvMute } from "@/lib/useConvMute";
+import MuteModal from "@/components/MuteModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
@@ -157,6 +159,9 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   // Indikator "sedang mengetik…" anggota grup (sinyal realtime, tanpa DB).
   const { typers, notifyTyping } = useTypingIndicator(me ? groupTopic(groupId) : null, me, meUser?.name);
   const typingText = typingLabel(typers);
+  // Bisukan notifikasi grup ini (per-user). @mention tetap dikabari.
+  const { muted, mute, unmute } = useConvMute("group", groupId, me);
+  const [showMute, setShowMute] = useState(false);
 
   const loadDetail = useCallback(async () => {
     const r = await fetch(`/api/groups/${groupId}`);
@@ -407,6 +412,14 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       key: "search",
       label: "Cari",
       onClick: () => setSearchOpen(true),
+    });
+    items.push({
+      key: "mute",
+      label: muted ? "Bunyikan notifikasi" : "Bisukan notifikasi",
+      onClick: () => {
+        if (muted) void unmute();
+        else setShowMute(true);
+      },
     });
     items.push({
       key: "theme",
@@ -1185,6 +1198,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           }}
         />
       )}
+
+      {showMute && <MuteModal onPick={mute} onClose={() => setShowMute(false)} />}
 
       {infoMsg && (
         <MessageInfoPanel

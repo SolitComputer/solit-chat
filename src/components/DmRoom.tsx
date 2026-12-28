@@ -25,6 +25,8 @@ import { dmTopic, userTopic } from "@/lib/topics";
 import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
 import { useTypingIndicator } from "@/lib/useTyping";
 import { useJumpTarget } from "@/lib/useJumpTarget";
+import { useConvMute } from "@/lib/useConvMute";
+import MuteModal from "@/components/MuteModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
@@ -149,6 +151,10 @@ export default function DmRoom({ userId }: { userId: string }) {
   // Indikator "sedang mengetik…" (sinyal realtime, tanpa DB). Self-chat → nonaktif.
   const { typers, notifyTyping } = useTypingIndicator(me && !isSelf ? dmTopic(me, userId) : null, me);
   const otherTyping = typers.some((t) => t.id === userId);
+
+  // Bisukan notifikasi chat ini (per-user, disimpan di chat_conversation_states).
+  const { muted, mute, unmute } = useConvMute("dm", userId, me);
+  const [showMute, setShowMute] = useState(false);
 
   // BATCH 2.3: tutup overlay (profil user, search, select mode, forward,
   // context menu) via back button Android — sebelum navigasi balik.
@@ -656,6 +662,19 @@ export default function DmRoom({ userId }: { userId: string }) {
         label: "Cari",
         onClick: () => setSearchOpen(true),
       },
+      // Self-chat (Pesan Anda) nggak perlu dibisukan.
+      ...(isSelf
+        ? []
+        : [
+            {
+              key: "mute",
+              label: muted ? "Bunyikan notifikasi" : "Bisukan notifikasi",
+              onClick: () => {
+                if (muted) void unmute();
+                else setShowMute(true);
+              },
+            },
+          ]),
       {
         key: "refresh",
         label: "Refresh",
@@ -1219,6 +1238,7 @@ export default function DmRoom({ userId }: { userId: string }) {
       )}
 
       {infoMsg && <MessageInfoPanel message={infoMsg} onClose={() => setInfoMsg(null)} />}
+      {showMute && <MuteModal onPick={mute} onClose={() => setShowMute(false)} />}
 
       {showProfile && other && (
         <UserProfilePanel

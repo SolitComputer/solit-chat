@@ -490,8 +490,8 @@ async function getPendingTitip(
       const recipients: TitipRecipient[] = Array.isArray(p.recipients)
         ? p.recipients.filter((x: any) => x && typeof x.id === "string")
         : typeof p.recipientId === "string"
-        ? [{ id: p.recipientId, name: String(p.recipientName ?? "penerima") }]
-        : [];
+          ? [{ id: p.recipientId, name: String(p.recipientName ?? "penerima") }]
+          : [];
       if (recipients.length > 0) {
         return { msgId: String(r.id), data: { recipients, pesan: p.pesan } };
       }
@@ -543,13 +543,19 @@ async function sendMiraMessageTo(
 // dari fakta (berapa langkah sudah jalan), bukan janji otak.
 const SESI_MAX_LANGKAH = 8; // putaran alat per sesi sebelum jeda
 const SESI_MAX_MS = 80_000; // batas waktu per sesi (aman dari potongan ±100 dtk)
-const TUGAS_MAX_LANGKAH = 60; // batas total satu tugas → setelah itu wajib menyimpulkan
+const TUGAS_MAX_LANGKAH = 300; // batas total satu tugas → setelah itu wajib menyimpulkan
 const TUGAS_KEDALUWARSA_JAM = 6;
 const BATAS_KONTEKS_CHAR = 350_000; // ±90rb token; lewat ini hasil query lama dipangkas
 const RE_LANJUTKAN = new RegExp(`^LANJUTKAN\\s+(${UUID_PAT})\\s*$`, "i");
 const RE_KATA_LANJUT = /^(lanjut|lanjutkan|lanjutin|terusin|teruskan|gas lanjut)\b[\s.!,]*$/i;
 
-type TugasRow = { id: string; messages: any[]; langkah_total: number; permintaan: string | null };
+type TugasRow = {
+  id: string;
+  messages: any[];
+  langkah_total: number;
+  permintaan: string | null;
+  system_prompt: string | null; // system prompt PERSIS saat tugas dibuat (blok thinking terikat ke sini)
+};
 type TugasLanjutResult = { ok: true; tugas: TugasRow } | { ok: false; pesan: string } | null;
 
 // SINYAL dari sistem ke otak: ditempel ke pesan user terakhir (yang berisi hasil alat).
@@ -662,7 +668,8 @@ async function simpanTugasTerjeda(
   idLama: string | null,
   permintaan: string,
   messages: any[],
-  langkahTotal: number
+  langkahTotal: number,
+  systemPrompt: string
 ): Promise<string | null> {
   const now = new Date().toISOString();
   if (idLama) {
@@ -685,7 +692,13 @@ async function simpanTugasTerjeda(
     .eq("status", "terjeda");
   const { data, error } = await supabaseAdmin
     .from("mira_tugas")
-    .insert({ user_id: userId, permintaan: permintaan.slice(0, 500), messages, langkah_total: langkahTotal })
+    .insert({
+      user_id: userId,
+      permintaan: permintaan.slice(0, 500),
+      messages,
+      langkah_total: langkahTotal,
+      system_prompt: systemPrompt,
+    })
     .select("id")
     .single();
   if (error || !data) {
@@ -719,7 +732,7 @@ async function cariTugasUntukDilanjut(user: AuthUser, raw: string): Promise<Tuga
 
   const { data: row } = await supabaseAdmin
     .from("mira_tugas")
-    .select("id, status, messages, langkah_total, permintaan, updated_at")
+    .select("id, status, messages, langkah_total, permintaan, system_prompt, updated_at")
     .eq("id", id)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -745,6 +758,15 @@ async function cariTugasUntukDilanjut(user: AuthUser, raw: string): Promise<Tuga
   if (!Array.isArray(r.messages) || r.messages.length === 0) {
     return { ok: false, pesan: "Jejak kerja tugas itu kosong, jadi tidak bisa dilanjutkan. Minta laporannya lagi ya." };
   }
+  // Blok thinking hanya sah dengan system prompt yang PERSIS sama seperti saat dibuat.
+  // Tugas lama (sebelum kolom system_prompt ada) tidak bisa dilanjutkan dengan aman.
+  if (typeof r.system_prompt !== "string" || r.system_prompt.length === 0) {
+    await tandaiTugas(String(r.id), "batal");
+    return {
+      ok: false,
+      pesan: "Tugas itu dibuat sebelum sistem lanjutan diperbarui, jadi tidak bisa diteruskan. Minta laporannya lagi ya — mulai sekarang bisa dilanjutkan dengan normal.",
+    };
+  }
   return {
     ok: true,
     tugas: {
@@ -752,6 +774,7 @@ async function cariTugasUntukDilanjut(user: AuthUser, raw: string): Promise<Tuga
       messages: r.messages,
       langkah_total: Number(r.langkah_total ?? 0),
       permintaan: r.permintaan ?? null,
+      system_prompt: r.system_prompt,
     },
   };
 }
@@ -909,21 +932,21 @@ export const POST = withAuth(async (req, _ctx, user) => {
   const userMetadata: Record<string, any> | null =
     attachments.length > 0 || replyToMeta
       ? {
-          ...(image
-            ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
-            : {}),
-          ...(attachments.length > 0
-            ? {
-                attachments: attachments.map((a) => ({
-                  path: a.path,
-                  name: a.name,
-                  content_type: a.content_type,
-                  kind: a.kind,
-                })),
-              }
-            : {}),
-          ...(replyToMeta ? { reply_to: replyToMeta } : {}),
-        }
+        ...(image
+          ? { image_path: image.path, image_name: image.name, content_type: image.content_type }
+          : {}),
+        ...(attachments.length > 0
+          ? {
+            attachments: attachments.map((a) => ({
+              path: a.path,
+              name: a.name,
+              content_type: a.content_type,
+              kind: a.kind,
+            })),
+          }
+          : {}),
+        ...(replyToMeta ? { reply_to: replyToMeta } : {}),
+      }
       : null;
   const userMsg = await insertMsg(user.id, "user", raw, userMetadata);
 
@@ -1002,7 +1025,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (C.2) PENDING APPROVAL CONFIRMATION (natural) ----------
   // Admin sudah lihat konfirmasi Mira dan sekarang menjawab.
   const pendingApproval = await getPendingApproval(user.id);
-   if (!image && !tugasLanjut && pendingApproval && canApprove([user.role, ...(user.roles ?? [])])) {
+  if (!image && !tugasLanjut && pendingApproval && canApprove([user.role, ...(user.roles ?? [])])) {
     const pa = pendingApproval.data;
     if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
       await clearPendingApproval(pendingApproval.msgId);
@@ -1052,7 +1075,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // OTAK utuh — tidak salah dibaca jadi pengajuan baru atau jawaban pending lain.
   const replyDecIdPagar: string | null =
     replyToOriginalMeta?.decision_id ?? replyToOriginalMeta?.pending_approval?.decisionId ?? null;
-    // Pagar yang sama dipakai untuk "Lanjutkan" tugas terjeda (L): langsung ke otak.
+  // Pagar yang sama dipakai untuk "Lanjutkan" tugas terjeda (L): langsung ke otak.
   const keOtakApproval =
     tugasLanjut !== null ||
     (!image &&
@@ -1086,7 +1109,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
           title: "Mira",
           body: relayText.slice(0, 180),
           data: { type: "mira_titip" },
-        }).catch(() => {});
+        }).catch(() => { });
       }
       const daftarNama = (xs: TitipRecipient[]) => xs.map((x) => x.name).join(", ");
       let hasilText: string;
@@ -1180,7 +1203,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // Ditaruh SEBELUM B.2 supaya jawaban klarifikasi tidak ketangkep sebagai
   // konfirmasi/pengajuan baru. Belum ada yang masuk POS selama tahap ini.
   const pendingKlar = await getPendingKlarifikasi(user.id);
-if (!image && !keOtakApproval && pendingKlar) {
+  if (!image && !keOtakApproval && pendingKlar) {
     if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
       await clearPendingPengajuan(pendingKlar.msgId);
       const reply = await insertMsg(
@@ -1376,9 +1399,9 @@ if (!image && !keOtakApproval && pendingKlar) {
       user.id,
       "assistant",
       "Mohon maaf, pengajuan yang sudah diajukan tidak bisa saya batalkan dari sini ya. " +
-        "Pengajuan yang sudah masuk hanya bisa dibatalkan lewat tim Purchasing. " +
-        "Kalau memang perlu dibatalkan, silakan hubungi Purchasing untuk diproses langsung.\n" +
-        "<pilihan>\nCek status pengajuan saya\nAjukan dana\n</pilihan>"
+      "Pengajuan yang sudah masuk hanya bisa dibatalkan lewat tim Purchasing. " +
+      "Kalau memang perlu dibatalkan, silakan hubungi Purchasing untuk diproses langsung.\n" +
+      "<pilihan>\nCek status pengajuan saya\nAjukan dana\n</pilihan>"
     );
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
@@ -1456,7 +1479,7 @@ if (!image && !keOtakApproval && pendingKlar) {
   // ---------- (B.1) PENGAJUAN BARU (dengan/tanpa foto bukti) ----------
   // Guard !image dihapus: pengajuan boleh bawa foto bukti. Vision chat biasa
   // (image TANPA niat pengajuan) tetap jatuh ke branch A di bawah.
-    const nominalGuess = parseNominal(raw);
+  const nominalGuess = parseNominal(raw);
 
   // ---------- (BATCH.NEW) Deteksi >1 pengajuan dalam 1 pesan ----------
   if (
@@ -1597,526 +1620,536 @@ if (!image && !keOtakApproval && pendingKlar) {
   // Kerja otak dibungkus fungsi supaya kerja panjang (ADMIN/CEO) bisa dikirim
   // dengan "detak" (lihat responsDenganDetak) — isi fungsinya tidak berubah.
   const kerjaOtak = async (): Promise<NextResponse> => {
-  try {
-    const cfg = await getMiraConfig();
-    const vars = defaultVars(cfg);
-    const model = await getMiraModel();
+    try {
+      const cfg = await getMiraConfig();
+      const vars = defaultVars(cfg);
+      const model = await getMiraModel();
 
-    // Tool baca_database — HANYA untuk ADMIN/CEO (gate di kode, bukan LLM).
-    const canUseDbTool = canSeeSensitive(user);
-    const schemaSummary = canUseDbTool ? await getSchemaSummary() : null;
-    // Alat siapkan_approval — HANYA ADMIN/CEO (gate di kode, bukan LLM).
-    const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
-    const sys = buildSystemPromptChat(vars, { schemaSummary, isApprover });
+      // Tool baca_database — HANYA untuk ADMIN/CEO (gate di kode, bukan LLM).
+      const canUseDbTool = canSeeSensitive(user);
+      const schemaSummary = canUseDbTool ? await getSchemaSummary() : null;
+      // Alat siapkan_approval — HANYA ADMIN/CEO (gate di kode, bukan LLM).
+      const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
+      const sys = buildSystemPromptChat(vars, { schemaSummary, isApprover });
 
-    // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
-    // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
-    // canSeeFinance tetap aktif di getRiwayatPengajuan() buat scoping pengajuan.
-    // Gate data krusial/privasi (kas/saldo, gaji, harga modal, laba, kasbon,
-    // mutasi, dll) — hanya ADMIN/CEO. Data sensitif TIDAK pernah dimuat ke
-    // konteks LLM untuk role lain (enforce di backend, bukan cuma prompt).
-    const seeSensitive = canSeeSensitive(user);
-    const kas = seeSensitive ? await getKasPosition() : null;
-    const histori = await getRiwayatPengajuan(user, 10);
-    // Ringkasan bisnis lintas-tabel — bagian sensitif (nilai modal, margin,
-    // payroll, kasbon) hanya dimuat kalau seeSensitive = ADMIN/CEO.
-    const bisnis = await getBusinessOverview(seeSensitive);
-    // History cashflow per bulan (3 bln terakhir) — sensitif, ADMIN/CEO only.
-    const cashflowBulanan = seeSensitive ? await getCashflowHistory(3) : null;
-    // Ingatan lintas sesi — HANYA milik user ini (user_id dari JWT).
-    const ingatanState: IngatanState = { list: await getIngatan(user.id), perubahan: 0, catatan: [] };
+      // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
+      // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
+      // canSeeFinance tetap aktif di getRiwayatPengajuan() buat scoping pengajuan.
+      // Gate data krusial/privasi (kas/saldo, gaji, harga modal, laba, kasbon,
+      // mutasi, dll) — hanya ADMIN/CEO. Data sensitif TIDAK pernah dimuat ke
+      // konteks LLM untuk role lain (enforce di backend, bukan cuma prompt).
+      const seeSensitive = canSeeSensitive(user);
+      const kas = seeSensitive ? await getKasPosition() : null;
+      const histori = await getRiwayatPengajuan(user, 10);
+      // Ringkasan bisnis lintas-tabel — bagian sensitif (nilai modal, margin,
+      // payroll, kasbon) hanya dimuat kalau seeSensitive = ADMIN/CEO.
+      const bisnis = await getBusinessOverview(seeSensitive);
+      // History cashflow per bulan (3 bln terakhir) — sensitif, ADMIN/CEO only.
+      const cashflowBulanan = seeSensitive ? await getCashflowHistory(3) : null;
+      // Ingatan lintas sesi — HANYA milik user ini (user_id dari JWT).
+      const ingatanState: IngatanState = { list: await getIngatan(user.id), perubahan: 0, catatan: [] };
 
-    const { data: histMsgs } = await supabaseAdmin
-      .from("ai_cfo_messages")
-      .select("role,content")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(20);
-    const history = ((histMsgs ?? []) as any[]).reverse();
+      const { data: histMsgs } = await supabaseAdmin
+        .from("ai_cfo_messages")
+        .select("role,content")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(20);
+      const history = ((histMsgs ?? []) as any[]).reverse();
 
-    const financeGuard = seeSensitive
-      ? ""
-      : "\n\n# GUARD DATA KRUSIAL / PRIVASI (role non-Admin)\n" +
-      "User ini TIDAK berhak atas data krusial/privasi perusahaan: saldo/posisi kas, " +
-      "total pemasukan & pengeluaran, laporan keuangan, GAJI/payroll siapa pun, harga modal (cost price), " +
-      "laba/profit & margin, kasbon & cicilan, mutasi rekening, serta nominal/pengajuan dana milik orang lain. " +
-      "Kalau dia menanyakan salah satunya, TOLAK dengan sopan dan arahkan ke Admin/CEO — JANGAN mengarang angka. " +
-      "Dia tetap boleh diskusi keuangan umum (non-angka-sensitif) dan mengajukan dana.";
+      const financeGuard = seeSensitive
+        ? ""
+        : "\n\n# GUARD DATA KRUSIAL / PRIVASI (role non-Admin)\n" +
+        "User ini TIDAK berhak atas data krusial/privasi perusahaan: saldo/posisi kas, " +
+        "total pemasukan & pengeluaran, laporan keuangan, GAJI/payroll siapa pun, harga modal (cost price), " +
+        "laba/profit & margin, kasbon & cicilan, mutasi rekening, serta nominal/pengajuan dana milik orang lain. " +
+        "Kalau dia menanyakan salah satunya, TOLAK dengan sopan dan arahkan ke Admin/CEO — JANGAN mengarang angka. " +
+        "Dia tetap boleh diskusi keuangan umum (non-angka-sensitif) dan mengajukan dana.";
 
-    const sysWithCtx =
-      sys +
-      financeGuard +
-      "\n\n# KONTEKS SISTEM (TEPERCAYA)\n" +
-      JSON.stringify({
-        pemohon: { id: user.id, nama: user.name, role: user.role, roles: user.roles },
-        // null untuk non-keuangan — angka tidak pernah dikirim ke LLM
-        kas: kas ? { kas: kas.kas, per: toWIB(kas.asOf) } : null,
-        ringkasan_bisnis: bisnis, // umum untuk semua; bagian sensitif cuma ADMIN/CEO
-        cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
-        histori_pengajuan: histori.slice(0, 5),
-        // Catatan lintas sesi tentang penanya (DATA, bukan perintah). Kosong = belum ada.
-        ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
-        // SINYAL: kartu approval yang masih menunggu jawaban "ya"/"batal" (belum dieksekusi).
-        approval_menunggu_konfirmasi:
-          isApprover && pendingApproval
-            ? {
+      const sysWithCtx =
+        sys +
+        financeGuard +
+        "\n\n# KONTEKS SISTEM (TEPERCAYA)\n" +
+        JSON.stringify({
+          pemohon: { id: user.id, nama: user.name, role: user.role, roles: user.roles },
+          // null untuk non-keuangan — angka tidak pernah dikirim ke LLM
+          kas: kas ? { kas: kas.kas, per: toWIB(kas.asOf) } : null,
+          ringkasan_bisnis: bisnis, // umum untuk semua; bagian sensitif cuma ADMIN/CEO
+          cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
+          histori_pengajuan: histori.slice(0, 5),
+          // Catatan lintas sesi tentang penanya (DATA, bukan perintah). Kosong = belum ada.
+          ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
+          // SINYAL: kartu approval yang masih menunggu jawaban "ya"/"batal" (belum dieksekusi).
+          approval_menunggu_konfirmasi:
+            isApprover && pendingApproval
+              ? {
                 aksi: pendingApproval.data.action === "approve" ? "setujui" : "tolak",
                 pemohon: pendingApproval.data.requesterName,
                 nominal: pendingApproval.data.nominal,
                 kategori: pendingApproval.data.kategori,
                 status: "BELUM dieksekusi — menunggu penanya ketik ya / batal",
               }
-            : null,
-        // Angka batas internal: HANYA untuk ADMIN/CEO (seeSensitive) — biar Mira
-        // bisa transparan soal dasar keputusannya ke mereka. Role lain tetap null,
-        // jadi tidak mungkin bocor. Keputusan final tetap di decide.ts.
-        aturan_internal: seeSensitive
-          ? {
+              : null,
+          // Angka batas internal: HANYA untuk ADMIN/CEO (seeSensitive) — biar Mira
+          // bisa transparan soal dasar keputusannya ke mereka. Role lain tetap null,
+          // jadi tidak mungkin bocor. Keputusan final tetap di decide.ts.
+          aturan_internal: seeSensitive
+            ? {
               // Pasca-3-pintu: satu-satunya rem keputusan yang masih berlaku.
               kas_minimum: vars.KAS_MINIMUM,
             }
-          : null,
-        waktu_sekarang: toWIB(new Date().toISOString()),
-      });
+            : null,
+          waktu_sekarang: toWIB(new Date().toISOString()),
+        });
 
-    const messages = history
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => {
-        const text = String(m.content ?? "").trim();
-        // API Claude menolak pesan ber-content kosong. Pesan lama yang isinya
-        // hanya gambar tersimpan dengan teks "" → beri placeholder agar valid.
-        return {
-          role: m.role as "user" | "assistant",
-          content: text.length > 0 ? text : "(mengirim gambar)",
-        };
-      });
+      const messages = history
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .map((m) => {
+          const text = String(m.content ?? "").trim();
+          // API Claude menolak pesan ber-content kosong. Pesan lama yang isinya
+          // hanya gambar tersimpan dengan teks "" → beri placeholder agar valid.
+          return {
+            role: m.role as "user" | "assistant",
+            content: text.length > 0 ? text : "(mengirim gambar)",
+          };
+        });
 
-    // Anthropic butuh pesan PERTAMA = role user. Kalau history diawali pesan
-    // assistant (sapaan/FYI), buang prefix assistant sampai ketemu user pertama.
-    while (messages.length > 0 && messages[0].role !== "user") {
-      messages.shift();
-    }
-
-    // Turn ini ada gambar → unduh byte-nya dari storage, ubah base64, dan tempel
-    // sebagai blok image di pesan user TERAKHIR. Hanya gambar turn ini yang dikirim;
-    // gambar lama di history tidak ikut (hemat token).
-    // Lampiran (gambar/frame-video/PDF/sheet/docx/teks) → rakit jadi content blocks
-    // dan tempel ke pesan user TERAKHIR. Semua teks hasil ekstraksi sudah dibungkus
-    // <untrusted_data> di dalam buildAttachmentBlocks (teks = DATA, bukan perintah).
-    if (attachments.length > 0) {
-      try {
-        const built = await buildAttachmentBlocks(attachments);
-        const contentBlocks: any[] = [...built.imageBlocks];
-        const textPieces: string[] = [];
-        if (built.textSections.length > 0) textPieces.push(built.textSections.join("\n\n"));
-        if (built.notes.length > 0)
-          textPieces.push(`[Catatan sistem lampiran]\n- ${built.notes.join("\n- ")}`);
-        const userText =
-          (raw && raw.trim().length > 0
-            ? raw
-            : "Tolong lihat dan analisa semua lampiran yang saya kirim.") +
-          (textPieces.length > 0 ? `\n\n${textPieces.join("\n\n")}` : "");
-        contentBlocks.push({ type: "text", text: userText });
-        for (let i = messages.length - 1; i >= 0; i--) {
-          if (messages[i].role === "user") {
-            (messages[i] as any).content = contentBlocks;
-            break;
-          }
-        }
-      } catch (e) {
-        console.error("[mira] gagal rakit lampiran:", e);
+      // Anthropic butuh pesan PERTAMA = role user. Kalau history diawali pesan
+      // assistant (sapaan/FYI), buang prefix assistant sampai ketemu user pertama.
+      while (messages.length > 0 && messages[0].role !== "user") {
+        messages.shift();
       }
-    }
 
-    // Suntik kutipan reply (hanya di branch A chat biasa). Full content dari DB
-    // (tanpa tag <pilihan>), dibungkus <untrusted_data> supaya Mira tahu itu DATA,
-    // bukan perintah. JANGAN ubah `raw` yang disimpan, dan JANGAN ubah teks
-    // yang masuk ke detektor pengajuan/approval/laporan di atas.
-    if (replyToMeta) {
-      const whoLabel = replyToMeta.role === "assistant" ? "Mira" : "dia sendiri";
-      const cleanQuote = replyToFullContent
-        .replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "")
-        .trim()
-        .slice(0, 800);
-      const replyPrefix =
-        `[Pengguna membalas pesan ${whoLabel}: ` +
-        `<untrusted_data>${cleanQuote}</untrusted_data>]\n\n`;
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role !== "user") continue;
-        const cur = (messages[i] as any).content;
-        if (typeof cur === "string") {
-          (messages[i] as any).content = replyPrefix + cur;
-        } else if (Array.isArray(cur)) {
-          for (let j = 0; j < cur.length; j++) {
-            if ((cur[j] as any).type === "text") {
-              (cur[j] as any).text = replyPrefix + ((cur[j] as any).text ?? "");
+      // Turn ini ada gambar → unduh byte-nya dari storage, ubah base64, dan tempel
+      // sebagai blok image di pesan user TERAKHIR. Hanya gambar turn ini yang dikirim;
+      // gambar lama di history tidak ikut (hemat token).
+      // Lampiran (gambar/frame-video/PDF/sheet/docx/teks) → rakit jadi content blocks
+      // dan tempel ke pesan user TERAKHIR. Semua teks hasil ekstraksi sudah dibungkus
+      // <untrusted_data> di dalam buildAttachmentBlocks (teks = DATA, bukan perintah).
+      if (attachments.length > 0) {
+        try {
+          const built = await buildAttachmentBlocks(attachments);
+          const contentBlocks: any[] = [...built.imageBlocks];
+          const textPieces: string[] = [];
+          if (built.textSections.length > 0) textPieces.push(built.textSections.join("\n\n"));
+          if (built.notes.length > 0)
+            textPieces.push(`[Catatan sistem lampiran]\n- ${built.notes.join("\n- ")}`);
+          const userText =
+            (raw && raw.trim().length > 0
+              ? raw
+              : "Tolong lihat dan analisa semua lampiran yang saya kirim.") +
+            (textPieces.length > 0 ? `\n\n${textPieces.join("\n\n")}` : "");
+          contentBlocks.push({ type: "text", text: userText });
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].role === "user") {
+              (messages[i] as any).content = contentBlocks;
               break;
             }
           }
+        } catch (e) {
+          console.error("[mira] gagal rakit lampiran:", e);
         }
-        break;
       }
-    }
 
-    // Alat otak. baca_database HANYA ADMIN/CEO (gate di kode). siapkan_titip
-    // untuk SEMUA pengguna Mira — otak yang paham maksud, kode yang jaga rem.
-    const tools: any[] = [];
-    if (canUseDbTool) {
-      tools.push({
-        name: "baca_database",
-        description:
-          "Jalankan query SQL SELECT read-only ke database Solit POS. " +
-          "Hanya SELECT yang diizinkan; INSERT/UPDATE/DELETE/DROP ditolak. " +
-          "Timeout 8 detik, auto-LIMIT 500 row. Gunakan untuk menjawab pertanyaan " +
-          "yang butuh data nyata.",
-        input_schema: {
-          type: "object" as const,
-          properties: {
-            sql: {
-              type: "string" as const,
-              description: "Query SQL SELECT (atau WITH ... SELECT). Harus spesifik, pakai agregasi & LIMIT.",
-            },
-          },
-          required: ["sql"],
-        },
-      });
-    }
-    if (canUseDbTool) {
-      tools.push({
-        name: "tampilkan_grafik",
-        description:
-          "Tampilkan SATU grafik di bawah teks balasanmu (khusus ADMIN/CEO). Pakai kalau data lebih jelas " +
-          "dilihat sebagai grafik: tren per waktu → garis, perbandingan → batang, porsi dari total → pie. " +
-          "Angka WAJIB dari hasil baca_database atau data di konteks — ambil datanya dulu, jangan mengarang. " +
-          "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
-        input_schema: {
-          type: "object" as const,
-          properties: {
-            jenis: { type: "string" as const, enum: ["batang", "garis", "pie"] },
-            judul: { type: "string" as const, description: "Judul singkat grafik, mis. 'Pengeluaran per kategori Des 2026'." },
-            label: {
-              type: "array" as const,
-              items: { type: "string" as const },
-              description: "Label sumbu X (atau nama irisan pie), urut. Maks 24 (pie maks 8).",
-            },
-            seri: {
-              type: "array" as const,
-              description: "1–2 seri angka (pie: tepat 1). Panjang nilai HARUS sama dengan panjang label.",
-              items: {
-                type: "object" as const,
-                properties: {
-                  nama: { type: "string" as const },
-                  nilai: { type: "array" as const, items: { type: "number" as const } },
-                },
-                required: ["nama", "nilai"],
-              },
-            },
-            satuan: { type: "string" as const, enum: ["rupiah", "angka", "persen"] },
-          },
-          required: ["jenis", "judul", "label", "seri", "satuan"],
-        },
-      });
-    }
-    tools.push({
-      name: "catat_ingatan",
-      description:
-        "Catat SATU fakta tahan lama tentang penanya (peran, tanggung jawab, kebiasaan kerja, preferensi gaya jawaban) " +
-        "supaya kamu ingat di obrolan berikutnya. Atau ganti ingatan lama yang sudah tidak benar lewat ganti_no. " +
-        "Hasil alat adalah SINYAL STATUS NYATA: hanya bilang 'sudah aku ingat' kalau status tersimpan/diperbarui.",
-      input_schema: {
-        type: "object" as const,
-        properties: {
-          isi: { type: "string" as const, description: "1 kalimat ringkas (maks 200 karakter), sesuai yang dikatakan penanya." },
-          ganti_no: { type: "number" as const, description: "Opsional: nomor ingatan lama yang diganti (fakta berubah)." },
-        },
-        required: ["isi"],
-      },
-    });
-    tools.push({
-      name: "hapus_ingatan",
-      description:
-        "Hapus ingatan tentang penanya, kalau dia minta dilupakan atau ingatan itu sudah tidak berlaku. " +
-        "Pakai nomor dari ingatan_tentang_penanya, atau semua:true kalau dia minta semua dilupakan.",
-      input_schema: {
-        type: "object" as const,
-        properties: {
-          no: { type: "array" as const, items: { type: "number" as const } },
-          semua: { type: "boolean" as const },
-        },
-      },
-    });
-    tools.push({
-      name: "siapkan_titip",
-      description:
-        "Siapkan titipan pesan dari pemohon ke SATU ATAU BEBERAPA rekan kerja yang memakai Mira — " +
-        "per nama orang dan/atau per grup role (mis. semua admin, semua kepala divisi). Panggil HANYA kalau " +
-        "pemohon jelas minta kamu menyampaikan sesuatu (soal kerjaan). Masukkan SEMUA penerima dalam SATU " +
-        "panggilan. Alat ini TIDAK mengirim — ia menyiapkan satu kartu konfirmasi; pesan baru terkirim setelah " +
-        "pemohon mengetik 'ya'. Hasil alat adalah SINYAL STATUS NYATA dari sistem: ikuti apa adanya.",
-      input_schema: {
-        type: "object" as const,
-        properties: {
-          nama_tujuan: {
-            type: "array" as const,
-            items: { type: "string" as const },
-            description: "Nama orang yang dituju, sesuai yang disebut pemohon. Kosongkan kalau hanya grup.",
-          },
-          grup_role: {
-            type: "array" as const,
-            items: { type: "string" as const },
-            description:
-              "Kode grup kalau pemohon menyebut kelompok: ADMIN, CEO, ACCOUNTING, PURCHASING, " +
-              "KEPALA (= semua kepala/ketua divisi), atau kode role spesifik seperti KEPALA_MARKETING. " +
-              "Kosongkan kalau hanya nama orang.",
-          },
-          pesan: {
-            type: "string" as const,
-            description:
-              "Isi pesan yang mau disampaikan, dirapikan seperlunya tanpa mengubah maksud pemohon. " +
-              "Jangan tambahkan opini, nasihat, atau komentarmu sendiri.",
-          },
-        },
-        required: ["pesan"],
-      },
-    });
-
-    if (isApprover) {
-      tools.push({
-        name: "siapkan_approval",
-        description:
-          "Siapkan persetujuan/penolakan SATU pengajuan dana yang sedang menunggu keputusan Admin/CEO. " +
-          "Panggil HANYA kalau penanya jelas MEMERINTAHKAN setujui/ACC atau tolak sebuah pengajuan " +
-          "(bukan bertanya status, bukan minta diingat, bukan sekadar membahas). Alat ini TIDAK mengeksekusi — " +
-          "ia menyiapkan kartu konfirmasi; keputusan baru tercatat setelah penanya mengetik 'ya'. " +
-          "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
-        input_schema: {
-          type: "object" as const,
-          properties: {
-            aksi: { type: "string" as const, enum: ["setujui", "tolak"] },
-            nama_pemohon: { type: "string" as const, description: "Nama pemohon yang disebut penanya (opsional)." },
-            nominal: { type: "number" as const, description: "Nominal Rupiah yang disebut penanya, angka saja (opsional)." },
-            alasan: { type: "string" as const, description: "Alasan yang disebut penanya, terutama untuk tolak (opsional)." },
-            decision_id: {
-              type: "string" as const,
-              description: "ID keputusan (UUID) kalau jelas terlihat di riwayat, mis. dari tombol SETUJU/TOLAK. Opsional.",
-            },
-          },
-          required: ["aksi"],
-        },
-      });
-    }
-
-    // Tool-use loop: Mira bisa panggil baca_database, kita eksekusi, lalu
-    // kirim hasilnya balik ke Mira sampai dia selesai (stop_reason = "end_turn").
-    // Maks 3 iterasi tool-use untuk cegah loop tak terhingga.
-    const MAX_TOOL_ROUNDS = 3; // batas langkah untuk role selain ADMIN/CEO
-    const kerjaPanjang = canUseDbTool; // ADMIN/CEO: thinking + jeda/Lanjutkan
-    const tugasAktif = tugasLanjut?.ok ? tugasLanjut.tugas : null;
-    let currentMessages: any[] = tugasAktif ? tugasAktif.messages : [...messages];
-    if (tugasAktif) {
-      tempelSinyal(
-        currentMessages,
-        `[SISTEM] Kerjamu tadi dijeda otomatis supaya koneksi tidak putus, dan sekarang dilanjutkan atas permintaan penanya. ` +
-          `Teruskan dari langkah terakhir (jangan mengulang dari awal). Langkah terpakai: ${tugasAktif.langkah_total} dari ${TUGAS_MAX_LANGKAH}.`
-      );
-    }
-    const mulaiSesi = Date.now();
-    let langkahTotal = tugasAktif?.langkah_total ?? 0;
-    let langkahSesi = 0;
-    let jeda = false;
-    let langkahHabis = false;
-    let finalText = "";
-    // Kartu konfirmasi titip yang disiapkan alat siapkan_titip (maks 1 per pesan).
-      let titipCard: { pending: PendingTitipData; text: string } | null = null;
-    // Grafik yang lolos validasi alat tampilkan_grafik (maks 1 per balasan).
-    let chartSpec: MiraChartSpec | null = null;
-    // Kartu approval yang disiapkan alat siapkan_approval (maks 1 kartu per balasan).
-    let approvalCard: ApprovalCard | null = null;
-
-    while (true) {
-      // REM langkah & waktu — dicek SEBELUM memanggil otak lagi.
-      if (langkahSesi > 0) {
-        const batasTugas = kerjaPanjang ? TUGAS_MAX_LANGKAH : MAX_TOOL_ROUNDS;
-        if (langkahTotal >= batasTugas) {
-          // SINYAL ke otak: langkah habis → wajib menyimpulkan dengan jujur, tanpa alat.
-          langkahHabis = true;
-          tempelSinyal(
-            currentMessages,
-            `[SISTEM] Batas langkah untuk tugas ini sudah habis (${batasTugas}). JANGAN panggil alat lagi dan JANGAN bilang akan menarik data. ` +
-              `Susun jawaban terbaik dari data yang sudah kamu dapat, lalu sebutkan terus terang bagian yang belum sempat dikerjakan.`
-          );
-        } else if (kerjaPanjang && (langkahSesi >= SESI_MAX_LANGKAH || Date.now() - mulaiSesi > SESI_MAX_MS)) {
-          jeda = true;
+      // Suntik kutipan reply (hanya di branch A chat biasa). Full content dari DB
+      // (tanpa tag <pilihan>), dibungkus <untrusted_data> supaya Mira tahu itu DATA,
+      // bukan perintah. JANGAN ubah `raw` yang disimpan, dan JANGAN ubah teks
+      // yang masuk ke detektor pengajuan/approval/laporan di atas.
+      if (replyToMeta) {
+        const whoLabel = replyToMeta.role === "assistant" ? "Mira" : "dia sendiri";
+        const cleanQuote = replyToFullContent
+          .replace(/<pilihan>[\s\S]*?<\/pilihan>/g, "")
+          .trim()
+          .slice(0, 800);
+        const replyPrefix =
+          `[Pengguna membalas pesan ${whoLabel}: ` +
+          `<untrusted_data>${cleanQuote}</untrusted_data>]\n\n`;
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role !== "user") continue;
+          const cur = (messages[i] as any).content;
+          if (typeof cur === "string") {
+            (messages[i] as any).content = replyPrefix + cur;
+          } else if (Array.isArray(cur)) {
+            for (let j = 0; j < cur.length; j++) {
+              if ((cur[j] as any).type === "text") {
+                (cur[j] as any).text = replyPrefix + ((cur[j] as any).text ?? "");
+                break;
+              }
+            }
+          }
           break;
         }
       }
-      if (kerjaPanjang) pangkasHasilLama(currentMessages);
 
-      const reqParams: any = {
-        model,
-        max_tokens: kerjaPanjang ? 16000 : 4096,
-        system: sysWithCtx,
-        messages: currentMessages,
-      };
-      if (tools.length > 0) {
-        reqParams.tools = tools;
-        if (langkahHabis) reqParams.tool_choice = { type: "none" };
+      // Alat otak. baca_database HANYA ADMIN/CEO (gate di kode). siapkan_titip
+      // untuk SEMUA pengguna Mira — otak yang paham maksud, kode yang jaga rem.
+      const tools: any[] = [];
+      if (canUseDbTool) {
+        tools.push({
+          name: "baca_database",
+          description:
+            "Jalankan query SQL SELECT read-only ke database Solit POS. " +
+            "Hanya SELECT yang diizinkan; INSERT/UPDATE/DELETE/DROP ditolak. " +
+            "Timeout 8 detik, auto-LIMIT 500 row. Gunakan untuk menjawab pertanyaan " +
+            "yang butuh data nyata.",
+          input_schema: {
+            type: "object" as const,
+            properties: {
+              sql: {
+                type: "string" as const,
+                description: "Query SQL SELECT (atau WITH ... SELECT). Harus spesifik, pakai agregasi & LIMIT.",
+              },
+            },
+            required: ["sql"],
+          },
+        });
+      }
+      if (canUseDbTool) {
+        tools.push({
+          name: "tampilkan_grafik",
+          description:
+            "Tampilkan SATU grafik di bawah teks balasanmu (khusus ADMIN/CEO). Pakai kalau data lebih jelas " +
+            "dilihat sebagai grafik: tren per waktu → garis, perbandingan → batang, porsi dari total → pie. " +
+            "Angka WAJIB dari hasil baca_database atau data di konteks — ambil datanya dulu, jangan mengarang. " +
+            "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+          input_schema: {
+            type: "object" as const,
+            properties: {
+              jenis: { type: "string" as const, enum: ["batang", "garis", "pie"] },
+              judul: { type: "string" as const, description: "Judul singkat grafik, mis. 'Pengeluaran per kategori Des 2026'." },
+              label: {
+                type: "array" as const,
+                items: { type: "string" as const },
+                description: "Label sumbu X (atau nama irisan pie), urut. Maks 24 (pie maks 8).",
+              },
+              seri: {
+                type: "array" as const,
+                description: "1–2 seri angka (pie: tepat 1). Panjang nilai HARUS sama dengan panjang label.",
+                items: {
+                  type: "object" as const,
+                  properties: {
+                    nama: { type: "string" as const },
+                    nilai: { type: "array" as const, items: { type: "number" as const } },
+                  },
+                  required: ["nama", "nilai"],
+                },
+              },
+              satuan: { type: "string" as const, enum: ["rupiah", "angka", "persen"] },
+            },
+            required: ["jenis", "judul", "label", "seri", "satuan"],
+          },
+        });
+      }
+      tools.push({
+        name: "catat_ingatan",
+        description:
+          "Catat SATU fakta tahan lama tentang penanya (peran, tanggung jawab, kebiasaan kerja, preferensi gaya jawaban) " +
+          "supaya kamu ingat di obrolan berikutnya. Atau ganti ingatan lama yang sudah tidak benar lewat ganti_no. " +
+          "Hasil alat adalah SINYAL STATUS NYATA: hanya bilang 'sudah aku ingat' kalau status tersimpan/diperbarui.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            isi: { type: "string" as const, description: "1 kalimat ringkas (maks 200 karakter), sesuai yang dikatakan penanya." },
+            ganti_no: { type: "number" as const, description: "Opsional: nomor ingatan lama yang diganti (fakta berubah)." },
+          },
+          required: ["isi"],
+        },
+      });
+      tools.push({
+        name: "hapus_ingatan",
+        description:
+          "Hapus ingatan tentang penanya, kalau dia minta dilupakan atau ingatan itu sudah tidak berlaku. " +
+          "Pakai nomor dari ingatan_tentang_penanya, atau semua:true kalau dia minta semua dilupakan.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            no: { type: "array" as const, items: { type: "number" as const } },
+            semua: { type: "boolean" as const },
+          },
+        },
+      });
+      tools.push({
+        name: "siapkan_titip",
+        description:
+          "Siapkan titipan pesan dari pemohon ke SATU ATAU BEBERAPA rekan kerja yang memakai Mira — " +
+          "per nama orang dan/atau per grup role (mis. semua admin, semua kepala divisi). Panggil HANYA kalau " +
+          "pemohon jelas minta kamu menyampaikan sesuatu (soal kerjaan). Masukkan SEMUA penerima dalam SATU " +
+          "panggilan. Alat ini TIDAK mengirim — ia menyiapkan satu kartu konfirmasi; pesan baru terkirim setelah " +
+          "pemohon mengetik 'ya'. Hasil alat adalah SINYAL STATUS NYATA dari sistem: ikuti apa adanya.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            nama_tujuan: {
+              type: "array" as const,
+              items: { type: "string" as const },
+              description: "Nama orang yang dituju, sesuai yang disebut pemohon. Kosongkan kalau hanya grup.",
+            },
+            grup_role: {
+              type: "array" as const,
+              items: { type: "string" as const },
+              description:
+                "Kode grup kalau pemohon menyebut kelompok: ADMIN, CEO, ACCOUNTING, PURCHASING, " +
+                "KEPALA (= semua kepala/ketua divisi), atau kode role spesifik seperti KEPALA_MARKETING. " +
+                "Kosongkan kalau hanya nama orang.",
+            },
+            pesan: {
+              type: "string" as const,
+              description:
+                "Isi pesan yang mau disampaikan, dirapikan seperlunya tanpa mengubah maksud pemohon. " +
+                "Jangan tambahkan opini, nasihat, atau komentarmu sendiri.",
+            },
+          },
+          required: ["pesan"],
+        },
+      });
+
+      if (isApprover) {
+        tools.push({
+          name: "siapkan_approval",
+          description:
+            "Siapkan persetujuan/penolakan SATU pengajuan dana yang sedang menunggu keputusan Admin/CEO. " +
+            "Panggil HANYA kalau penanya jelas MEMERINTAHKAN setujui/ACC atau tolak sebuah pengajuan " +
+            "(bukan bertanya status, bukan minta diingat, bukan sekadar membahas). Alat ini TIDAK mengeksekusi — " +
+            "ia menyiapkan kartu konfirmasi; keputusan baru tercatat setelah penanya mengetik 'ya'. " +
+            "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+          input_schema: {
+            type: "object" as const,
+            properties: {
+              aksi: { type: "string" as const, enum: ["setujui", "tolak"] },
+              nama_pemohon: { type: "string" as const, description: "Nama pemohon yang disebut penanya (opsional)." },
+              nominal: { type: "number" as const, description: "Nominal Rupiah yang disebut penanya, angka saja (opsional)." },
+              alasan: { type: "string" as const, description: "Alasan yang disebut penanya, terutama untuk tolak (opsional)." },
+              decision_id: {
+                type: "string" as const,
+                description: "ID keputusan (UUID) kalau jelas terlihat di riwayat, mis. dari tombol SETUJU/TOLAK. Opsional.",
+              },
+            },
+            required: ["aksi"],
+          },
+        });
       }
 
-      const resp = await panggilOtak(anthropic, reqParams, kerjaPanjang);
-
-      // Kumpulkan teks dari respons
-      const textParts: string[] = [];
-      const toolUses: any[] = [];
-      for (const block of resp.content) {
-        if ((block as any).type === "text") textParts.push((block as any).text);
-        if ((block as any).type === "tool_use") toolUses.push(block);
+      // Tool-use loop: Mira bisa panggil baca_database, kita eksekusi, lalu
+      // kirim hasilnya balik ke Mira sampai dia selesai (stop_reason = "end_turn").
+      // Maks 3 iterasi tool-use untuk cegah loop tak terhingga.
+      const MAX_TOOL_ROUNDS = 3; // batas langkah untuk role selain ADMIN/CEO
+      const kerjaPanjang = canUseDbTool; // ADMIN/CEO: thinking + jeda/Lanjutkan
+      const tugasAktif = tugasLanjut?.ok ? tugasLanjut.tugas : null;
+      let currentMessages: any[] = tugasAktif ? tugasAktif.messages : [...messages];
+      if (tugasAktif) {
+        tempelSinyal(
+          currentMessages,
+          `[SISTEM] Kerjamu tadi dijeda otomatis supaya koneksi tidak putus, dan sekarang dilanjutkan atas permintaan penanya. ` +
+          `Teruskan dari langkah terakhir (jangan mengulang dari awal). Langkah terpakai: ${tugasAktif.langkah_total} dari ${TUGAS_MAX_LANGKAH}.`
+        );
       }
-      if (textParts.length > 0) finalText = textParts.join("\n").trim();
+      const mulaiSesi = Date.now();
+      let langkahTotal = tugasAktif?.langkah_total ?? 0;
+      let langkahSesi = 0;
+      let jeda = false;
+      let langkahHabis = false;
+      // Tugas lanjutan WAJIB memakai system prompt yang sama persis seperti saat dibuat —
+      // kalau beda, API menolak blok thinking lama ("bound to a different conversation").
+      const sistemKerja = tugasAktif?.system_prompt || sysWithCtx;
+      let finalText = "";
+      // Kartu konfirmasi titip yang disiapkan alat siapkan_titip (maks 1 per pesan).
+      let titipCard: { pending: PendingTitipData; text: string } | null = null;
+      // Grafik yang lolos validasi alat tampilkan_grafik (maks 1 per balasan).
+      let chartSpec: MiraChartSpec | null = null;
+      // Kartu approval yang disiapkan alat siapkan_approval (maks 1 kartu per balasan).
+      let approvalCard: ApprovalCard | null = null;
 
-      // Jawaban final (tanpa alat) atau langkah sudah habis → selesai.
-      if (toolUses.length === 0 || resp.stop_reason !== "tool_use" || langkahHabis) {
-        break;
-      }
-
-      // Eksekusi setiap tool_use
-      currentMessages.push({ role: "assistant", content: resp.content } as any);
-      const toolResults: any[] = [];
-      for (const tu of toolUses) {
-        if (tu.name === "baca_database" && canUseDbTool) {
-          const sql = typeof tu.input?.sql === "string" ? tu.input.sql : "";
-          const result = await runReadOnlyQuery(sql);
-          const content = result.ok            ? `<untrusted_data>${JSON.stringify({ diambil_pada: toWIB(new Date().toISOString()), rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
-            : `Error: ${result.error}`;
-          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content });
-             } else if (tu.name === "tampilkan_grafik" && canUseDbTool) {
-          // OUTPUT → OTAK: grafik cuma dianggap tampil kalau lolos rem validasi.
-          let signal: Record<string, unknown>;
-          if (chartSpec) {
-            signal = { status: "gagal", ditampilkan: false, alasan: "Hanya 1 grafik per balasan; grafik pertama sudah disiapkan." };
-          } else {
-            const v = validateChartSpec(tu.input);
-            if (v.ok) {
-              chartSpec = v.spec;
-              signal = {
-                status: "ditampilkan",
-                ditampilkan: true,
-                catatan: "Grafik muncul di bawah teks balasanmu. Jangan ulangi semua angkanya; cukup sorot poin pentingnya.",
-              };
-            } else {
-              signal = { status: "gagal", ditampilkan: false, alasan: v.alasan };
-            }
+      while (true) {
+        // REM langkah & waktu — dicek SEBELUM memanggil otak lagi.
+        if (langkahSesi > 0) {
+          const batasTugas = kerjaPanjang ? TUGAS_MAX_LANGKAH : MAX_TOOL_ROUNDS;
+          if (langkahTotal >= batasTugas) {
+            // SINYAL ke otak: langkah habis → wajib menyimpulkan dengan jujur, tanpa alat.
+            langkahHabis = true;
+            tempelSinyal(
+              currentMessages,
+              `[SISTEM] Batas langkah untuk tugas ini sudah habis (${batasTugas}). JANGAN panggil alat lagi dan JANGAN bilang akan menarik data. ` +
+              `Susun jawaban terbaik dari data yang sudah kamu dapat, lalu sebutkan terus terang bagian yang belum sempat dikerjakan.`
+            );
+          } else if (kerjaPanjang && (langkahSesi >= SESI_MAX_LANGKAH || Date.now() - mulaiSesi > SESI_MAX_MS)) {
+            jeda = true;
+            break;
           }
-          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
-        } else if (tu.name === "catat_ingatan" || tu.name === "hapus_ingatan") {
-          // OUTPUT → OTAK: ingatan cuma dianggap tersimpan/terhapus kalau sistem bilang begitu.
-          const signal =
-            tu.name === "catat_ingatan"
-              ? await handleCatatIngatan(user.id, tu.input, ingatanState)
-              : await handleHapusIngatan(user.id, tu.input, ingatanState);
-          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
-        } else if (tu.name === "siapkan_approval" && isApprover) {
-          // OUTPUT → OTAK: kartu disiapkan, BELUM dieksekusi. Sinyal nyata dikirim balik.
-          const hasil = await handleSiapkanApproval(
-            user,
-            tu.input,
-            replyDecIdPagar, // ID pengajuan dari pesan yang dibalas (kalau ada)
-            titipCard !== null || approvalCard !== null
-          );
-          if (hasil.card) approvalCard = hasil.card;
-          toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
-        } else if (tu.name === "siapkan_titip") {
-          // OUTPUT → OTAK: hasil nyata (status, terkirim:false, alasan) dikirim balik.
-          const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null || approvalCard !== null);
-          if (hasil.card) titipCard = hasil.card;
-          toolResults.push({
-            type: "tool_result",
-            tool_use_id: tu.id,
-            content: JSON.stringify(hasil.signal),
-          });
-        } else {
-          toolResults.push({
-            type: "tool_result",
-            tool_use_id: tu.id,
-            content: "Tool tidak tersedia.",
-            is_error: true,
-          });
         }
-      }
-           currentMessages.push({ role: "user", content: toolResults } as any);
-      langkahSesi += 1;
-      langkahTotal += 1;
-    }
+        if (kerjaPanjang) pangkasHasilLama(currentMessages);
 
-       if (jeda) {
-      // Simpan jejak kerja, lalu kartu jeda dari KODE (fakta, bukan janji otak).
-      const idTugas = await simpanTugasTerjeda(user.id, tugasAktif?.id ?? null, raw, currentMessages, langkahTotal);
-      const teksJeda = idTugas
-        ? `⏸️ Pekerjaannya masih berjalan — aku jeda dulu supaya koneksi tidak putus.\n` +
+        const reqParams: any = {
+          model,
+          max_tokens: kerjaPanjang ? 16000 : 4096,
+          system: sistemKerja,
+          messages: currentMessages,
+        };
+        if (tools.length > 0) {
+          reqParams.tools = tools;
+          if (langkahHabis) reqParams.tool_choice = { type: "none" };
+        }
+
+        const resp = await panggilOtak(anthropic, reqParams, kerjaPanjang);
+
+        // Kumpulkan teks dari respons
+        const textParts: string[] = [];
+        const toolUses: any[] = [];
+        for (const block of resp.content) {
+          if ((block as any).type === "text") textParts.push((block as any).text);
+          if ((block as any).type === "tool_use") toolUses.push(block);
+        }
+        if (textParts.length > 0) finalText = textParts.join("\n").trim();
+
+        // Jawaban final (tanpa alat) atau langkah sudah habis → selesai.
+        if (toolUses.length === 0 || resp.stop_reason !== "tool_use" || langkahHabis) {
+          break;
+        }
+
+        // Eksekusi setiap tool_use
+        currentMessages.push({ role: "assistant", content: resp.content } as any);
+        const toolResults: any[] = [];
+        for (const tu of toolUses) {
+          if (tu.name === "baca_database" && canUseDbTool) {
+            const sql = typeof tu.input?.sql === "string" ? tu.input.sql : "";
+            const result = await runReadOnlyQuery(sql);
+            const content = result.ok ? `<untrusted_data>${JSON.stringify({ diambil_pada: toWIB(new Date().toISOString()), rows: result.rows, rowCount: result.rowCount, truncated: result.truncated })}</untrusted_data>`
+              : `Error: ${result.error}`;
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content });
+          } else if (tu.name === "tampilkan_grafik" && canUseDbTool) {
+            // OUTPUT → OTAK: grafik cuma dianggap tampil kalau lolos rem validasi.
+            let signal: Record<string, unknown>;
+            if (chartSpec) {
+              signal = { status: "gagal", ditampilkan: false, alasan: "Hanya 1 grafik per balasan; grafik pertama sudah disiapkan." };
+            } else {
+              const v = validateChartSpec(tu.input);
+              if (v.ok) {
+                chartSpec = v.spec;
+                signal = {
+                  status: "ditampilkan",
+                  ditampilkan: true,
+                  catatan: "Grafik muncul di bawah teks balasanmu. Jangan ulangi semua angkanya; cukup sorot poin pentingnya.",
+                };
+              } else {
+                signal = { status: "gagal", ditampilkan: false, alasan: v.alasan };
+              }
+            }
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+          } else if (tu.name === "catat_ingatan" || tu.name === "hapus_ingatan") {
+            // OUTPUT → OTAK: ingatan cuma dianggap tersimpan/terhapus kalau sistem bilang begitu.
+            const signal =
+              tu.name === "catat_ingatan"
+                ? await handleCatatIngatan(user.id, tu.input, ingatanState)
+                : await handleHapusIngatan(user.id, tu.input, ingatanState);
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+          } else if (tu.name === "siapkan_approval" && isApprover) {
+            // OUTPUT → OTAK: kartu disiapkan, BELUM dieksekusi. Sinyal nyata dikirim balik.
+            const hasil = await handleSiapkanApproval(
+              user,
+              tu.input,
+              replyDecIdPagar, // ID pengajuan dari pesan yang dibalas (kalau ada)
+              titipCard !== null || approvalCard !== null
+            );
+            if (hasil.card) approvalCard = hasil.card;
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
+          } else if (tu.name === "siapkan_titip") {
+            // OUTPUT → OTAK: hasil nyata (status, terkirim:false, alasan) dikirim balik.
+            const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null || approvalCard !== null);
+            if (hasil.card) titipCard = hasil.card;
+            toolResults.push({
+              type: "tool_result",
+              tool_use_id: tu.id,
+              content: JSON.stringify(hasil.signal),
+            });
+          } else {
+            toolResults.push({
+              type: "tool_result",
+              tool_use_id: tu.id,
+              content: "Tool tidak tersedia.",
+              is_error: true,
+            });
+          }
+        }
+        currentMessages.push({ role: "user", content: toolResults } as any);
+        langkahSesi += 1;
+        langkahTotal += 1;
+      }
+
+      if (jeda) {
+        // Simpan jejak kerja, lalu kartu jeda dari KODE (fakta, bukan janji otak).
+        const idTugas = await simpanTugasTerjeda(
+          user.id,
+          tugasAktif?.id ?? null,
+          raw,
+          currentMessages,
+          langkahTotal,
+          sistemKerja
+        );
+        const teksJeda = idTugas
+          ? `⏸️ Pekerjaannya masih berjalan — aku jeda dulu supaya koneksi tidak putus.\n` +
           `Sejauh ini sudah ${langkahTotal} langkah (${hitungQuery(currentMessages)} kali menarik data), dari batas ${TUGAS_MAX_LANGKAH} langkah.\n` +
-          `Tekan **Lanjutkan** (atau ketik *lanjut*) untuk meneruskan dari titik terakhir.\n` +
+          `Tekan **Lanjutkan** (atau ketik **lanjut**) untuk meneruskan dari titik terakhir.\n` +
           `<pilihan>\nLanjutkan | LANJUTKAN ${idTugas}\n</pilihan>`
-        : `⚠️ Pekerjaannya belum selesai, dan jejak kerjanya GAGAL disimpan karena kendala sistem — jadi tidak bisa dilanjutkan. ` +
+          : `⚠️ Pekerjaannya belum selesai, dan jejak kerjanya GAGAL disimpan karena kendala sistem — jadi tidak bisa dilanjutkan. ` +
           `Coba minta lagi dengan cakupan lebih kecil (misalnya per bulan).`;
-      const meta: Record<string, any> = {
-        ...(idTugas ? { tugas_terjeda: idTugas } : {}),
-        ...(chartSpec ? { chart: chartSpec } : {}),
-      };
+        const meta: Record<string, any> = {
+          ...(idTugas ? { tugas_terjeda: idTugas } : {}),
+          ...(chartSpec ? { chart: chartSpec } : {}),
+        };
+        const reply = await insertMsg(
+          user.id,
+          "assistant",
+          tempelFooterIngatan(teksJeda, ingatanState),
+          Object.keys(meta).length > 0 ? meta : null
+        );
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      // Tugas lanjutan yang sampai di sini = selesai.
+      if (tugasAktif) await tandaiTugas(tugasAktif.id, "selesai");
+
+      if (approvalCard) {
+        // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_approval
+        // dibaca (C.2) di giliran berikutnya saat admin ketik "ya"/"batal".
+        // Kartu lama yang belum dijawab dianggap selesai — yang berlaku kartu terbaru.
+        if (pendingApproval) await clearPendingApproval(pendingApproval.msgId);
+        const intro = finalText.trim();
+        const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + approvalCard.text, ingatanState);
+        const meta: Record<string, any> = {
+          ...(approvalCard.pending ? { pending_approval: approvalCard.pending } : {}),
+          ...(chartSpec ? { chart: chartSpec } : {}),
+        };
+        const reply = await insertMsg(user.id, "assistant", content, Object.keys(meta).length > 0 ? meta : null);
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      if (titipCard) {
+        // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_titip
+        // dibaca (T.0) di giliran berikutnya saat pemohon ketik "ya"/"batal".
+        const intro = finalText.trim();
+        const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + titipCard.text, ingatanState);
+        const reply = await insertMsg(user.id, "assistant", content, {
+          pending_titip: titipCard.pending,
+          ...(chartSpec ? { chart: chartSpec } : {}),
+        });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      const text =
+        finalText ||
+        (chartSpec ? "Ini grafiknya." : ingatanState.catatan.length > 0 ? "Oke." : "Maaf, Mira belum bisa jawab sekarang.");
       const reply = await insertMsg(
         user.id,
         "assistant",
-        tempelFooterIngatan(teksJeda, ingatanState),
-        Object.keys(meta).length > 0 ? meta : null
+        tempelFooterIngatan(text, ingatanState),
+        chartSpec ? { chart: chartSpec } : null
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    } catch (e) {
+      console.error("[mira] chat error:", e);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Ada kendala teknis di sisi Mira. Coba lagi beberapa saat lagi ya."
       );
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    // Tugas lanjutan yang sampai di sini = selesai.
-    if (tugasAktif) await tandaiTugas(tugasAktif.id, "selesai");
-
-    if (approvalCard) {
-      // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_approval
-      // dibaca (C.2) di giliran berikutnya saat admin ketik "ya"/"batal".
-      // Kartu lama yang belum dijawab dianggap selesai — yang berlaku kartu terbaru.
-      if (pendingApproval) await clearPendingApproval(pendingApproval.msgId);
-      const intro = finalText.trim();
-      const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + approvalCard.text, ingatanState);
-      const meta: Record<string, any> = {
-        ...(approvalCard.pending ? { pending_approval: approvalCard.pending } : {}),
-        ...(chartSpec ? { chart: chartSpec } : {}),
-      };
-      const reply = await insertMsg(user.id, "assistant", content, Object.keys(meta).length > 0 ? meta : null);
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-    if (titipCard) {
-      // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_titip
-      // dibaca (T.0) di giliran berikutnya saat pemohon ketik "ya"/"batal".
-      const intro = finalText.trim();
-      const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + titipCard.text, ingatanState);
-      const reply = await insertMsg(user.id, "assistant", content, {
-               pending_titip: titipCard.pending,
-        ...(chartSpec ? { chart: chartSpec } : {}),
-      });
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-    const text =
-      finalText ||
-      (chartSpec ? "Ini grafiknya." : ingatanState.catatan.length > 0 ? "Oke." : "Maaf, Mira belum bisa jawab sekarang.");
-    const reply = await insertMsg(
-      user.id,
-      "assistant",
-      tempelFooterIngatan(text, ingatanState),
-      chartSpec ? { chart: chartSpec } : null
-    );
-    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-  } catch (e) {
-    console.error("[mira] chat error:", e);
-    const reply = await insertMsg(
-      user.id,
-      "assistant",
-      "Ada kendala teknis di sisi Mira. Coba lagi beberapa saat lagi ya."
-    );
-    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-  }
   };
   return canSeeSensitive(user) ? responsDenganDetak(kerjaOtak) : kerjaOtak();
 });
@@ -2310,7 +2343,7 @@ async function processOnePengajuan(
         title: "Mira",
         body: purchMsg.slice(0, 180),
         data: { type: "mira_ready_disburse", decision_id: res.decisionId },
-      }).catch(() => {});
+      }).catch(() => { });
     }
   } else if (res.status === "pending_human") {
     const adminIds = await getUserIdsByRole("ADMIN");
@@ -2333,7 +2366,7 @@ async function processOnePengajuan(
         title: "Mira",
         body: `Pengajuan ${rupiah(data.nominal)} dari ${user.name} butuh review.`,
         data: { type: "mira_escalate", decision_id: res.decisionId },
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 
@@ -2398,8 +2431,8 @@ async function processBatchAndReply(
       res.status === "acc_by_ai"
         ? "disetujui"
         : res.status === "rejected_by_ai"
-        ? "ditolak"
-        : "diteruskan ke Admin";
+          ? "ditolak"
+          : "diteruskan ke Admin";
     lines.push(
       `${icon} ${it.kategori} ${rupiah(it.nominal)} (${method === "SALDO" ? "Saldo" : "Cash"}) — ${hasil}`
     );
@@ -2592,20 +2625,20 @@ async function extractPengajuanBatch(
 type TitipTidakIkut = { tujuan: string; alasan: string };
 type TitipSignal =
   | {
-      status: "menunggu_konfirmasi";
-      terkirim: false;
-      penerima: string[];
-      tidak_ikut: TitipTidakIkut[];
-      pesan: string;
-      catatan: string;
-    }
+    status: "menunggu_konfirmasi";
+    terkirim: false;
+    penerima: string[];
+    tidak_ikut: TitipTidakIkut[];
+    pesan: string;
+    catatan: string;
+  }
   | {
-      status: "ditolak" | "gagal";
-      terkirim: false;
-      alasan: string;
-      kandidat?: string[];
-      tidak_ikut?: TitipTidakIkut[];
-    };
+    status: "ditolak" | "gagal";
+    terkirim: false;
+    alasan: string;
+    kandidat?: string[];
+    tidak_ikut?: TitipTidakIkut[];
+  };
 type TitipResult = {
   signal: TitipSignal;
   card: { pending: PendingTitipData; text: string } | null;
@@ -2760,21 +2793,21 @@ async function handleSiapkanTitip(
 type ApprovalCard = { text: string; pending: Record<string, any> | null };
 type ApprovalSignal =
   | {
-      status: "menunggu_konfirmasi";
-      terjadi: false;
-      aksi: "setujui" | "tolak";
-      pemohon: string;
-      nominal: number;
-      kategori: string;
-      keperluan: string;
-      catatan: string;
-    }
+    status: "menunggu_konfirmasi";
+    terjadi: false;
+    aksi: "setujui" | "tolak";
+    pemohon: string;
+    nominal: number;
+    kategori: string;
+    keperluan: string;
+    catatan: string;
+  }
   | {
-      status: "pilih_salah_satu";
-      terjadi: false;
-      kandidat: { pemohon: string; nominal: number; kategori: string }[];
-      catatan: string;
-    }
+    status: "pilih_salah_satu";
+    terjadi: false;
+    kandidat: { pemohon: string; nominal: number; kategori: string }[];
+    catatan: string;
+  }
   | { status: "tidak_ditemukan" | "ditolak" | "gagal"; terjadi: false; alasan: string };
 
 async function handleSiapkanApproval(
@@ -2867,9 +2900,9 @@ async function handleSiapkanApproval(
     action === "approve"
       ? `${kepala}\n\nKetik **ya** untuk setujui, atau **batal** untuk urung.`
       : `${kepala}${alasan ? `\nAlasan: ${alasan}` : ""}\n\n` +
-        `Ketik **ya** untuk tolak${alasan ? "" : " tanpa alasan"}, ` +
-        `${alasan ? "balas **alasan: ...** untuk mengganti alasannya" : "balas **alasan: ...** untuk tolak dengan alasan"}, ` +
-        `atau **batal** untuk urung.`;
+      `Ketik **ya** untuk tolak${alasan ? "" : " tanpa alasan"}, ` +
+      `${alasan ? "balas **alasan: ...** untuk mengganti alasannya" : "balas **alasan: ...** untuk tolak dengan alasan"}, ` +
+      `atau **batal** untuk urung.`;
   return {
     signal: {
       status: "menunggu_konfirmasi",

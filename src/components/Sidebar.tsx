@@ -6,8 +6,10 @@ import Avatar from "@/components/Avatar";
 import GlobalMessageResults from "@/components/GlobalMessageResults";
 import Ticks from "@/components/Ticks";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
-import { userTopic } from "@/lib/topics";
-import { acquireTopic } from "@/lib/realtimeManager";
+import { dmTopic, groupTopic, userTopic } from "@/lib/topics";
+import { acquireTopic, broadcastTopic } from "@/lib/realtimeManager";
+import MuteModal, { type MuteDuration } from "@/components/MuteModal";
+import { isMutedNow, postConvState } from "@/lib/useConvMute";
 import { formatConvTime } from "@/lib/format";
 import NewChatModal from "@/components/NewChatModal";
 import NotifSoundModal from "@/components/NotifSoundModal";
@@ -32,6 +34,8 @@ type Conv = {
   unread_count: number;
   pinned_at?: string | null;
   archived_at?: string | null;
+  marked_unread?: boolean; // "Tandai belum dibaca" manual
+  muted_until?: string | null; // "Bisukan notifikasi" (null = tidak)
   last_outgoing?: boolean;
   last_status?: "sent" | "delivered" | "read";
   // BATCH 1: tandai AI row (Mira/Melody) — nggak force-pin lagi, ikut urut
@@ -357,7 +361,7 @@ export default function Sidebar() {
   }, [pathname]);
 
   const unreadChats = useMemo(
-    () => convs.filter((c) => c.unread_count > 0).length,
+    () => convs.filter((c) => c.unread_count > 0 || c.marked_unread).length,
     [convs]
   );
 
@@ -425,7 +429,7 @@ export default function Sidebar() {
   const panelChat = useMemo(
     () =>
       sortConvs([...aiConvs, ...convs]).filter(
-        (c) => matchesQ(c) && (filter === "unread" ? c.unread_count > 0 : true)
+        (c) => matchesQ(c) && (filter === "unread" ? c.unread_count > 0 || !!c.marked_unread : true)
       ),
     [convs, aiConvs, sortConvs, matchesQ, filter]
   );
@@ -449,6 +453,56 @@ export default function Sidebar() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ peer_type: conv.type, peer_id: conv.id, action }),
     });
+    await load();
+  }
+
+  // ===== Tandai belum/sudah dibaca & Bisukan notifikasi =====
+  const [muteTargets, setMuteTargets] = useState<Conv[] | null>(null);
+  const hasUnread = (c: Conv) => c.unread_count > 0 || !!c.marked_unread;
+
+  // "Tandai sudah dibaca" = baca beneran (sama seperti buka chat) + hapus tanda manual.
+  // Endpoint baca yang sudah ada juga otomatis menghapus marked_unread_at.
+  async function markConvRead(c: Conv): Promise<string | null> {
+    try {
+      if (c.type === "group") {
+        const r = await fetch(`/api/groups/${c.id}/read`, { method: "POST" });
+        const d = await r.json().catch(() => null);
+        if (!d?.success) return d?.message || "Gagal menandai dibaca";
+        if (me?.id) void broadcastTopic(groupTopic(c.id), "read", { by: me.id });
+      } else {
+        const r = await fetch(`/api/dm?with=${c.id}&limit=1`);
+        const d = await r.json().catch(() => null);
+        if (!d?.success) return d?.message || "Gagal menandai dibaca";
+        if (d.read_changed && me?.id) {
+          void broadcastTopic(dmTopic(me.id, c.id), "read", { by: me.id });
+          void broadcastTopic(userTopic(c.id), "inbox", { by: me.id });
+        }
+      }
+      // Jaga-jaga (mis. chat tanpa pesan belum dibaca) → hapus tanda manual eksplisit.
+      if (c.marked_unread) return await postConvState(c.type, c.id, "mark_read");
+      return null;
+    } catch {
+      return "Gagal menandai dibaca (cek koneksi)";
+    }
+  }
+
+  async function applyReadState(targets: Conv[], toUnread: boolean) {
+    const errs = await Promise.all(
+      targets.map((c) => (toUnread ? postConvState(c.type, c.id, "mark_unread") : markConvRead(c)))
+    );
+    const err = errs.find((e) => !!e);
+    if (err) alert(err);
+    await load();
+  }
+
+  async function applyMute(targets: Conv[], duration: MuteDuration | null) {
+    const errs = await Promise.all(
+      targets.map((c) =>
+        duration ? postConvState(c.type, c.id, "mute", duration) : postConvState(c.type, c.id, "unmute")
+      )
+    );
+    const err = errs.find((e) => !!e);
+    if (err) alert(err);
     await load();
   }
 
@@ -479,6 +533,8 @@ export default function Sidebar() {
     [allConvs, selected]
   );
   const allPinned = selectedConvs.length > 0 && selectedConvs.every((c) => c.pinned_at);
+  const allMuted = selectedConvs.length > 0 && selectedConvs.every((c) => isMutedNow(c.muted_until));
+  const anyUnreadSel = selectedConvs.some((c) => c.unread_count > 0 || !!c.marked_unread);
 
   // Sematkan/Arsipkan banyak chat sekaligus (pakai API yang sudah ada)
   async function applyBulkState(action: "pin" | "unpin" | "archive" | "unarchive") {
@@ -520,6 +576,16 @@ export default function Sidebar() {
 
   function menuItemsFor(c: Conv): MenuItem[] {
     const items: MenuItem[] = [];
+    items.push(
+      hasUnread(c)
+        ? { key: "mark_read" as MenuAction, label: "Tandai sudah dibaca" }
+        : { key: "mark_unread" as MenuAction, label: "Tandai belum dibaca" }
+    );
+    items.push(
+      isMutedNow(c.muted_until)
+        ? { key: "unmute" as MenuAction, label: "Bunyikan notifikasi" }
+        : { key: "mute" as MenuAction, label: "Bisukan notifikasi" }
+    );
     items.push(
       c.pinned_at
         ? { key: "unpin" as MenuAction, label: "Lepas Sematan" }
@@ -818,7 +884,7 @@ export default function Sidebar() {
         </div>
         <div className="flex-1 min-w-0 app-text-scale">
           <div className="flex items-baseline justify-between gap-2">
-            <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 ? "font-bold text-slate-900" : "font-semibold text-slate-900"}`}>
+            <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 || c.marked_unread ? "font-bold text-slate-900" : "font-semibold text-slate-900"}`}>
               <span className="truncate">{c.name}{isSelfRow ? " (Anda)" : ""}</span>
               {isAi && (
                 <span className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${isAi === "melody" ? "bg-fuchsia-50 text-fuchsia-700" : "bg-[color:var(--brand-50)] text-[color:var(--brand-700)]"}`}>
@@ -828,7 +894,7 @@ export default function Sidebar() {
             </div>
             <div className="shrink-0 flex items-center">
               <span
-                className={`text-[11px] tabular-nums ${c.unread_count > 0 ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"
+                className={`text-[11px] tabular-nums ${(c.unread_count > 0 || c.marked_unread) && !isMutedNow(c.muted_until) ? "text-[color:var(--brand-600)] font-semibold" : "text-slate-400"
                   } md:group-hover:hidden`}
               >
                 {formatConvTime(c.last_time)}
@@ -883,11 +949,36 @@ export default function Sidebar() {
                 </svg>
               </span>
             )}
-            {c.unread_count > 0 && (
-              <span className="bg-grad-brand text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[0_2px_6px_rgba(13,148,136,0.35)] tabular-nums animate-pulse-badge">
-                {c.unread_count > 99 ? "99+" : c.unread_count}
+            {/* Ikon bisu (ala WA) */}
+            {!isAi && isMutedNow(c.muted_until) && (
+              <span className="text-slate-400 shrink-0" title="Notifikasi dibisukan" aria-label="Notifikasi dibisukan">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M13.73 21a2 2 0 01-3.46 0" />
+                  <path d="M18.63 13A17.9 17.9 0 0118 8" />
+                  <path d="M6.26 6.26A5.86 5.86 0 006 8c0 7-3 9-3 9h14" />
+                  <path d="M18 8a6 6 0 00-9.33-5" />
+                  <line x1="1" y1="1" x2="23" y2="23" />
+                </svg>
               </span>
             )}
+            {c.unread_count > 0 ? (
+              isMutedNow(c.muted_until) ? (
+                // Dibisukan → badge abu-abu, tanpa animasi (ala WA)
+                <span className="bg-slate-400 text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 tabular-nums">
+                  {c.unread_count > 99 ? "99+" : c.unread_count}
+                </span>
+              ) : (
+                <span className="bg-grad-brand text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0 shadow-[0_2px_6px_rgba(13,148,136,0.35)] tabular-nums animate-pulse-badge">
+                  {c.unread_count > 99 ? "99+" : c.unread_count}
+                </span>
+              )
+            ) : c.marked_unread ? (
+              // "Tandai belum dibaca" manual → titik tanpa angka
+              <span
+                className={`w-5 h-5 rounded-full shrink-0 ${isMutedNow(c.muted_until) ? "bg-slate-400" : "bg-grad-brand shadow-[0_2px_6px_rgba(13,148,136,0.35)]"}`}
+                aria-label="Ditandai belum dibaca"
+              />
+            ) : null}
           </div>
         </div>
       </Link>
@@ -1252,6 +1343,59 @@ export default function Sidebar() {
                 <rect x="1" y="3" width="22" height="5" />
                 <line x1="10" y1="12" x2="14" y2="12" />
               </svg>
+            </button>
+
+            {/* Bisukan / Bunyikan notifikasi */}
+            <button
+              type="button"
+              onClick={() => {
+                if (allMuted) {
+                  void applyMute(selectedConvs, null).then(clearSelection);
+                } else {
+                  setMuteTargets(selectedConvs);
+                }
+              }}
+              className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+              aria-label={allMuted ? "Bunyikan notifikasi" : "Bisukan notifikasi"}
+              title={allMuted ? "Bunyikan notifikasi" : "Bisukan notifikasi"}
+            >
+              {allMuted ? (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 01-3.46 0" />
+                </svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M13.73 21a2 2 0 01-3.46 0" />
+                  <path d="M18.63 13A17.9 17.9 0 0118 8" />
+                  <path d="M6.26 6.26A5.86 5.86 0 006 8c0 7-3 9-3 9h14" />
+                  <path d="M18 8a6 6 0 00-9.33-5" />
+                  <line x1="1" y1="1" x2="23" y2="23" />
+                </svg>
+              )}
+            </button>
+
+            {/* Tandai belum dibaca / sudah dibaca */}
+            <button
+              type="button"
+              onClick={() => {
+                void applyReadState(selectedConvs, !anyUnreadSel).then(clearSelection);
+              }}
+              className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+              aria-label={anyUnreadSel ? "Tandai sudah dibaca" : "Tandai belum dibaca"}
+              title={anyUnreadSel ? "Tandai sudah dibaca" : "Tandai belum dibaca"}
+            >
+              {anyUnreadSel ? (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+                  <polyline points="8 10 11 13 16 8" />
+                </svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 12.5V15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h8.5" />
+                  <circle cx="19" cy="5" r="3" fill="currentColor" />
+                </svg>
+              )}
             </button>
 
             {/* Hapus */}
@@ -1712,9 +1856,26 @@ export default function Sidebar() {
           onPick={(a) => {
             if (a === "pin" || a === "unpin" || a === "archive" || a === "unarchive") {
               updateState(rowMenu.conv, a);
+            } else if (a === "mark_unread" || a === "mark_read") {
+              void applyReadState([rowMenu.conv], a === "mark_unread");
+            } else if (a === "mute") {
+              setMuteTargets([rowMenu.conv]);
+            } else if (a === "unmute") {
+              void applyMute([rowMenu.conv], null);
             }
           }}
           onClose={() => setRowMenu(null)}
+        />
+      )}
+
+      {muteTargets && (
+        <MuteModal
+          count={muteTargets.length}
+          onPick={async (d) => {
+            await applyMute(muteTargets, d);
+            clearSelection();
+          }}
+          onClose={() => setMuteTargets(null)}
         />
       )}
 

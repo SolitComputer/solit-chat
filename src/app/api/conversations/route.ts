@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CHAT_BUCKET } from "@/lib/storage";
 import { attachFallbackLabel } from "@/lib/shareAttach";
+import { isMutedUntil } from "@/lib/convState";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,9 @@ type ConvItem = {
   unread_count: number;
   pinned_at?: string | null;
   archived_at?: string | null;
+  // Tandai belum dibaca (manual) & bisukan notifikasi — per-user.
+  marked_unread?: boolean;
+  muted_until?: string | null;
   last_outgoing?: boolean;
   last_status?: "sent" | "delivered" | "read";
   last_reaction?: LastReaction | null;
@@ -177,15 +181,21 @@ export const GET = withAuth(async (req, _ctx, user) => {
   const wantArchived = archivedParam === "1" || archivedParam === "true";
 
   // State pin/arsip per-user
+  // select("*") → aman walau kolom marked_unread_at / muted_until belum dimigrasi.
   const { data: states } = await supabaseAdmin
     .from("chat_conversation_states")
-    .select("peer_type, peer_id, pinned_at, archived_at")
+    .select("*")
     .eq("user_id", user.id);
-  const stateMap = new Map<string, { pinned_at: string | null; archived_at: string | null }>();
+  const stateMap = new Map<
+    string,
+    { pinned_at: string | null; archived_at: string | null; marked_unread_at: string | null; muted_until: string | null }
+  >();
   (states ?? []).forEach((s: any) => {
     stateMap.set(`${s.peer_type}:${s.peer_id}`, {
       pinned_at: s.pinned_at,
       archived_at: s.archived_at,
+      marked_unread_at: s.marked_unread_at ?? null,
+      muted_until: isMutedUntil(s.muted_until) ? s.muted_until : null,
     });
   });
 
@@ -284,6 +294,8 @@ export const GET = withAuth(async (req, _ctx, user) => {
       unread_count: v.unread,
       pinned_at: st?.pinned_at ?? null,
       archived_at: st?.archived_at ?? null,
+      marked_unread: !!st?.marked_unread_at,
+      muted_until: st?.muted_until ?? null,
       last_outgoing: v.last.sender_id === user.id,
       last_status:
         v.last.sender_id === user.id ? (v.last.is_read ? "read" : "delivered") : undefined,
@@ -380,6 +392,8 @@ export const GET = withAuth(async (req, _ctx, user) => {
         unread_count: unreadPerGroup.get(g.id) ?? 0,
         pinned_at: st?.pinned_at ?? null,
         archived_at: st?.archived_at ?? null,
+        marked_unread: !!st?.marked_unread_at,
+        muted_until: st?.muted_until ?? null,
         last_outgoing: last ? last.sender_id === user.id : false,
         last_status: last && last.sender_id === user.id ? "delivered" : undefined,
       });

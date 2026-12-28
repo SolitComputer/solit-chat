@@ -9,6 +9,7 @@ type NotifConv = {
   name: string;
   last_message: string;
   unread_count: number;
+  muted_until?: string | null; // dibisukan → tanpa bunyi/notif
 };
 
 export function useChatNotifications(convs: NotifConv[], enabled: boolean) {
@@ -72,7 +73,8 @@ export function useChatNotifications(convs: NotifConv[], enabled: boolean) {
             pathname === href &&
             typeof document !== "undefined" &&
             document.visibilityState === "visible";
-          if (!sedangDibuka) {
+          const dibisukan = !!c.muted_until && Date.parse(c.muted_until) > Date.now();
+          if (!sedangDibuka && !dibisukan) {
             playPing(audioCtxRef);
             showNotif(c, href, router);
           }

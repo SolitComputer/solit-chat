@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { attachFallbackLabel } from "@/lib/shareAttach";
+import { mutedUserIds } from "@/lib/convState";
 import { sendPushToUsers } from "@/lib/push";
 import { extractMentions } from "@/lib/mentions";
 import { attachReactions } from "@/lib/reactions";
@@ -340,7 +341,10 @@ export const POST = withAuth(async (req, ctx, user) => {
       });
 
       const tagged = Array.from(taggedSet);
-      const normal = otherMemberIds.filter((uid) => !taggedSet.has(uid));
+      // Anggota yang membisukan grup → tidak dapat push pesan biasa.
+      // Yang di-@mention tetap dapat (sama seperti WhatsApp).
+      const muted = await mutedUserIds(otherMemberIds, "group", id);
+      const normal = otherMemberIds.filter((uid) => !taggedSet.has(uid) && !muted.has(uid));
 
       if (tagged.length > 0) {
         await sendPushToUsers(tagged, {

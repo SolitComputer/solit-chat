@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { attachSignedUrls } from "@/lib/storage";
 import { attachPolls } from "@/lib/polls";
 import { attachFallbackLabel } from "@/lib/shareAttach";
+import { clearMarkedUnread, mutedUserIds } from "@/lib/convState";
 import { sendPushToUsers } from "@/lib/push";
 import { attachReactions } from "@/lib/reactions";
 
@@ -94,6 +95,8 @@ export const GET = withAuth(async (req, _ctx, user) => {
   // (bukan saat pagination "muat lebih lama").
   let readChanged = false;
   if (!before) {
+    // Buka chat = hapus tanda "belum dibaca" manual (kalau ada).
+    void clearMarkedUnread(user.id, "dm", withId);
     const { data: toRead } = await supabaseAdmin
       .from("messages")
       .select("id")
@@ -234,12 +237,17 @@ export const POST = withAuth(async (req, _ctx, user) => {
       ? "📊 Polling"
       : "Pesan baru");
   // Jangan push kalau chat ke diri sendiri (Pesan Anda / catatan pribadi).
+  // Fire-and-forget: penerima yang membisukan chat ini → tidak dikirimi push.
   if (receiver_id !== user.id) {
-    sendPushToUsers([receiver_id], {
-      title: user.name,
-      body: pushBody,
-      data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
-    }).catch(() => {});
+    (async () => {
+      const muted = await mutedUserIds([receiver_id], "dm", user.id);
+      if (muted.has(receiver_id)) return;
+      await sendPushToUsers([receiver_id], {
+        title: user.name,
+        body: pushBody,
+        data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
+      });
+    })().catch(() => {});
   }
   // Fresh message baru dibuat → belum mungkin ada reactions, langsung []
   return NextResponse.json({ success: true, message: { ...withPoll, reactions: [] } });

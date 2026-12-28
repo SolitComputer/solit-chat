@@ -397,6 +397,11 @@ html.dark .bg-slate-100 { background-color: var(--surface-sunken) !important; }
 html.dark .bg-slate-200 { background-color: #27364a !important; }
 html.dark .bg-cyan-50 { background-color: rgba(45,212,191,0.16) !important; }
 html.dark .bg-red-50 { background-color: rgba(239,68,68,0.14) !important; }
+/* Kotak ketik yang "jadi putih saat fokus" (focus:bg-white / focus-within:bg-white)
+   — tanpa ini di dark mode jadi latar putih + teks terang = tulisan nggak kelihatan
+   (kena di composer Mira, Melody & kotak cari sidebar). */
+html.dark .focus\:bg-white:focus,
+html.dark .focus-within\:bg-white:focus-within { background-color: var(--surface-panel) !important; }
 
 html.dark .text-slate-900 { color: var(--n-900) !important; }
 html.dark .text-slate-800 { color: var(--n-800) !important; }
