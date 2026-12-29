@@ -713,9 +713,14 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         />
       ) : (
       <div className="flex items-end gap-1.5 relative">
+        {/* HP (< md): satu kolom "pill" ala WhatsApp — emoji kiri, teks, lalu lampiran &
+            kamera di kanan, SEMUA di dalam pill. Tombol mic/kirim tetap di luar pill.
+            Desktop (md+): wrapper ini `md:contents` → "hilang" dari layout, anak-anaknya
+            ikut flex row luar dengan urutan lama (lampiran, emoji, teks, kamera). */}
+        <div className="composer-pill flex-1 min-w-0 flex items-end rounded-[24px] bg-[color:var(--surface-sunken)] min-h-[44px] px-0.5 py-0.5 md:contents">
         {/* Attach popup button */}
         {!editing && (
-          <div className="relative">
+          <div className="relative shrink-0 order-3 md:order-1">
             <button
               type="button"
               onClick={() => setShowAttach((x) => !x)}
@@ -746,7 +751,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             type="button"
             onClick={() => { setMediaTab("emoji"); setShowMedia((x) => !x); }}
             disabled={busy}
-            className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
+            className="order-1 md:order-2 w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
             title="Emoji & GIF"
             aria-label="Emoji & GIF"
           >
@@ -818,11 +823,11 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           placeholder={editing ? "Edit pesan..." : file ? "Tambahkan keterangan..." : "Ketik pesan"}
            rows={1}
           disabled={disabled || uploading}
-className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white dark:focus:bg-slate-800 transition-all text-slate-900 dark:text-slate-100 caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+className="order-2 md:order-3 flex-1 min-w-0 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] max-md:!bg-transparent max-md:!ring-0 max-md:!px-1.5 disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white dark:focus:bg-slate-800 transition-all text-slate-900 dark:text-slate-100 caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
 
-        {!editing && !text.trim() && !file ? (
-          <>
+        {/* Kamera: cuma saat kolom kosong (mulai ngetik → disembunyikan, ala WA). */}
+        {!editing && !text.trim() && !file && (
             <button
               type="button"
               onPointerDown={() => {
@@ -843,7 +848,7 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
                 pickFileAccept("image/*", "environment"); // tap → kamera foto langsung
               }}
               disabled={busy}
-              className="w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
+              className="order-4 w-10 h-10 shrink-0 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-700 disabled:opacity-40 transition-colors"
               title="Kamera (tahan: pesan kamera)"
               aria-label="Kamera"
             >
@@ -852,11 +857,15 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
                 <circle cx="12" cy="13" r="4" />
               </svg>
             </button>
+        )}
+        </div>
+
+        {!editing && !text.trim() && !file ? (
             <button
               type="button"
               onClick={() => setRecording(true)}
               disabled={busy}
-              className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
+              className="order-5 w-10 h-10 max-md:w-11 max-md:h-11 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
               title="Rekam voice note"
               aria-label="Rekam voice note"
             >
@@ -864,14 +873,13 @@ className="flex-1 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-s
                 <path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-3.08A7 7 0 0019 11h-2z" />
               </svg>
             </button>
-          </>
         ) : (
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleSend}
             disabled={busy || (editing ? !text.trim() : !text.trim() && !file)}
-            className="w-10 h-10 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
+            className="order-5 w-10 h-10 max-md:w-11 max-md:h-11 shrink-0 rounded-full bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white flex items-center justify-center disabled:opacity-40 shadow-[var(--sh-sm)] active:scale-95 transition-all"
             title={editing ? "Simpan" : "Kirim"}
             aria-label={editing ? "Simpan" : "Kirim"}
           >

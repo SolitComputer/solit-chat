@@ -7,7 +7,8 @@ import { attachFallbackLabel } from "@/lib/shareAttach";
 import { mutedUserIds } from "@/lib/convState";
 import { attachStarred } from "@/lib/starred";
 import { filterHidden } from "@/lib/hiddenMessages";
-import { sendPushToUsers } from "@/lib/push";
+import { sendPushToUsers, type PushChat } from "@/lib/push";
+import { previewFrom } from "@/lib/msgPreview";
 import { extractMentions } from "@/lib/mentions";
 import { attachReactions } from "@/lib/reactions";
 
@@ -315,7 +316,7 @@ export const POST = withAuth(async (req, ctx, user) => {
     (async () => {
       const { data: g } = await supabaseAdmin
         .from("chat_groups")
-        .select("name")
+        .select("name, avatar_url")
         .eq("id", id)
         .maybeSingle();
       const groupName = (g as any)?.name ?? "Grup";
@@ -346,6 +347,22 @@ export const POST = withAuth(async (req, ctx, user) => {
         if (uid !== user.id) taggedSet.add(uid);
       });
 
+      // Notif gaya WA (APK baru): 1 notif per grup, baris "Nama: pesan".
+      const chatInfo: PushChat = {
+        type: "group",
+        id,
+        name: groupName,
+        avatarPath: (g as any)?.avatar_url ?? null,
+        senderName: user.name,
+        preview:
+          previewFrom({
+            content: text,
+            attachment_type: attachment_url ? attachment_type ?? "file" : null,
+            attachment_name,
+            poll_id,
+          }) || preview,
+      };
+
       const tagged = Array.from(taggedSet);
       // Anggota yang membisukan grup → tidak dapat push pesan biasa.
       // Yang di-@mention tetap dapat (sama seperti WhatsApp).
@@ -357,6 +374,7 @@ export const POST = withAuth(async (req, ctx, user) => {
           title: `${groupName} · Kamu disebut`,
           body: `${user.name}: ${preview}`,
           data: { type: "group_mention", groupId: id, url: `/group/${id}` },
+          chat: chatInfo,
         });
       }
       if (normal.length > 0) {
@@ -364,6 +382,7 @@ export const POST = withAuth(async (req, ctx, user) => {
           title: groupName,
           body: `${user.name}: ${preview}`,
           data: { type: "group", groupId: id, url: `/group/${id}` },
+          chat: chatInfo,
         });
       }
     })().catch(() => {});

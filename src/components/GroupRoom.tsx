@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from "@/components/Composer";
 import MessageBubble from "@/components/MessageBubble";
-import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
+import ContextMenu, { MenuAction, MenuAnchor, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
 import EmojiPickerModal from "@/components/EmojiPickerModal";
 import PinnedBanner from "@/components/PinnedBanner";
@@ -31,6 +31,8 @@ import { formatDateSeparator } from "@/lib/format";
 import { canStillEdit } from "@/lib/editWindow";
 import { isAdmin as isAdminHelper } from "@/lib/isAdmin";
 import { useIsTouch } from "@/lib/useIsTouch";
+import { useOverscrollStretch } from "@/lib/useOverscrollStretch";
+import { useClearChatNotification, useRefetchOnChatPush } from "@/lib/nativeNotif";
 import { canCopyMsg } from "@/lib/chatTypes";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
@@ -68,7 +70,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
 
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: BubbleMsg; anchor?: MenuAnchor } | null>(null);
   // DESKTOP: menu dari right-click / 2-finger tap di area wallpaper chat
   const [wallMenu, setWallMenu] = useState<{ x: number; y: number } | null>(null);
   const [forwardPayload, setForwardPayload] = useState<any[] | null>(null);
@@ -154,6 +156,10 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  // Efek mentok (overscroll) saat daftar pesan ditarik lewat batas atas.
+  const stretchRef = useRef<HTMLDivElement>(null);
+  // Scroller baru ada setelah lolos cek anggota → pasang ulang kalau status berubah.
+  useOverscrollStretch(scrollerRef, stretchRef, !notMember);
   const composerRef = useRef<ComposerHandle>(null);
 
   const me = meUser?.id ?? null;
@@ -205,6 +211,11 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       setNotMember(true);
     }
   }, [groupId, jump]);
+
+  // Notif APK: grup ini dibuka → notifnya hilang; push untuk grup ini saat app
+  // di depan → refetch (balasan dari notif HP lain tetap langsung kelihatan).
+  useClearChatNotification("group", notMember ? null : groupId);
+  useRefetchOnChatPush(notMember ? null : `/group/${groupId}`, () => { void loadMessages(); });
 
   // Loncat ke pesan hasil pencarian global (?msg=&at=) begitu pesannya sudah termuat.
   const jumpedRef = useRef<string | null>(null);
@@ -421,6 +432,12 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         if (muted) void unmute();
         else setShowMute(true);
       },
+    });
+    // Sama seperti chat pribadi: muat ulang pesan saja (bukan reload halaman).
+    items.push({
+      key: "refresh",
+      label: "Refresh",
+      onClick: () => { void loadMessages(); },
     });
     items.push({
       key: "theme",
@@ -1064,9 +1081,10 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           if ((e.target as HTMLElement).closest('[id^="msg-"]')) return;
           setWallMenu({ x: e.clientX, y: e.clientY });
         }}
-        className="chat-wallpaper relative flex-1 overflow-y-auto px-4 py-3"
+        className="chat-wallpaper relative flex-1 overflow-y-auto overscroll-y-none px-4 py-3"
         style={wpStyle}
       >
+        <div ref={stretchRef}>
         {loading && <MessageListSkeleton rows={6} />}
         {!loading && messages.length === 0 && (
           <EmptyState
@@ -1115,7 +1133,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
                   onToggleSelect={() =>
                     setSelected((p) => ({ ...p, [m.id]: !p[m.id] }))
                   }
-                  onOpenMenu={(x, y) => setCtxMenu({ x, y, msg: m })}
+                  onOpenMenu={(x, y, anchor) => setCtxMenu({ x, y, msg: m, anchor })}
+                  menuOpen={!!ctxMenu?.anchor && ctxMenu.msg.id === m.id}
                   onLongPressSelect={() => {
                     setSelectMode(true);
                     setSelected((p) => ({ ...p, [m.id]: true }));
@@ -1136,6 +1155,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           </section>
         ))}
         <div ref={bottomRef} />
+        </div>
       </div>
 
       {(!atBottom || hasNewer) && (
@@ -1177,6 +1197,8 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           items={menuItemsFor(ctxMenu.msg)}
           onPick={(a) => onMenuPick(a, ctxMenu.msg)}
           onClose={() => setCtxMenu(null)}
+          anchor={ctxMenu.anchor}
+          align={ctxMenu.msg.sender_id === me ? "end" : "start"}
           onReact={(emoji) => doReact(ctxMenu.msg.id, emoji)}
           onOpenMoreEmoji={() => {
             // Buka full emoji picker di posisi context menu (ContextMenu auto-close sendiri).

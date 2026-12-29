@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { clearMarkedUnread } from "@/lib/convState";
+import { sendChatReadSync } from "@/lib/push";
 
 export const runtime = "nodejs";
 
@@ -25,6 +26,22 @@ export const POST = withAuth(async (_req, ctx, user) => {
 
   // Buka grup = hapus tanda "belum dibaca" manual (kalau ada).
   void clearMarkedUnread(user.id, "group", id);
+
+  // Ada pesan orang lain yang belum dibaca sebelum ini? (buat sinkron notif HP, poin 8)
+  const { data: prevRead } = await supabaseAdmin
+    .from("chat_group_last_read")
+    .select("last_read_at")
+    .eq("user_id", user.id)
+    .eq("group_id", id)
+    .maybeSingle();
+  let unreadQ = supabaseAdmin
+    .from("group_messages")
+    .select("id")
+    .eq("group_id", id)
+    .neq("sender_id", user.id)
+    .limit(1);
+  if ((prevRead as any)?.last_read_at) unreadQ = unreadQ.gt("created_at", (prevRead as any).last_read_at);
+  const { data: hadUnread } = await unreadQ;
 
   const now = new Date().toISOString();
   const { error: lrErr } = await supabaseAdmin
@@ -57,6 +74,9 @@ export const POST = withAuth(async (_req, ctx, user) => {
       return NextResponse.json({ success: false, message: rErr.message }, { status: 500 });
     }
   }
+
+  // Dibaca di perangkat mana pun → notif grup ini di HP ikut hilang.
+  if (hadUnread && hadUnread.length > 0) void sendChatReadSync(user.id, "group", id);
 
   return NextResponse.json({ success: true });
 });

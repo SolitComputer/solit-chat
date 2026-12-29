@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { formatBytes } from "@/lib/format";
 import { downloadFileSmart, attachmentTypeLabel } from "@/lib/downloadClient";
 import { ContactCard, LocationCard } from "@/components/ShareCards";
+import ZoomableImage from "@/components/ZoomableImage";
 
 type Props = {
   url?: string | null;
@@ -605,6 +606,71 @@ function ChatImage({
   );
 }
 
+// Video di bubble ala WhatsApp: cuma thumbnail + ikon play + durasi. Video
+// TIDAK diputar di bubble — tap → viewer layar penuh (Lightbox kind="video").
+// preload="metadata" + fragment #t=0.1 → browser cuma ambil metadata & sedikit
+// data buat 1 frame thumbnail (bukan file utuh), biar chat tetap ringan di
+// jaringan luar kantor.
+function ChatVideoThumb({
+  url,
+  duration,
+  onOpen,
+}: {
+  url: string;
+  duration?: number | null;
+  onOpen: () => void;
+}) {
+  const [dur, setDur] = useState<number>(duration ?? 0);
+  const [ready, setReady] = useState(false);
+  const [err, setErr] = useState(false);
+  const thumbSrc = url.includes("#") ? url : `${url}#t=0.1`;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="relative block"
+      style={{ minWidth: "12rem", minHeight: "8rem" }}
+      aria-label="Putar video"
+    >
+      {!err && (
+        <video
+          src={thumbSrc}
+          muted
+          playsInline
+          preload="metadata"
+          disablePictureInPicture
+          tabIndex={-1}
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
+          }}
+          onLoadedData={() => setReady(true)}
+          onError={() => setErr(true)}
+          className={`max-h-72 w-auto max-w-full block pointer-events-none transition-opacity duration-200 ${ready ? "opacity-100" : "opacity-0"}`}
+        />
+      )}
+      {/* Ikon play di tengah */}
+      <span className="absolute inset-0 flex items-center justify-center pointer-events-none">
+        <span className="w-12 h-12 rounded-full bg-black/50 flex items-center justify-center">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="white" aria-hidden>
+            <path d="M8 5v14l11-7z" />
+          </svg>
+        </span>
+      </span>
+      {/* Durasi (kiri bawah) */}
+      {dur > 0 && (
+        <span className="absolute bottom-1.5 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/45 text-white text-[11px] tabular-nums pointer-events-none">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+            <path d="M17 10.5V7a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h12a1 1 0 001-1v-3.5l4 4v-11l-4 4z" />
+          </svg>
+          {fmtSeconds(dur)}
+        </span>
+      )}
+    </button>
+  );
+}
+
 // Item album yang udah di-sign (dari msg.attachments_signed).
 type AlbumGridItem = {
   url?: string | null;
@@ -720,6 +786,14 @@ function AlbumLightbox({
   const lockRef = useRef<null | "x" | "y">(null);
   const widthRef = useRef(1);
   const boxRef = useRef<HTMLDivElement>(null);
+  // Foto aktif lagi ter-zoom → swipe antar foto dikunci (geser = pan foto).
+  const zoomedRef = useRef(false);
+  const onActiveZoom = useCallback((z: boolean) => {
+    zoomedRef.current = z;
+  }, []);
+  useEffect(() => {
+    zoomedRef.current = false; // pindah foto → foto lama di-reset ke 1x
+  }, [idx]);
 
   const count = items.length;
   const current = items[idx];
@@ -751,11 +825,17 @@ function AlbumLightbox({
     startXRef.current = t.clientX;
     startYRef.current = t.clientY;
     startTRef.current = Date.now();
-    lockRef.current = null;
+    // Ter-zoom / 2 jari (pinch) → gesture ini milik foto, bukan swipe album.
+    lockRef.current = zoomedRef.current || e.touches.length > 1 ? "y" : null;
     widthRef.current = boxRef.current?.clientWidth || window.innerWidth || 1;
     setDragging(true);
   }
   function onTouchMove(e: React.TouchEvent) {
+    if (e.touches.length > 1 || zoomedRef.current) {
+      if (lockRef.current === "x") setDragX(0);
+      lockRef.current = "y";
+      return;
+    }
     const t = e.touches[0];
     const dx = t.clientX - startXRef.current;
     const dy = t.clientY - startYRef.current;
@@ -801,7 +881,15 @@ function AlbumLightbox({
   if (typeof document === "undefined") return null;
 
   const node = (
-    <div className="fixed inset-0 z-[9999] bg-black flex flex-col" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[9999] bg-black flex flex-col"
+      onClick={onClose}
+      // Portal tetap nge-bubble event React ke MessageBubble → stop di sini biar
+      // geser/zoom di viewer nggak memicu tekan-lama / swipe-reply bubble di belakang.
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
+    >
       {/* Top bar */}
       <div className="flex items-center gap-1 px-2 py-2 text-white bg-black/30" onClick={(e) => e.stopPropagation()}>
         <button type="button" onClick={onClose} className="w-10 h-10 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0" aria-label="Kembali" title="Kembali">
@@ -841,10 +929,14 @@ function AlbumLightbox({
             return (
               <div key={`${url}-${i}`} className="h-full flex items-center justify-center" style={{ width: `${100 / count}%` }}>
                 {isVideo ? (
-                  <video src={url} controls playsInline className="max-h-full max-w-full object-contain" />
+                  <video src={url} controls playsInline preload="metadata" className="max-h-full max-w-full object-contain" />
                 ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={url} alt={it.name ?? ""} decoding="async" draggable={false} className="max-h-full max-w-full object-contain select-none" />
+                  <ZoomableImage
+                    src={url}
+                    alt={it.name ?? ""}
+                    active={i === idx}
+                    onZoomChange={i === idx ? onActiveZoom : undefined}
+                  />
                 )}
               </div>
             );
@@ -1037,12 +1129,32 @@ export default function AttachmentView({
 
   if (isVideoLike(type, name)) {
     return (
-      <div className={`relative overflow-hidden ring-1 ring-black/10 bg-black ${bleed ? "rounded-2xl" : "rounded-lg -mx-1 -mt-1 mb-1"}`}>
-        <video src={url} controls preload="metadata" className="max-h-72 w-auto max-w-full block" />
-        <div className="absolute top-2 right-2">
-          <DownloadButton url={url} filename={name ?? "video"} attachType={type} attachName={name} size={32} iconSize={16} className="bg-black/50 rounded-full text-white hover:!text-white" />
+      <>
+        <div className={`relative overflow-hidden ring-1 ring-black/10 bg-black ${bleed ? "rounded-2xl" : "rounded-lg -mx-1 -mt-1 mb-1"}`}>
+          <ChatVideoThumb url={url} duration={duration} onOpen={() => setBig(true)} />
+          <div className="absolute top-2 right-2">
+            <DownloadButton url={url} filename={name ?? "video"} attachType={type} attachName={name} size={32} iconSize={16} className="bg-black/50 rounded-full text-white hover:!text-white" />
+          </div>
         </div>
-      </div>
+        {big && (
+          <Lightbox
+            kind="video"
+            url={url}
+            name={name}
+            caption={caption}
+            senderName={senderName}
+            sentAt={sentAt}
+            replyText={replyText}
+            setReplyText={setReplyText}
+            sendingReply={sendingReply}
+            onSendReply={onSendReply}
+            handleSendReply={handleSendReply}
+            onForward={onForward}
+            onClose={() => setBig(false)}
+            attachType={type}
+          />
+        )}
+      </>
     );
   }
 
@@ -1084,6 +1196,7 @@ export function Lightbox({
   onPrev,
   onNext,
   attachType,
+  kind = "image",
 }: {
   url: string;
   name?: string | null;
@@ -1101,7 +1214,10 @@ export function Lightbox({
   onPrev?: () => void;
   onNext?: () => void;
   attachType?: string | null;
+  // "video" → viewer yang sama, tapi isinya pemutar video (play/pause, seek, durasi).
+  kind?: "image" | "video";
 }) {
+  const isVideo = kind === "video";
   // Tutup pakai tombol back Android / Esc.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -1120,6 +1236,9 @@ export function Lightbox({
       className="fixed inset-0 z-[9999] bg-black flex flex-col"
       onClick={onClose}
       onTouchStart={(e) => e.stopPropagation()}
+      // Geser/zoom di viewer jangan sampai ke MessageBubble (portal tetap nge-bubble event React).
+      onTouchMove={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
     >
       {/* Top bar — gaya WhatsApp: back + nama/waktu (kiri), aksi (kanan) */}
       <div
@@ -1140,7 +1259,7 @@ export function Lightbox({
         </button>
         <div className="flex-1 min-w-0 leading-tight">
           <div className="text-sm font-semibold truncate">
-            {senderName || name || "Foto"}
+            {senderName || name || (isVideo ? "Video" : "Foto")}
           </div>
           {fmtWhen(sentAt) && (
             <div className="text-[11px] text-white/70 truncate">{fmtWhen(sentAt)}</div>
@@ -1161,7 +1280,7 @@ export function Lightbox({
             </svg>
           </button>
         ) : (
-          <LightboxDownloadButton url={url} filename={name ?? "foto"} attachType={attachType} attachName={name} />
+          <LightboxDownloadButton url={url} filename={name ?? (isVideo ? "video" : "foto")} attachType={attachType} attachName={name} />
         )}
         {onForward && (
           <button
@@ -1182,16 +1301,21 @@ export function Lightbox({
         )}
       </div>
 
-      {/* Gambar */}
-      <div className="flex-1 flex items-center justify-center overflow-hidden px-4">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={url}
-          alt={name ?? ""}
-          decoding="async"
-          className="max-h-full max-w-full object-contain"
-          onClick={(e) => e.stopPropagation()}
-        />
+      {/* Gambar (bisa di-zoom) / video */}
+      <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden px-4">
+        {isVideo ? (
+          <video
+            src={url}
+            controls
+            autoPlay
+            playsInline
+            preload="metadata"
+            className="max-h-full max-w-full object-contain bg-black"
+            onClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <ZoomableImage src={url} alt={name ?? ""} />
+        )}
       </div>
 
       {/* Album: panah navigasi antar foto */}

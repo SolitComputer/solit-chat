@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CHAT_BUCKET } from "@/lib/storage";
-import { attachFallbackLabel } from "@/lib/shareAttach";
+import { previewFrom } from "@/lib/msgPreview";
 import { isMutedUntil } from "@/lib/convState";
 import { hiddenMessageIds } from "@/lib/hiddenMessages";
 
@@ -39,24 +39,7 @@ type ConvItem = {
   last_reaction?: LastReaction | null;
 };
 
-function previewFrom(m: {
-  content?: string | null;
-  attachment_type?: string | null;
-  attachment_name?: string | null;
-  poll_id?: string | null;
-  is_deleted?: boolean | null;
-}): string {
-  if (m.is_deleted) return "🚫 Pesan dihapus";
-  const text = (m.content ?? "").trim();
-  if (text) return text;
-  if (m.poll_id) return "📊 Polling";
-  if (m.attachment_type === "image") return "📷 Foto";
-  if (m.attachment_type === "video") return "🎬 Video";
-  if (m.attachment_type === "gif") return "🖼️ GIF";
-  if (m.attachment_type === "voice") return "🎙️ Pesan Suara";
-  if (m.attachment_type) return attachFallbackLabel(m.attachment_type, m.attachment_name);
-  return "";
-}
+// previewFrom dipindah ke src/lib/msgPreview.ts (dipakai bareng notifikasi push).
 
 // Phase 3B: Helper — ambil reaction terbaru per peer DM → attach ke items.
 async function attachLastReactionToDM(

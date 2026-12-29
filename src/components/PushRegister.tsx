@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { nativeNotifStyle } from "@/lib/nativeNotif";
 
 // Register FCM token ke server via /api/device-token + handle KLIK notif (deep-link ke chat).
 // Akses plugin lewat window.Capacitor.Plugins.PushNotifications — JANGAN
@@ -65,10 +66,13 @@ export default function PushRegister() {
 
         const reg = await Push.addListener("registration", async (t: { value: string }) => {
           try {
+            // APK baru → server kirim push chat data-only (notif gaya WA dirakit APK).
+            // APK lama → notif_style null → format lama, tetap dapat notif.
+            const notifStyle = await nativeNotifStyle();
             await fetch("/api/device-token", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ token: t.value, platform: "android" }),
+              body: JSON.stringify({ token: t.value, platform: "android", notif_style: notifStyle }),
             });
           } catch {}
         });

@@ -121,7 +121,7 @@ export default function AttachPopup({ onPickFile, onPickPoll, onPickLocation, on
       <div className="fixed inset-0 z-30" onClick={onClose} />
       <div
         ref={ref}
-        className="absolute bottom-full mb-2 left-0 z-40 bg-white rounded-xl shadow-xl border p-2 w-56"
+        className="absolute bottom-full mb-2 left-0 max-md:left-auto max-md:right-0 z-40 bg-white rounded-xl shadow-xl border p-2 w-56"
       >
         {ITEMS.filter(
           (it) => (it.action !== "location" || !!onPickLocation) && (it.action !== "contact" || !!onPickContact)

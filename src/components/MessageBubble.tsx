@@ -12,6 +12,7 @@ import type { Poll } from "@/lib/polls";
 import { parseMentions, type MentionMember } from "@/lib/mentions";
 import { firstUrl, splitLinks } from "@/lib/links";
 import LinkPreviewCard from "@/components/LinkPreviewCard";
+import type { MenuAnchor } from "@/components/ContextMenu";
 
 type Props = {
   msg: BubbleMsg;
@@ -30,7 +31,10 @@ type Props = {
   mentionMembers?: MentionMember[]; // grup: list anggota buat render @Name
   meId?: string | null; // buat deteksi "saya di-tag"
   onToggleSelect: () => void;
-  onOpenMenu: (x: number, y: number) => void;
+  // anchor = kotak bubble (cuma dikirim dari tekan lama di HP) → popup ditaruh di atas/bawah bubble.
+  onOpenMenu: (x: number, y: number, anchor?: MenuAnchor) => void;
+  // Popup menu (tekan lama) lagi terbuka buat pesan ini → baris di-highlight selebar layar.
+  menuOpen?: boolean;
   onLongPressSelect?: () => void; // mobile: tekan lama → masuk select mode
   onSwipeReply?: () => void; // mobile: geser → reply
   onJumpReply?: (id: string) => void;
@@ -219,7 +223,9 @@ function MessageBubble({
   onOpenMention,
   onReactMessage,
   onPollUpdate,
+  menuOpen,
 }: Props) {
+  const bubbleRef = useRef<HTMLDivElement>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const moved = useRef(false);
   const startX = useRef(0);
@@ -248,7 +254,12 @@ function MessageBubble({
         // Long press (mobile) & right-click (desktop) sama: buka context menu
         // dengan reaction row + menu items (ala WA mobile & WA Web).
         // Masuk multi-select mode sekarang via menu item "Pilih" di dalamnya.
-        onOpenMenu(startX.current, startY.current);
+        const r = bubbleRef.current?.getBoundingClientRect();
+        onOpenMenu(
+          startX.current,
+          startY.current,
+          r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right } : undefined
+        );
       }
     }, 450);
   }
@@ -341,14 +352,8 @@ function MessageBubble({
     !msg.is_forwarded &&
     !groupNameShown;
 
-  // Video single punya bar kontrol bawaan di BAWAH → timestamp overlay ditaruh di
-  // ATAS biar nggak nabrak kontrol. (Album & foto tetap di bawah-kanan ala WA.)
-  const isPlainVideo =
-    isPlainMedia &&
-    !isAlbum &&
-    (_mt === "video" ||
-      _mt.startsWith("video/") ||
-      /\.(mp4|mov|m4v|webm|mkv|avi|3gp|3g2)$/i.test(_mn));
+  // Video di bubble sekarang cuma thumbnail (tanpa bar kontrol bawaan) → timestamp
+  // overlay di bawah-kanan seperti foto (durasi video di bawah-kiri).
 
   // Radius dinamis — pesan "nyambung" dari sender sama di-rapetin corner-nya
   // ala Telegram/iMessage: tail ada di pesan pertama, sisanya smooth.
@@ -391,9 +396,9 @@ function MessageBubble({
   return (
     <div
       id={`msg-${msg.id}`}
-      className={`relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20 ${wrapSpacing} ${wrapExtraBottom} transition-colors ${
+      className={`msg-row relative flex ${mine ? "justify-end" : "justify-start"} items-end gap-1 scroll-mt-20 ${wrapSpacing} ${wrapExtraBottom} transition-colors ${
         selectMode ? "cursor-pointer" : ""
-      } ${selected ? "-mx-4 px-4 bg-[color:var(--brand-50)]" : ""}`}
+      } ${selected ? "-mx-4 px-4 bg-[color:var(--brand-50)]" : ""} ${menuOpen && !selected ? "msg-pressed -mx-4 px-4" : ""}`}
       onClick={onClick}
     >
       {/* Swipe hint icon */}
@@ -443,6 +448,7 @@ function MessageBubble({
         </div>
       )}
       <div
+        ref={bubbleRef}
         className={bubbleClass}
         onContextMenu={onContextMenu}
         onTouchStart={onTouchStart}
@@ -590,7 +596,7 @@ function MessageBubble({
             isVideoNote
               ? `${mine ? "justify-end" : "justify-start"} pt-1 text-slate-600 [text-shadow:0_1px_1px_rgba(255,255,255,0.6)]`
               : isPlainMedia
-                ? `absolute right-1 z-10 justify-end px-1.5 py-0.5 rounded-full bg-black/45 text-white pointer-events-none ${isPlainVideo ? "top-8" : "bottom-1"}`
+                ? `absolute right-1 z-10 justify-end px-1.5 py-0.5 rounded-full bg-black/45 text-white pointer-events-none bottom-1`
                 : `justify-end pl-2 pr-1 pt-0.5 ${mine ? "text-white/80" : "text-slate-500"}`
           }`}
         >

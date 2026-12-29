@@ -10,6 +10,7 @@ import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
 import ForwardModal from "@/components/ForwardModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
+import { useClearChatNotification } from "@/lib/nativeNotif";
 import dynamic from "next/dynamic";
 
 const MiraChart = dynamic(() => import("@/components/MiraChart"), {
@@ -345,6 +346,8 @@ const MIRA_CACHE_KEY = "mira";
 
 export default function MiraRoom() {
   const router = useRouter();
+  // Notif APK: buka chat Mira → notif Mira hilang dari panel.
+  useClearChatNotification("mira", "mira");
   const [messages, setMessages] = useState<MiraMsg[]>(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getCachedMessages<MiraMsg>(MIRA_CACHE_KEY) === null);
   const [input, setInput] = useState("");

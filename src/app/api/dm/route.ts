@@ -7,7 +7,8 @@ import { attachFallbackLabel } from "@/lib/shareAttach";
 import { clearMarkedUnread, mutedUserIds } from "@/lib/convState";
 import { attachStarred } from "@/lib/starred";
 import { filterHidden } from "@/lib/hiddenMessages";
-import { sendPushToUsers } from "@/lib/push";
+import { sendChatReadSync, sendPushToUsers } from "@/lib/push";
+import { previewFrom } from "@/lib/msgPreview";
 import { attachReactions } from "@/lib/reactions";
 
 export const runtime = "nodejs";
@@ -113,6 +114,8 @@ export const GET = withAuth(async (req, _ctx, user) => {
         .eq("receiver_id", user.id)
         .eq("is_read", false);
       readChanged = true;
+      // Poin 8: dibaca di perangkat mana pun → notif chat ini di HP ikut hilang.
+      void sendChatReadSync(user.id, "dm", withId);
     }
   }
 
@@ -248,10 +251,30 @@ export const POST = withAuth(async (req, _ctx, user) => {
     (async () => {
       const muted = await mutedUserIds([receiver_id], "dm", user.id);
       if (muted.has(receiver_id)) return;
+      // Foto profil pengirim → avatar notif chat (APK baru).
+      const { data: me } = await supabaseAdmin
+        .from("users")
+        .select("profile_photo_url")
+        .eq("id", user.id)
+        .maybeSingle();
       await sendPushToUsers([receiver_id], {
         title: user.name,
         body: pushBody,
         data: { type: "dm", from: user.id, url: `/dm/${user.id}` },
+        chat: {
+          type: "dm",
+          id: user.id,
+          name: user.name,
+          avatarPath: (me as any)?.profile_photo_url ?? null,
+          senderName: user.name,
+          preview:
+            previewFrom({
+              content: text,
+              attachment_type: hasAttach ? attachment_type ?? "file" : null,
+              attachment_name,
+              poll_id: hasPoll ? poll_id : null,
+            }) || pushBody,
+        },
       });
     })().catch(() => {});
   }
