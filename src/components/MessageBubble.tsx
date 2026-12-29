@@ -400,6 +400,10 @@ function MessageBubble({
         selectMode ? "cursor-pointer" : ""
       } ${selected ? "-mx-4 px-4 bg-[color:var(--brand-50)]" : ""} ${menuOpen && !selected ? "msg-pressed -mx-4 px-4" : ""}`}
       onClick={onClick}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
+      onTouchMove={onTouchMove}
     >
       {/* Swipe hint icon */}
       {dragX > 0 && (
@@ -451,10 +455,6 @@ function MessageBubble({
         ref={bubbleRef}
         className={bubbleClass}
         onContextMenu={onContextMenu}
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchEnd}
-        onTouchMove={onTouchMove}
         style={{
           transform: `translateX(${translateX}px)`,
           transition: dragX === 0 ? "transform 160ms ease-out" : "none",
