@@ -5,6 +5,16 @@ import { withAuth, type AuthUser } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CHAT_BUCKET } from "@/lib/storage";
 import { sendPushToUsers } from "@/lib/push";
+import {
+  barisDivisi,
+  detectDivisiDisebut,
+  isDivisi,
+  matchDivisi,
+  mintaSemuaDivisi,
+  pilihanDivisi,
+  pilihanSemuaDivisi,
+  rekomendasiDivisi,
+} from "@/lib/mira/divisi";
 import { getAnthropic, getMiraConfig, getMiraModel } from "@/lib/mira/client";
 import { buildSystemPromptChat, defaultVars } from "@/lib/mira/prompt";
 import { getSchemaSummary, runReadOnlyQuery } from "@/lib/mira/db-readonly";
@@ -350,13 +360,19 @@ type PendingPengajuanData = {
   // dari rekonsiliasi) yang ditempel ke balasan submit.
   await_method?: boolean;
   prefix_text?: string;
+  // DIVISI pemohon (label data, bukan bagian penilaian). Selalu nama resmi dari
+  // src/lib/mira/divisi.ts (sudah divalidasi). await_divisi = Mira lagi nanya
+  // "Dari divisi mana?" (dibaca di branch B.2.d) sebelum tanya metode.
+  divisi?: string | null;
+  await_divisi?: boolean;
 };
 
 // State pengajuan BATCH (>1 item dalam 1 chat). stage "confirm" = nunggu "ya",
 // "method" = nunggu daftar metode.
 type PendingBatchData = {
   items: Array<{ nominal: number; kategori: string; keperluan: string }>;
-  stage: "confirm" | "method";
+  stage: "confirm" | "divisi" | "method";
+  divisi?: string | null; // satu divisi untuk semua item borongan (pemohonnya sama)
 };
 
 // State NANYA-BALIK (clarify-before-decide). Mira nanya 1 fakta ke pemohon
@@ -373,6 +389,7 @@ type KlarItem = {
   qa: Array<{ tanya: string; jawab: string }>;
   pendingQ?: string; // pertanyaan yang lagi nunggu dijawab utk item ini
   settled: boolean; // true = siap diputuskan (cukup info / mentok cap)
+  divisi?: string | null; // divisi pemohon (sudah divalidasi) → fund_requests.divisi
 };
 type PendingKlarifikasiData = {
   items: KlarItem[];
@@ -1122,18 +1139,44 @@ export const POST = withAuth(async (req, _ctx, user) => {
       );
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
+    const batchMethodAsk = (divisi: string) => {
+      const next: PendingBatchData = { items: pendingBatch.data.items, stage: "method", divisi };
+      const askText =
+        "Siap. Metode pembayaran tiap pengajuan mau apa? Balas urut sesuai daftar — " +
+        "contoh: `cash, saldo, cash`. Atau pilih kalau semua sama:\n" +
+        "<pilihan>\nSemua Cash | cash\nSemua Saldo | saldo\n</pilihan>";
+      return insertMsg(user.id, "assistant", askText, { pending_batch: next });
+    };
     if (pendingBatch.data.stage === "confirm") {
       if (looksLikeConfirmYes(raw)) {
         await clearPendingPengajuan(pendingBatch.msgId);
-        const next: PendingBatchData = { items: pendingBatch.data.items, stage: "method" };
-        const askText =
-          "Siap. Metode pembayaran tiap pengajuan mau apa? Balas urut sesuai daftar — " +
-          "contoh: `cash, saldo, cash`. Atau pilih kalau semua sama:\n" +
-          "<pilihan>\nSemua Cash | cash\nSemua Saldo | saldo\n</pilihan>";
-        const reply = await insertMsg(user.id, "assistant", askText, { pending_batch: next });
+        // Divisi belum disebut → tanya dulu (sebelum metode). Sudah → langsung metode.
+        if (isDivisi(pendingBatch.data.divisi)) {
+          const reply = await batchMethodAsk(pendingBatch.data.divisi);
+          return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+        }
+        const next: PendingBatchData = { items: pendingBatch.data.items, stage: "divisi", divisi: null };
+        const reply = await insertMsg(user.id, "assistant", teksTanyaDivisiBatch(next.items), { pending_batch: next });
         return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
       }
       // Bukan "ya" → diteruskan ke OTAK, kartu tetap menunggu.
+    }
+    // (BATCH.d) Jawaban "Dari divisi mana?" untuk borongan.
+    if (pendingBatch.data.stage === "divisi" && raw.trim().length <= 80 && !looksLikeStatusOrQuestion(raw)) {
+      await clearPendingPengajuan(pendingBatch.msgId);
+      const items = pendingBatch.data.items;
+      const keep: PendingBatchData = { items, stage: "divisi", divisi: null };
+      if (mintaSemuaDivisi(raw)) {
+        const reply = await insertMsg(user.id, "assistant", "Pilih divisinya ya:\n" + pilihanSemuaDivisi(), { pending_batch: keep });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      const divisi = matchDivisi(raw);
+      if (!divisi) {
+        const reply = await insertMsg(user.id, "assistant", teksTanyaDivisiBatch(items, raw), { pending_batch: keep });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      const reply = await batchMethodAsk(divisi);
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
     // Metode hanya dibaca dari jawaban pendek yang bukan pertanyaan ("saldo kita berapa?" ≠ metode).
     // Tidak terbaca → diteruskan ke OTAK, kartu tetap menunggu.
@@ -1155,6 +1198,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
           ada_bukti: false,
           qa: [],
           settled: false,
+          divisi: isDivisi(pendingBatch.data.divisi) ? pendingBatch.data.divisi : null,
         })),
       };
       return drivePengajuanKlarifikasi(user, klarBatch, userMsg);
@@ -1189,6 +1233,43 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // Draft di-guard disini supaya "ya" saat draft TIDAK dikira konfirmasi submit.
   const pending = await getPendingPengajuan(user.id);
 
+  // ---------- (B.2.d) Jawaban "Dari divisi mana?" pengajuan tunggal ----------
+  // Jawaban (tombol / ketik manual) dicocokkan ke nama resmi divisi. Tidak cocok →
+  // tanya ulang dengan tombol. Pertanyaan/kalimat panjang → OTAK, kartu tetap menunggu.
+  if (!image && !keOtakApproval && pending && pending.data.await_divisi) {
+    if (looksLikeBatalKartu(raw)) {
+      await clearPendingPengajuan(pending.msgId);
+      const reply = await insertMsg(
+        user.id,
+        "assistant",
+        "Oke, pengajuan dibatalkan. Kalau mau ajukan ulang tinggal ketik lagi ya."
+      );
+      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    }
+    if (raw.trim().length <= 80 && !looksLikeStatusOrQuestion(raw)) {
+      await clearPendingPengajuan(pending.msgId);
+      const d = pending.data;
+      if (mintaSemuaDivisi(raw)) {
+        const reply = await insertMsg(user.id, "assistant", "Pilih divisinya ya:\n" + pilihanSemuaDivisi(), {
+          pending_pengajuan: d,
+        });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      const divisi = matchDivisi(raw);
+      if (!divisi) {
+        const reply = await insertMsg(user.id, "assistant", teksTanyaDivisi(d, raw), { pending_pengajuan: d });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      const data: DecideInput = {
+        nominal: d.nominal,
+        kategori: d.kategori ?? "",
+        keperluan: d.keperluan ?? "",
+        ada_bukti: !!d.bukti_foto_path,
+      };
+      return askMethodStep(user, data, d.bukti_foto_path ?? null, d.prefix_text ?? "", userMsg, divisi);
+    }
+  }
+
   // ---------- (B.2.m) Jawaban METODE (Cash/Saldo) pengajuan tunggal — fitur 2 ----------
   if (!image && !keOtakApproval && pending && pending.data.await_method) {
     if (looksLikeBatalKartu(raw)) {
@@ -1219,6 +1300,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
             ada_bukti: !!pending.data.bukti_foto_path,
             qa: [],
             settled: false,
+            divisi: isDivisi(pending.data.divisi) ? pending.data.divisi : null,
           },
         ],
       };
@@ -1248,7 +1330,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       data,
       pending.data.bukti_foto_path ?? null,
       "",
-      userMsg
+      userMsg,
+      pending.data.divisi ?? null
     );
   }
 
@@ -1286,7 +1369,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         data,
         pending.data.bukti_foto_path ?? null,
         `Oke, saya ajukan sesuai bon ya: **${rupiah(nominalBon)}**.\n\n`,
-        userMsg
+        userMsg,
+        pending.data.divisi ?? null
       );
     }
     if (looksLikeIkutDiminta(raw, nominalDiminta)) {
@@ -1302,7 +1386,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         data,
         pending.data.bukti_foto_path ?? null,
         `Siap, saya ajukan **${rupiah(nominalDiminta)}** sesuai permintaanmu.\n\n`,
-        userMsg
+        userMsg,
+        pending.data.divisi ?? null
       );
     }
     if (looksLikeTerserah(raw)) {
@@ -1324,7 +1409,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
         data,
         pending.data.bukti_foto_path ?? null,
         alasanMira,
-        userMsg
+        userMsg,
+        pending.data.divisi ?? null
       );
     }
     // Jawaban belum jelas → diteruskan ke OTAK, pending rekonsiliasi tetap menunggu.
@@ -1400,6 +1486,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         nominal_diminta: d.nominal_diminta ?? (nominal || undefined),
         nominal_bon: d.nominal_bon,
         bukti_foto_path: d.bukti_foto_path ?? null,
+        divisi: isDivisi(d.divisi) ? d.divisi : null,
       };
       return saveDraftAndAsk(user, next, userMsg);
     }
@@ -1413,7 +1500,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       keperluan,
       d.nominal_bon ?? null,
       d.bukti_foto_path ?? null,
-      userMsg
+      userMsg,
+      isDivisi(d.divisi) ? d.divisi : null
     );
   }
 
@@ -1448,6 +1536,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
     }
 
     const extracted = await extractPengajuanFields(raw, user);
+    // Divisi yang disebut eksplisit di pesan ("... divisi teknisi") — tervalidasi.
+    const divisiDisebut = detectDivisiDisebut(raw);
 
     // Field belum lengkap ---
     if (!extracted.nominal || !extracted.kategori || !extracted.keperluan) {
@@ -1474,6 +1564,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         nominal_diminta: extracted.nominal ?? undefined,
         nominal_bon: buktiValid ? nominalBon : undefined,
         bukti_foto_path: buktiValid ? image.path : null,
+        divisi: divisiDisebut,
       };
       return saveDraftAndAsk(user, draft, userMsg);
     }
@@ -1489,8 +1580,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
         nominal: nominalDiminta,
         kategori,
         keperluan,
+        divisi: divisiDisebut,
       };
-      const confirmText = `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+      const confirmText = `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}).${sisipDivisi(divisiDisebut)}Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
       const reply = await insertMsg(user.id, "assistant", confirmText, {
         pending_pengajuan: pengajuan,
       });
@@ -1503,10 +1595,11 @@ export const POST = withAuth(async (req, _ctx, user) => {
         nominal: nominalDiminta,
         kategori,
         keperluan,
+        divisi: divisiDisebut,
       };
       const askText =
         `Hmm, foto yang kamu kirim sepertinya bukan bukti transaksi (${buktiCatatan || "tidak terbaca sebagai struk/nota"}).\n\n` +
-        `Kamu bisa kirim ulang foto buktinya yang lebih jelas, atau kalau mau lanjut tanpa bukti: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). Sudah benar?\n` +
+        `Kamu bisa kirim ulang foto buktinya yang lebih jelas, atau kalau mau lanjut tanpa bukti: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}).${sisipDivisi(divisiDisebut)}Sudah benar?\n` +
         `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
       const reply = await insertMsg(user.id, "assistant", askText, {
         pending_pengajuan: pengajuan,
@@ -1522,7 +1615,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       keperluan,
       nominalBon,
       image.path,
-      userMsg
+      userMsg,
+      divisiDisebut
     );
   }
   // (T.1) dihapus — titip sekarang dipahami OTAK (chat biasa) lewat alat
@@ -1858,6 +1952,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
                 required: ["nominal", "kategori", "keperluan"],
               },
             },
+            divisi: {
+              type: "string" as const,
+              description:
+                "Divisi pemohon — isi HANYA kalau penanya menyebut divisinya sendiri di percakapan; JANGAN menebak " +
+                "dari isi pengajuan. Kalau belum disebut, kosongkan: sistem yang akan menanyakan 'Dari divisi mana?'. " +
+                "Divisi BUKAN kategori. Pilihan: Penyedia Barang, Marketing, Sales, Pengelola Barang, Teknisi, " +
+                "Customer Services, Admin Barang, Akuntansi, Konten, Dapur, Pengantaran, Pengeluaran Perusahaan Umum.",
+            },
           },
           required: ["item"],
         },
@@ -2035,7 +2137,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
             const hasil = handleSiapkanPengajuan(
               tu.input,
               image !== null,
-              titipCard !== null || approvalCard !== null || kartuLain !== null
+              titipCard !== null || approvalCard !== null || kartuLain !== null,
+              raw
             );
             if (hasil.card) kartuLain = { jenis: "pengajuan", ...hasil.card };
             toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
@@ -2174,7 +2277,8 @@ async function finalizePengajuanOrNego(
   keperluan: string,
   nominalBon: number | null,
   bukti_foto_path: string | null,
-  userMsg: Msg | null
+  userMsg: Msg | null,
+  divisi: string | null = null
 ): Promise<NextResponse> {
   const selisih =
     nominalBon !== null ? Math.abs(nominalBon - nominalDiminta) : null;
@@ -2186,6 +2290,7 @@ async function finalizePengajuanOrNego(
       kategori,
       keperluan,
       bukti_foto_path: bukti_foto_path ?? null,
+      divisi: isDivisi(divisi) ? divisi : null,
     };
     const buktiNote = bukti_foto_path
       ? nominalBon === null
@@ -2193,7 +2298,7 @@ async function finalizePengajuanOrNego(
         : `(Nominal cocok dengan bukti.)`
       : "";
     const confirmText =
-      `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). ${buktiNote} Sudah benar?\n` +
+      `Saya catat ya: **${rupiah(nominalDiminta)}** untuk ${keperluan} (${kategori}). ${buktiNote}${sisipDivisi(divisi)}Sudah benar?\n` +
       `<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
     const reply = await insertMsg(user.id, "assistant", confirmText, {
       pending_pengajuan: pengajuan,
@@ -2210,6 +2315,7 @@ async function finalizePengajuanOrNego(
     nominal_diminta: nominalDiminta,
     nominal_bon: nominalBon,
     bukti_foto_path: bukti_foto_path ?? null,
+    divisi: isDivisi(divisi) ? divisi : null,
   };
   const negoText =
     `Di bukti tercatat **${rupiah(nominalBon!)}**, tapi kamu ajukan **${rupiah(nominalDiminta)}**. ` +
@@ -2248,14 +2354,58 @@ async function saveDraftAndAsk(
   return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
 }
 
+// ---------- DIVISI pemohon — tanya "Dari divisi mana?" + rekomendasi ----------
+// Divisi = label data (fund_requests.divisi), TIDAK ikut penilaian/approval.
+// Sisipan "Divisi: X" di kartu konfirmasi (spasi biasa kalau belum ada divisi →
+// teks kartu persis seperti sebelumnya).
+function sisipDivisi(divisi: unknown): string {
+  return isDivisi(divisi) ? `\nDivisi: ${divisi}\n` : " ";
+}
+
+function teksTanyaDivisi(d: PendingPengajuanData, jawabanSalah?: string): string {
+  const rek = rekomendasiDivisi(`${d.kategori ?? ""} ${d.keperluan ?? ""}`);
+  const salah = jawabanSalah
+    ? `"${jawabanSalah.trim().slice(0, 40)}" belum cocok dengan daftar divisi. `
+    : "";
+  return (
+    `${salah}Dari divisi mana? (pengajuan **${rupiah(d.nominal)}** — ${d.kategori ?? "-"})\n` +
+    pilihanDivisi(rek)
+  );
+}
+
+function teksTanyaDivisiBatch(
+  items: Array<{ kategori: string; keperluan: string }>,
+  jawabanSalah?: string
+): string {
+  const rek = rekomendasiDivisi(items.map((it) => `${it.kategori} ${it.keperluan}`).join(" "));
+  const salah = jawabanSalah
+    ? `"${jawabanSalah.trim().slice(0, 40)}" belum cocok dengan daftar divisi. `
+    : "";
+  return `${salah}Dari divisi mana? (berlaku untuk ${items.length} pengajuan ini)\n` + pilihanDivisi(rek);
+}
+
 // ---------- TANYA METODE (Cash/Saldo) sebelum submit — fitur 2 ----------
 async function askMethodStep(
   user: AuthUser,
   data: DecideInput,
   bukti_foto_path: string | null,
   prefixText: string,
-  userMsg: Msg | null
+  userMsg: Msg | null,
+  divisi: string | null = null
 ): Promise<NextResponse> {
+  // Divisi belum diketahui → tanya "Dari divisi mana?" dulu (B.2.d), baru metode.
+  if (!isDivisi(divisi)) {
+    const tanya: PendingPengajuanData = {
+      nominal: data.nominal,
+      kategori: data.kategori,
+      keperluan: data.keperluan,
+      await_divisi: true,
+      prefix_text: prefixText || undefined,
+      bukti_foto_path: bukti_foto_path ?? null,
+    };
+    const reply = await insertMsg(user.id, "assistant", teksTanyaDivisi(tanya), { pending_pengajuan: tanya });
+    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+  }
   const pending: PendingPengajuanData = {
     nominal: data.nominal,
     kategori: data.kategori,
@@ -2263,6 +2413,7 @@ async function askMethodStep(
     await_method: true,
     prefix_text: prefixText || undefined,
     bukti_foto_path: bukti_foto_path ?? null,
+    divisi,
   };
   const askText =
     `Satu lagi — pengajuan **${rupiah(data.nominal)}** (${data.kategori}) ini pakai metode apa?\n` +
@@ -2280,7 +2431,8 @@ async function processOnePengajuan(
   data: DecideInput,
   method: "CASH" | "SALDO",
   bukti_foto_path: string | null,
-  klarifikasi: Array<{ tanya: string; jawab: string }> = []
+  klarifikasi: Array<{ tanya: string; jawab: string }> = [],
+  divisi: string | null = null
 ): Promise<{
   res: Awaited<ReturnType<typeof decidePengajuan>>;
   frId: string | null;
@@ -2296,6 +2448,8 @@ async function processOnePengajuan(
     branch: "UTAMA",
   };
   if (bukti_foto_path) frInsert.bukti_foto_path = bukti_foto_path;
+  // Divisi divalidasi ulang di sini — cuma nama resmi yang boleh masuk DB.
+  if (isDivisi(divisi)) frInsert.divisi = divisi;
   const { data: fr, error: frErrObj } = await supabaseAdmin
     .from("fund_requests")
     .insert(frInsert)
@@ -2351,6 +2505,7 @@ async function processOnePengajuan(
       `Pemohon: ${user.name}\n` +
       `Nominal: **${rupiah(data.nominal)}**\n` +
       `Kategori: ${data.kategori}\n` +
+      barisDivisi(divisi, "") + (isDivisi(divisi) ? "\n" : "") +
       `Metode: ${metodeLabel}\n` +
       `Keperluan: ${data.keperluan}` +
       (bukti_foto_path ? `\nBukti: terlampir (cek di POS)` : "");
@@ -2382,6 +2537,7 @@ async function processOnePengajuan(
       `Pemohon: ${user.name} (${roleLabel})\n` +
       `Nominal: **${rupiah(data.nominal)}**\n` +
       `Kategori: ${data.kategori}\n` +
+      barisDivisi(divisi, "") + (isDivisi(divisi) ? "\n" : "") +
       `Metode: ${metodeLabel}\n` +
       `Keperluan: ${data.keperluan}` +
       (bukti_foto_path ? `\nBukti: terlampir (cek di POS)` : "") +
@@ -2423,9 +2579,17 @@ async function submitPengajuanAndReply(
   method: "CASH" | "SALDO",
   prefixText: string,
   userMsg: Msg | null,
-  klarifikasi: Array<{ tanya: string; jawab: string }> = []
+  klarifikasi: Array<{ tanya: string; jawab: string }> = [],
+  divisi: string | null = null
 ): Promise<NextResponse> {
-  const { res, frId, frErr, eskalasiGagal } = await processOnePengajuan(user, data, method, bukti_foto_path, klarifikasi);
+  const { res, frId, frErr, eskalasiGagal } = await processOnePengajuan(
+    user,
+    data,
+    method,
+    bukti_foto_path,
+    klarifikasi,
+    divisi
+  );
   const frFailedNote =
     (frErr ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin." : "") +
     (eskalasiGagal
@@ -2436,6 +2600,7 @@ async function submitPengajuanAndReply(
     prefixText +
     res.pesanPemohon +
     metodeTag +
+    barisDivisi(divisi) +
     frFailedNote +
     "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
   const reply = await insertMsg(user.id, "assistant", replyText, {
@@ -2451,7 +2616,8 @@ async function processBatchAndReply(
   items: Array<{ nominal: number; kategori: string; keperluan: string }>,
   methods: ("CASH" | "SALDO")[],
   userMsg: Msg | null,
-  qaList: Array<Array<{ tanya: string; jawab: string }>> = []
+  qaList: Array<Array<{ tanya: string; jawab: string }>> = [],
+  divisi: string | null = null
 ): Promise<NextResponse> {
   const lines: string[] = [];
   for (let i = 0; i < items.length; i++) {
@@ -2463,7 +2629,7 @@ async function processBatchAndReply(
       keperluan: it.keperluan,
       ada_bukti: false,
     };
-    const { res, eskalasiGagal } = await processOnePengajuan(user, data, method, null, qaList[i] ?? []);
+    const { res, eskalasiGagal } = await processOnePengajuan(user, data, method, null, qaList[i] ?? [], divisi);
     const icon =
       res.status === "acc_by_ai" ? "✅" : res.status === "rejected_by_ai" ? "❌" : "🟡";
     const hasil =
@@ -2480,6 +2646,7 @@ async function processBatchAndReply(
   const replyText =
     `Oke, ${items.length} pengajuan diproses:\n` +
     lines.join("\n") +
+    barisDivisi(divisi) +
     "\n<pilihan>\nCek status pengajuan saya\nAjukan dana lagi\n</pilihan>";
   const reply = await insertMsg(user.id, "assistant", replyText);
   return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
@@ -2558,7 +2725,8 @@ async function finalizeKlarifikasi(
       it.method,
       prefixText,
       userMsg,
-      it.qa
+      it.qa,
+      isDivisi(it.divisi) ? it.divisi : null
     );
   }
   const plainItems = items.map((it) => ({
@@ -2568,7 +2736,8 @@ async function finalizeKlarifikasi(
   }));
   const methods = items.map((it) => it.method);
   const qaList = items.map((it) => it.qa);
-  return processBatchAndReply(user, plainItems, methods, userMsg, qaList);
+  const divisiBatch = items.find((it) => isDivisi(it.divisi))?.divisi ?? null;
+  return processBatchAndReply(user, plainItems, methods, userMsg, qaList, divisiBatch);
 }
 
 async function extractPengajuanFields(
@@ -2845,7 +3014,9 @@ function ringkasKartuMenunggu(p: {
       status:
         p.batch.data.stage === "confirm"
           ? "BELUM diajukan — menunggu penanya ketik ya / batal"
-          : "BELUM diajukan — menunggu penanya pilih metode (cash/saldo per item)",
+          : p.batch.data.stage === "divisi"
+            ? "BELUM diajukan — menunggu penanya pilih divisi"
+            : "BELUM diajukan — menunggu penanya pilih metode (cash/saldo per item)",
     };
   }
   if (p.klar) {
@@ -2860,7 +3031,9 @@ function ringkasKartuMenunggu(p: {
     const d = p.pengajuan.data;
     const status = d.draft
       ? "Draf pengajuan dengan foto bukti — datanya belum lengkap"
-      : d.await_method
+      : d.await_divisi
+        ? "BELUM diajukan — menunggu penanya pilih divisi (Dari divisi mana?)"
+        : d.await_method
         ? "BELUM diajukan — menunggu penanya pilih metode Cash / Saldo"
         : d.rekonsiliasi
           ? "BELUM diajukan — menunggu penanya pilih nominal: ikut bon atau sesuai permintaan"
@@ -2882,7 +3055,8 @@ type PengajuanSignal =
 function handleSiapkanPengajuan(
   input: any,
   adaGambar: boolean,
-  sudahAdaKartu: boolean
+  sudahAdaKartu: boolean,
+  pesanPenanya = ""
 ): { signal: PengajuanSignal; card: { text: string; meta: Record<string, any> } | null } {
   const tolak = (status: "gagal" | "ditolak", alasan: string) => ({
     signal: { status, diajukan: false as const, alasan },
@@ -2930,20 +3104,25 @@ function handleSiapkanPengajuan(
     );
   }
 
+  // Divisi: dari isian otak (kalau penanya menyebutnya) atau sebutan eksplisit
+  // "divisi X" di pesan — dua-duanya WAJIB lolos validasi daftar resmi. Belum ada →
+  // ditanyakan setelah penanya ketik "ya" (lihat askMethodStep / BATCH.d).
+  const divisi = matchDivisi(input?.divisi) ?? detectDivisiDisebut(pesanPenanya);
+
   let text: string;
   let meta: Record<string, any>;
   if (items.length === 1) {
     const it = items[0];
-    const pengajuan: PendingPengajuanData = { nominal: it.nominal, kategori: it.kategori, keperluan: it.keperluan };
-    text = `Saya catat ya: **${rupiah(it.nominal)}** untuk ${it.keperluan} (${it.kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+    const pengajuan: PendingPengajuanData = { nominal: it.nominal, kategori: it.kategori, keperluan: it.keperluan, divisi };
+    text = `Saya catat ya: **${rupiah(it.nominal)}** untuk ${it.keperluan} (${it.kategori}).${sisipDivisi(divisi)}Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
     meta = { pending_pengajuan: pengajuan };
   } else {
     const listText = items
       .map((it, i) => `${i + 1}. ${it.kategori} — ${rupiah(it.nominal)} (${it.keperluan})`)
       .join("\n");
-    const batch: PendingBatchData = { items, stage: "confirm" };
+    const batch: PendingBatchData = { items, stage: "confirm", divisi };
     text =
-      `Saya catat ${items.length} pengajuan:\n${listText}\n\nSudah benar?\n` +
+      `Saya catat ${items.length} pengajuan:\n${listText}${barisDivisi(divisi, "\n\n")}\n\nSudah benar?\n` +
       "<pilihan>\nYa, ajukan semua | ya\nBatal\n</pilihan>";
     meta = { pending_batch: batch };
   }
@@ -2955,7 +3134,7 @@ function handleSiapkanPengajuan(
       total: items.reduce((s, it) => s + it.nominal, 0),
       catatan:
         "Kartu konfirmasi ditampilkan sistem di bawah jawabanmu. Pengajuan BELUM diajukan — baru diproses setelah " +
-        "penanya mengetik 'ya' (lalu sistem menanyakan metode Cash/Saldo). Jangan tulis ulang isi kartu dan jangan " +
+        "penanya mengetik 'ya' (lalu sistem menanyakan divisi kalau belum disebut, dan metode Cash/Saldo). Jangan tulis ulang isi kartu dan jangan " +
         "bilang sudah diajukan. Cukup 1 kalimat pengantar singkat.",
     },
     card: { text, meta },

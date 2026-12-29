@@ -7,11 +7,20 @@ export function parseMiraOptions(content: string): { text: string; options: Mira
   const match = content.match(/<pilihan>([\s\S]*?)<\/pilihan>/i);
   if (!match) return { text: content, options: [] };
 
-  const options = match[1]
+  const lines = match[1]
     .split("\n")
     .map((line) => line.replace(/^([-•*]|\d+[.)])\s+/, "").trim())
-    .filter(Boolean)
-    .slice(0, 4)
+    .filter(Boolean);
+  // Default maks 4 tombol. Baris pertama "#maks N" (cuma ditulis kode server,
+  // mis. daftar 12 divisi Mira) mengizinkan sampai 12 tombol.
+  let cap = 4;
+  const capLine = lines[0]?.match(/^#maks\s+(\d{1,2})$/i);
+  if (capLine) {
+    cap = Math.min(12, Math.max(1, Number(capLine[1])));
+    lines.shift();
+  }
+  const options = lines
+    .slice(0, cap)
     .map((line) => {
       const sep = line.indexOf("|");
       if (sep === -1) return { label: line, value: line };

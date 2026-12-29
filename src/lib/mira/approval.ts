@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import type { AuthUser } from "@/lib/auth";
 import { sendPushToUsers } from "@/lib/push";
 import { getAnthropic, getMiraModel } from "@/lib/mira/client";
+import { barisDivisi } from "@/lib/mira/divisi";
 
 // ---- types ----
 export type DecisionAction = "approve" | "reject";
@@ -166,17 +167,32 @@ export async function executeDecisionAction(params: {
     payload: { by: actor.id, name: actor.name, role: actor.role, alasan: reason, fund_request_id: frId },
   });
 
+  // Divisi pemohon (label data dari fund_requests.divisi) — cuma ditampilkan kalau
+  // nilainya persis dari daftar resmi.
+  let divisiLine = "";
+  if (frId) {
+    const { data: frRow } = await supabaseAdmin
+      .from("fund_requests")
+      .select("divisi")
+      .eq("id", frId)
+      .maybeSingle();
+    divisiLine = barisDivisi((frRow as any)?.divisi, "");
+  }
+  const divisiPart = divisiLine ? `${divisiLine}\n` : "";
+
   // Notify pemohon — pesan chat terstruktur + push HP teks polos.
   const pemohonMsg =
     action === "approve"
       ? `✅ **Pengajuan kamu DISETUJUI**\n\n` +
         `Nominal: **${rupiah(d.nominal)}**\n` +
         `Kategori: ${d.kategori}\n` +
+        divisiPart +
         `Disetujui oleh: ${actor.name}\n\n` +
         `Pencairan akan diproses manual oleh tim Purchasing.`
       : `❌ **Pengajuan kamu DITOLAK**\n\n` +
         `Nominal: **${rupiah(d.nominal)}**\n` +
         `Kategori: ${d.kategori}\n` +
+        divisiPart +
         `Ditolak oleh: ${actor.name}` +
         (reason ? `\nAlasan: ${reason}` : "");
   const pemohonPush =
@@ -199,6 +215,7 @@ export async function executeDecisionAction(params: {
       `✅ **Siap dicairkan** — disetujui ${actor.name}\n\n` +
       `Nominal: **${rupiah(d.nominal)}**\n` +
       `Kategori: ${d.kategori}\n` +
+      divisiPart +
       `Keperluan: ${d.keperluan}`;
     const purchPush = `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) DISETUJUI oleh ${actor.name} — siap dicairkan manual.`;
     const terkabari: string[] = [];
