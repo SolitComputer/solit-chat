@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { recordGroupEvent } from "@/lib/groupEvents";
 
 export const runtime = "nodejs";
 
@@ -80,6 +81,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
     await supabaseAdmin.from("chat_groups").delete().eq("id", group.id);
     return NextResponse.json({ success: false, message: mErr.message }, { status: 500 });
   }
+
+  // Pesan sistem pertama: "X membuat grup "Nama"".
+  await recordGroupEvent(group.id, user, "group_created", rawName);
 
   return NextResponse.json({
     success: true,

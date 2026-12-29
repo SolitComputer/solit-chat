@@ -59,8 +59,9 @@ export default function GroupInfoPanel({
   // Backward-compat buat caller lama. canMgm dipakai buat METADATA (rename,
   // foto, add, deskripsi). Kick/transfer tetap pakai isOwner yg STRICT.
   const canMgm = canManage ?? isOwner;
-  const [mode, setMode] = useState<"view" | "rename" | "add">(initialMode);
+  const [mode, setMode] = useState<"view" | "rename" | "add" | "desc">(initialMode);
   const [newName, setNewName] = useState(group.name);
+  const [newDesc, setNewDesc] = useState(group.description ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -175,6 +176,14 @@ export default function GroupInfoPanel({
       return;
     }
     const ok = await patch("rename", { name: newName.trim() });
+    if (ok) {
+      onChanged();
+      setMode("view");
+    }
+  }
+
+  async function doSaveDesc() {
+    const ok = await patch("set_description", { description: newDesc.trim() });
     if (ok) {
       onChanged();
       setMode("view");
@@ -446,13 +455,68 @@ export default function GroupInfoPanel({
           </div>
         </div>
 
-        {/* Description section — kalau grup punya description, tampilin di card terpisah */}
-        {group.description && (
+        {/* Deskripsi grup — tampil kalau ada; owner/admin bisa tambah/ubah (ala WA). */}
+        {mode === "desc" ? (
           <div className="bg-white mt-2 px-4 py-4 border-b border-slate-100">
-            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Deskripsi</div>
-            <div className="text-[14px] text-slate-700 whitespace-pre-wrap">{group.description}</div>
+            <label htmlFor="group-desc" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">
+              Deskripsi
+            </label>
+            <textarea
+              id="group-desc"
+              autoFocus
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              maxLength={1000}
+              rows={4}
+              placeholder="Tambahkan deskripsi grup"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[14px] outline-none focus:border-[color:var(--brand-600)] resize-y bg-white text-slate-900"
+            />
+            <div className="flex items-center justify-between mt-2">
+              <span className="text-[11px] text-slate-400">{newDesc.length}/1000</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setMode("view"); setNewDesc(group.description ?? ""); }}
+                  className="px-4 py-1.5 text-sm rounded hover:bg-slate-100 text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={doSaveDesc}
+                  disabled={busy}
+                  className="px-4 py-1.5 text-sm rounded bg-[color:var(--brand-600)] hover:bg-[color:var(--brand-700)] text-white disabled:opacity-50"
+                >
+                  Simpan
+                </button>
+              </div>
+            </div>
           </div>
-        )}
+        ) : group.description ? (
+          <div className="bg-white mt-2 px-4 py-4 border-b border-slate-100">
+            <div className="flex items-center justify-between mb-1">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Deskripsi</div>
+              {canMgm && (
+                <button
+                  type="button"
+                  onClick={() => { setNewDesc(group.description ?? ""); setMode("desc"); }}
+                  className="text-[12px] font-medium text-[color:var(--brand-700)] hover:underline"
+                >
+                  Ubah
+                </button>
+              )}
+            </div>
+            <div className="text-[14px] text-slate-700 whitespace-pre-wrap break-words">{group.description}</div>
+          </div>
+        ) : canMgm ? (
+          <button
+            type="button"
+            onClick={() => { setNewDesc(""); setMode("desc"); }}
+            className="w-full text-left bg-white mt-2 px-4 py-4 border-b border-slate-100 text-[14px] font-medium text-[color:var(--brand-700)] hover:bg-slate-50"
+          >
+            Tambahkan deskripsi grup
+          </button>
+        ) : null}
 
         <div className="px-4 py-2 text-[11px] text-slate-400">
           Grup dibuat {new Date(group.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}

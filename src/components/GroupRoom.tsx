@@ -1501,6 +1501,11 @@ function groupEventText(ev: GroupEventItem, me: string | null): string | null {
       ? `${actor} menjadikan ${who} owner grup`
       : `${actor} memberhentikan ${who} sebagai owner grup`;
   }
+  if (ev.event_type === "group_created") {
+    return ev.detail ? `${actor} membuat grup "${ev.detail}"` : `${actor} membuat grup ini`;
+  }
+  if (ev.event_type === "description_changed") return `${actor} mengubah deskripsi grup`;
+  if (ev.event_type === "description_removed") return `${actor} menghapus deskripsi grup`;
   if (ev.event_type === "name_changed") {
     return ev.detail ? `${actor} mengubah nama grup menjadi "${ev.detail}"` : `${actor} mengubah nama grup`;
   }

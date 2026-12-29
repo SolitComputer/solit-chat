@@ -13,6 +13,9 @@ export const GROUP_EVENT_TYPES = [
   "member_left",
   "owner_added",
   "owner_removed",
+  "group_created",
+  "description_changed",
+  "description_removed",
 ] as const;
 export type GroupEventType = (typeof GROUP_EVENT_TYPES)[number];
 
@@ -22,7 +25,7 @@ export type GroupEvent = {
   actor_id: string | null;
   actor_name: string;
   event_type: GroupEventType;
-  detail: string | null; // name_changed → nama baru; member_* / owner_* → nama anggota target
+  detail: string | null; // name_changed/group_created → nama grup; member_* / owner_* → nama anggota target
   target_id: string | null; // member_added/removed, owner_added/removed → user target
   created_at: string;
 };

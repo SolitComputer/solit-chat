@@ -7,6 +7,7 @@ import { deleteGroupEvents, recordGroupEvent, recordMemberEvents } from "@/lib/g
 
 export const runtime = "nodejs";
 
+const DESC_MAX = 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function getMembership(groupId: string, userId: string) {
@@ -86,7 +87,7 @@ export const GET = withAuth(async (_req, ctx, user) => {
   });
 });
 
-// PATCH /api/groups/[id] — owner-only; action: rename | add_members | remove_member | set_role | set_avatar
+// PATCH /api/groups/[id] — owner-only; action: rename | add_members | remove_member | set_role | set_avatar | set_description
 export const PATCH = withAuth(async (req, ctx, user) => {
   const { id } = (await ctx.params) as { id: string };
   if (!UUID.test(id)) {
@@ -104,7 +105,7 @@ export const PATCH = withAuth(async (req, ctx, user) => {
   const me = await getMembership(id, user.id);
   const { data: g } = await supabaseAdmin
     .from("chat_groups")
-    .select("id, created_by, name")
+    .select("id, created_by, name, description")
     .eq("id", id)
     .maybeSingle();
   if (!g) {
@@ -126,6 +127,17 @@ export const PATCH = withAuth(async (req, ctx, user) => {
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
     // Pesan sistem "X mengubah nama grup menjadi ..." — cuma kalau namanya beda.
     if (name !== (g as any).name) await recordGroupEvent(id, user, "name_changed", name);
+  } else if (action === "set_description") {
+    const desc = typeof body.description === "string" ? body.description.trim() : "";
+    if (desc.length > DESC_MAX)
+      return NextResponse.json({ success: false, message: `Deskripsi maks ${DESC_MAX} karakter` }, { status: 400 });
+    const next = desc || null;
+    const { error } = await supabaseAdmin.from("chat_groups").update({ description: next }).eq("id", id);
+    if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    // Pesan sistem — cuma kalau deskripsinya benar-benar berubah.
+    if (next !== ((g as any).description ?? null)) {
+      await recordGroupEvent(id, user, next ? "description_changed" : "description_removed");
+    }
   } else if (action === "add_members") {
     const ids: string[] = Array.isArray(body.member_ids)
       ? body.member_ids.filter((x: any) => typeof x === "string" && UUID.test(x))
