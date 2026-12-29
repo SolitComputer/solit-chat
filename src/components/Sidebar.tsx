@@ -1011,7 +1011,7 @@ export default function Sidebar() {
         {withArchivedRow && archivedCount > 0 && (
           <button
             type="button"
-            onClick={() => setViewArchived(true)}
+            onClick={() => goToTab(3)} // HP: pindah ke panel Arsip (sama seperti bottom bar)
             className="md:hidden w-full flex items-center gap-3 px-4 py-3 border-b border-slate-100/70 hover:bg-slate-50 active:bg-slate-100 text-left transition-colors"
           >
             <span className="w-11 h-11 rounded-full bg-[color:var(--brand-50)] text-[color:var(--brand-600)] flex items-center justify-center shrink-0">

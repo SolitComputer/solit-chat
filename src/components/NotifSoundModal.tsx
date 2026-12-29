@@ -5,6 +5,9 @@ import {
   getNotifSound,
   setNotifSound,
   playNotifSound,
+  getInChatSound,
+  setInChatSound,
+  playInChatWeb,
   type NotifSoundId,
 } from "@/lib/notifSound";
 import {
@@ -34,6 +37,8 @@ export default function NotifSoundModal({ onClose }: { onClose: () => void }) {
   const [oldApk] = useState(() => isNativeApp() && !nativeToneAvailable());
   const [level, setLevel] = useState<number>(100);
   const [hint, setHint] = useState<string | null>(null);
+  // Suara kecil saat pesan masuk di chat yang sedang dibuka (per perangkat).
+  const [inChat, setInChat] = useState<boolean>(() => getInChatSound());
 
   useEffect(() => {
     if (!native) return;
@@ -75,6 +80,28 @@ export default function NotifSoundModal({ onClose }: { onClose: () => void }) {
     setNotifSound(id);
     if (native) void setNativeTone(id, level);
     void preview(id);
+  }
+
+  async function toggleInChat() {
+    const on = !inChat;
+    setInChat(on);
+    setInChatSound(on);
+    if (!on) return;
+    // Contoh bunyinya sekali saat diaktifkan.
+    if (native) {
+      const reason = await playNativeTone("chatin", level);
+      setHint(reason ? BLOCK_HINT[reason] ?? null : null);
+    } else if (!oldApk) {
+      try {
+        const AC = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AC) return;
+        if (!ctxRef.current) ctxRef.current = new AC();
+        if (ctxRef.current.state === "suspended") ctxRef.current.resume().catch(() => {});
+        playInChatWeb(ctxRef.current);
+      } catch {
+        /* noop */
+      }
+    }
   }
 
   function changeLevel(idx: number) {
@@ -122,6 +149,32 @@ export default function NotifSoundModal({ onClose }: { onClose: () => void }) {
               )}
             </button>
           ))}
+        </div>
+
+        {/* Suara dalam chat — semua perangkat. */}
+        <div className="px-4 py-3 border-t flex items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-medium text-slate-800">Suara dalam chat</div>
+            <div className="text-[11px] leading-snug text-slate-500">
+              Bunyi pelan saat ada pesan masuk di chat yang sedang dibuka.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={inChat}
+            aria-label="Suara dalam chat"
+            onClick={() => void toggleInChat()}
+            className={`relative w-11 h-6 rounded-full shrink-0 transition-colors ${
+              inChat ? "bg-[#0e7490]" : "bg-[color:var(--border-default)]"
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                inChat ? "translate-x-5" : "translate-x-0"
+              }`}
+            />
+          </button>
         </div>
 
         {/* Volume — cuma di APK (Android: relatif ke volume notifikasi HP). */}

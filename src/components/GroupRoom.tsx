@@ -33,6 +33,8 @@ import { isAdmin as isAdminHelper } from "@/lib/isAdmin";
 import { useIsTouch } from "@/lib/useIsTouch";
 import { useOverscrollStretch } from "@/lib/useOverscrollStretch";
 import { useClearChatNotification, useRefetchOnChatPush } from "@/lib/nativeNotif";
+import { findIncoming, useIncomingMessages } from "@/lib/useIncomingMessages";
+import NewMsgBadge from "@/components/NewMsgBadge";
 import { canCopyMsg } from "@/lib/chatTypes";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
@@ -167,7 +169,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const { typers, notifyTyping } = useTypingIndicator(me ? groupTopic(groupId) : null, me, meUser?.name);
   const typingText = typingLabel(typers);
   // Bisukan notifikasi grup ini (per-user). @mention tetap dikabari.
-  const { muted, mute, unmute } = useConvMute("group", groupId, me);
+  const { muted, mutedUntil, mute, unmute } = useConvMute("group", groupId, me);
   const [showMute, setShowMute] = useState(false);
 
   const loadDetail = useCallback(async () => {
@@ -192,13 +194,29 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [hasNewer, setHasNewer] = useState(false);
   const [jumpReady, setJumpReady] = useState<string | null>(null);
 
-  const loadMessages = useCallback(async () => {
+  // Pesan masuk saat grup terbuka → suara kecil + badge tombol scroll-ke-bawah.
+  // Cuma refetch karena sinyal "pesan baru" (loadMessages({ incoming: true })) setelah load awal.
+  const incoming = useIncomingMessages(mutedUntil); // dibisukan → tanpa suara, badge tetap
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const initialDoneRef = useRef(false);
+  const meIdRef = useRef<string | null>(me);
+  meIdRef.current = me;
+  useEffect(() => {
+    initialDoneRef.current = false;
+  }, [groupId]);
+
+  const loadMessages = useCallback(async (opts?: { incoming?: boolean }) => {
     const url = jump
       ? `/api/groups/${groupId}/messages?since=${encodeURIComponent(jump.at)}`
       : `/api/groups/${groupId}/messages`;
     const r = await fetch(url);
     const d = await r.json();
     if (d.success) {
+      if (opts?.incoming && initialDoneRef.current) {
+        incoming.announce(findIncoming(messagesRef.current, d.messages as BubbleMsg[], meIdRef.current));
+      }
+      initialDoneRef.current = true;
       setMessages(d.messages);
       setMemberCount(d.member_count ?? 0);
       setHasNewer(!!d.has_newer);
@@ -210,12 +228,12 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     } else if (r.status === 403 || r.status === 404) {
       setNotMember(true);
     }
-  }, [groupId, jump]);
+  }, [groupId, jump, incoming.announce]);
 
   // Notif APK: grup ini dibuka → notifnya hilang; push untuk grup ini saat app
   // di depan → refetch (balasan dari notif HP lain tetap langsung kelihatan).
   useClearChatNotification("group", notMember ? null : groupId);
-  useRefetchOnChatPush(notMember ? null : `/group/${groupId}`, () => { void loadMessages(); });
+  useRefetchOnChatPush(notMember ? null : `/group/${groupId}`, () => { void loadMessages({ incoming: true }); });
 
   // Loncat ke pesan hasil pencarian global (?msg=&at=) begitu pesannya sudah termuat.
   const jumpedRef = useRef<string | null>(null);
@@ -285,7 +303,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     if (!me) return;
     const release = acquireTopic(groupTopic(groupId), {
       new: () => {
-        loadMessages().then(() => markRead());
+        loadMessages({ incoming: true }).then(() => markRead());
       },
       read: () => loadMessages(),
       members: () => {
@@ -304,6 +322,12 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const firstScrollRef = useRef(true);
   useEffect(() => {
     if (messages.length === 0) return;
+    // Lagi scroll di atas & yang masuk pesan orang lain → jangan tarik ke bawah
+    // (jumlahnya tampil di badge tombol scroll). Pesan sendiri tetap ke bawah.
+    if (!firstScrollRef.current && !incoming.atBottomRef.current) {
+      const last = messages[messages.length - 1];
+      if (last && last.sender_id !== me) return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
     firstScrollRef.current = false;
   }, [messages.length]);
@@ -824,6 +848,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     setAtBottom(dist < 120);
+    incoming.setAtBottomFlag(dist < 120); // sampai bawah → badge pesan baru reset
   }
 
   function handleSelectAction(action: SelectAction) {
@@ -1164,15 +1189,17 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           onClick={() => {
             // Mode loncat (hasil pencarian) → balik ke pesan terbaru = muat ulang normal.
             if (jump) clearJump();
+            incoming.resetNew();
             scrollToBottom();
           }}
           className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] flex items-center justify-center text-[color:var(--brand-600)] hover:bg-slate-50 transition-transform hover:-translate-y-0.5 animate-fade-in"
           title="Ke pesan terbaru"
-          aria-label="Ke pesan terbaru"
+          aria-label={!atBottom && incoming.newCount > 0 ? `Ke pesan terbaru (${incoming.newCount} pesan baru)` : "Ke pesan terbaru"}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="6 9 12 15 18 9" />
           </svg>
+          <NewMsgBadge count={atBottom ? 0 : incoming.newCount} />
         </button>
       )}
 

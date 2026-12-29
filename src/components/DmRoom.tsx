@@ -34,6 +34,8 @@ import { canStillEdit } from "@/lib/editWindow";
 import { useIsTouch } from "@/lib/useIsTouch";
 import { useOverscrollStretch } from "@/lib/useOverscrollStretch";
 import { useClearChatNotification, useRefetchOnChatPush } from "@/lib/nativeNotif";
+import { findIncoming, useIncomingMessages } from "@/lib/useIncomingMessages";
+import NewMsgBadge from "@/components/NewMsgBadge";
 import { canCopyMsg } from "@/lib/chatTypes";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import type { Poll } from "@/lib/polls";
@@ -156,7 +158,7 @@ export default function DmRoom({ userId }: { userId: string }) {
   const otherTyping = typers.some((t) => t.id === userId);
 
   // Bisukan notifikasi chat ini (per-user, disimpan di chat_conversation_states).
-  const { muted, mute, unmute } = useConvMute("dm", userId, me);
+  const { muted, mutedUntil, mute, unmute } = useConvMute("dm", userId, me);
   const [showMute, setShowMute] = useState(false);
 
   // BATCH 2.3: tutup overlay (profil user, search, select mode, forward,
@@ -232,13 +234,27 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [hasNewer, setHasNewer] = useState(false);
   const [jumpReady, setJumpReady] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  // Pesan masuk saat chat terbuka → suara kecil + badge tombol scroll-ke-bawah.
+  // Cuma refetch karena sinyal "pesan baru" (load({ incoming: true })) setelah load awal.
+  const incoming = useIncomingMessages(mutedUntil); // dibisukan → tanpa suara, badge tetap
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const initialDoneRef = useRef(false);
+  useEffect(() => {
+    initialDoneRef.current = false;
+  }, [userId]);
+
+  const load = useCallback(async (opts?: { incoming?: boolean }) => {
     const url = jump
       ? `/api/dm?with=${userId}&since=${encodeURIComponent(jump.at)}`
       : `/api/dm?with=${userId}`;
     const r = await fetch(url);
     const d = await r.json();
     if (d.success) {
+      if (opts?.incoming && initialDoneRef.current) {
+        incoming.announce(findIncoming(messagesRef.current, d.messages as BubbleMsg[], me));
+      }
+      initialDoneRef.current = true;
       setMessages(d.messages);
       setHasMore(!!d.has_more);
       setHasNewer(!!d.has_newer);
@@ -254,12 +270,12 @@ export default function DmRoom({ userId }: { userId: string }) {
         broadcastTopic(userTopic(me), "inbox", { by: me });
       }
     }
-  }, [userId, me, jump]);
+  }, [userId, me, jump, incoming.announce]);
 
   // Notif APK: chat ini dibuka → notifnya hilang; push untuk chat ini saat app
   // di depan → refetch (balasan dari notif HP lain tetap langsung kelihatan).
   useClearChatNotification("dm", userId);
-  useRefetchOnChatPush(`/dm/${userId}`, () => { void load(); });
+  useRefetchOnChatPush(`/dm/${userId}`, () => { void load({ incoming: true }); });
 
   // Loncat ke pesan hasil pencarian global (?msg=&at=) begitu pesannya sudah termuat.
   const jumpedRef = useRef<string | null>(null);
@@ -376,7 +392,7 @@ export default function DmRoom({ userId }: { userId: string }) {
   useEffect(() => {
     if (!me) return;
     const release = acquireTopic(dmTopic(me, userId), {
-      new: () => load(),
+      new: () => load({ incoming: true }),
       read: () => load(),
       edited: () => load(),
       deleted: () => load(),
@@ -400,6 +416,12 @@ export default function DmRoom({ userId }: { userId: string }) {
       prependRef.current = null;
       scroller.scrollTop = scroller.scrollHeight - h + t;
       return;
+    }
+    // Lagi scroll di atas & yang masuk pesan orang lain → jangan tarik ke bawah
+    // (jumlahnya tampil di badge tombol scroll). Pesan sendiri tetap ke bawah.
+    if (!firstScrollRef.current && !incoming.atBottomRef.current) {
+      const last = messages[messages.length - 1];
+      if (last && last.sender_id !== me) return;
     }
     // Pesan baru / pertama buka → ke bawah.
     bottomRef.current?.scrollIntoView({ behavior: firstScrollRef.current ? "auto" : "smooth" });
@@ -846,6 +868,7 @@ export default function DmRoom({ userId }: { userId: string }) {
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     setAtBottom(dist < 120);
+    incoming.setAtBottomFlag(dist < 120); // sampai bawah → badge pesan baru reset
     if (el.scrollTop < 80) loadOlder();
   }
 
@@ -1195,15 +1218,17 @@ export default function DmRoom({ userId }: { userId: string }) {
           onClick={() => {
             // Mode loncat (hasil pencarian) → balik ke pesan terbaru = muat ulang normal.
             if (jump) clearJump();
+            incoming.resetNew();
             scrollToBottom();
           }}
           className="absolute right-4 bottom-20 z-10 w-11 h-11 rounded-full bg-white shadow-[var(--sh-md)] ring-1 ring-[color:var(--border-default)] flex items-center justify-center text-[color:var(--brand-600)] hover:bg-slate-50 transition-transform hover:-translate-y-0.5 animate-fade-in"
           title="Ke pesan terbaru"
-          aria-label="Ke pesan terbaru"
+          aria-label={!atBottom && incoming.newCount > 0 ? `Ke pesan terbaru (${incoming.newCount} pesan baru)` : "Ke pesan terbaru"}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="6 9 12 15 18 9" />
           </svg>
+          <NewMsgBadge count={atBottom ? 0 : incoming.newCount} />
         </button>
       )}
 

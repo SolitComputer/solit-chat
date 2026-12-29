@@ -78,3 +78,43 @@ export function playNotifSound(
       break;
   }
 }
+
+// ===== Suara dalam chat (chat sedang dibuka) =====
+// Penanda pendek & pelan saat pesan orang lain masuk di chat yang sedang dibuka.
+// Toggle per perangkat (localStorage), default aktif.
+const LS_IN_CHAT = "solit:in-chat-sound";
+
+export function getInChatSound(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.localStorage.getItem(LS_IN_CHAT) !== "0";
+}
+
+export function setInChatSound(on: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LS_IN_CHAT, on ? "1" : "0");
+  } catch {
+    /* noop */
+  }
+}
+
+// Versi Web Audio (browser/desktop). APK pakai file res/raw/notif_chatin_*.wav
+// dengan bunyi yang sama (lihat NotifTone.java).
+export function playInChatWeb(ctx: AudioContext): void {
+  const now = ctx.currentTime;
+  const beep = (freq: number, start: number, dur: number, peak: number) => {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.connect(g);
+    g.connect(ctx.destination);
+    o.type = "sine";
+    o.frequency.setValueAtTime(freq, now + start);
+    g.gain.setValueAtTime(0.0001, now + start);
+    g.gain.exponentialRampToValueAtTime(peak, now + start + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+    o.start(now + start);
+    o.stop(now + start + dur + 0.02);
+  };
+  beep(740, 0, 0.07, 0.12);
+  beep(988, 0.06, 0.09, 0.1);
+}
