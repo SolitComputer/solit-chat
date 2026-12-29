@@ -7,6 +7,9 @@ type Props = {
   src: string; // object URL dari file yang dipilih
   onCancel: () => void;
   onCropped: (blob: Blob) => void;
+  // Rasio dikunci (mis. 1 = persegi untuk foto profil) → tombol rasio disembunyikan.
+  fixedAspect?: number;
+  title?: string;
 };
 
 const ASPECTS: { label: string; value: number | undefined }[] = [
@@ -16,10 +19,10 @@ const ASPECTS: { label: string; value: number | undefined }[] = [
   { label: "16:9", value: 16 / 9 },
 ];
 
-export default function ImageCropModal({ src, onCancel, onCropped }: Props) {
+export default function ImageCropModal({ src, onCancel, onCropped, fixedAspect, title = "Potong Foto" }: Props) {
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
-  const [aspect, setAspect] = useState<number | undefined>(undefined);
+  const [aspect, setAspect] = useState<number | undefined>(fixedAspect);
   const [areaPixels, setAreaPixels] = useState<Area | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -56,7 +59,7 @@ export default function ImageCropModal({ src, onCancel, onCropped }: Props) {
             <line x1="6" y1="6" x2="18" y2="18" />
           </svg>
         </button>
-        <div className="text-sm font-medium">Potong Foto</div>
+        <div className="text-sm font-medium">{title}</div>
         <button
           type="button"
           onClick={confirm}
@@ -95,6 +98,7 @@ export default function ImageCropModal({ src, onCancel, onCropped }: Props) {
             className="flex-1 accent-[#06b6d4]"
           />
         </div>
+        {fixedAspect === undefined && (
         <div className="flex items-center gap-2 justify-center">
           {ASPECTS.map((a) => (
             <button
@@ -109,6 +113,7 @@ export default function ImageCropModal({ src, onCancel, onCropped }: Props) {
             </button>
           ))}
         </div>
+        )}
       </div>
     </div>
   );

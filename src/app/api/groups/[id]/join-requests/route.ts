@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { canManageGroup } from "@/lib/community";
+import { recordMemberEvents } from "@/lib/groupEvents";
 
 export const runtime = "nodejs";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -79,6 +80,8 @@ export const POST = withAuth(async (req, ctx, user) => {
       if (insErr) {
         return NextResponse.json({ success: false, message: insErr.message }, { status: 500 });
       }
+      // Pesan sistem "X menambahkan Y" (yang meng-ACC = aktor).
+      await recordMemberEvents(id, user, "member_added", [(jr as any).user_id]);
     }
   }
 

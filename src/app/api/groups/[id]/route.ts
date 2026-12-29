@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CHAT_BUCKET } from "@/lib/storage";
 import { isAdmin } from "@/lib/isAdmin";
+import { deleteGroupEvents, recordGroupEvent, recordMemberEvents } from "@/lib/groupEvents";
 
 export const runtime = "nodejs";
 
@@ -103,7 +104,7 @@ export const PATCH = withAuth(async (req, ctx, user) => {
   const me = await getMembership(id, user.id);
   const { data: g } = await supabaseAdmin
     .from("chat_groups")
-    .select("id, created_by")
+    .select("id, created_by, name")
     .eq("id", id)
     .maybeSingle();
   if (!g) {
@@ -123,13 +124,23 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       return NextResponse.json({ success: false, message: "Nama maks 60 karakter" }, { status: 400 });
     const { error } = await supabaseAdmin.from("chat_groups").update({ name }).eq("id", id);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    // Pesan sistem "X mengubah nama grup menjadi ..." — cuma kalau namanya beda.
+    if (name !== (g as any).name) await recordGroupEvent(id, user, "name_changed", name);
   } else if (action === "add_members") {
     const ids: string[] = Array.isArray(body.member_ids)
       ? body.member_ids.filter((x: any) => typeof x === "string" && UUID.test(x))
       : [];
     if (ids.length === 0)
       return NextResponse.json({ success: false, message: "Pilih minimal 1 anggota" }, { status: 400 });
-    const rows = Array.from(new Set(ids)).map((uid) => ({
+    const uniqIds = Array.from(new Set(ids));
+    // Yang sudah jadi anggota nggak ikut dicatat di pesan sistem.
+    const { data: existing } = await supabaseAdmin
+      .from("chat_group_members")
+      .select("user_id")
+      .eq("group_id", id)
+      .in("user_id", uniqIds);
+    const existingSet = new Set(((existing ?? []) as any[]).map((r) => r.user_id));
+    const rows = uniqIds.map((uid) => ({
       group_id: id,
       user_id: uid,
       role: "member",
@@ -139,6 +150,8 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       .from("chat_group_members")
       .upsert(rows, { onConflict: "group_id,user_id", ignoreDuplicates: true });
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    // Pesan sistem "X menambahkan A, B" (aktor dari JWT, nama target dari tabel users).
+    await recordMemberEvents(id, user, "member_added", uniqIds.filter((uid) => !existingSet.has(uid)));
   } else if (action === "remove_member") {
     // STRICT: hanya REAL group owner yang boleh keluarkan anggota.
     // Admin aplikasi (role ADMIN) tidak boleh kick member kalau bukan owner grup,
@@ -154,12 +167,15 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       return NextResponse.json({ success: false, message: "user_id tidak valid" }, { status: 400 });
     if (uid === g.created_by)
       return NextResponse.json({ success: false, message: "Pembuat grup tidak bisa dikeluarkan" }, { status: 400 });
+    const wasMember = await getMembership(id, uid);
     const { error } = await supabaseAdmin
       .from("chat_group_members")
       .delete()
       .eq("group_id", id)
       .eq("user_id", uid);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    // Pesan sistem "X mengeluarkan Y".
+    if (wasMember) await recordMemberEvents(id, user, "member_removed", [uid]);
   } else if (action === "set_role") {
     // STRICT: hanya REAL group owner yang boleh jadiin/lepas owner anggota.
     // Admin aplikasi yang bukan owner grup → ditolak, biar nggak bisa bypass UI
@@ -198,6 +214,8 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       .update({ avatar_url: url })
       .eq("id", id);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    // Pesan sistem "X mengubah/menghapus foto grup ini" (aktor dari JWT, bukan body).
+    await recordGroupEvent(id, user, url ? "avatar_changed" : "avatar_removed");
   } else {
     return NextResponse.json({ success: false, message: "Action tidak dikenal" }, { status: 400 });
   }
@@ -240,6 +258,7 @@ export const DELETE = withAuth(async (_req, ctx, user) => {
     await supabaseAdmin.from("chat_group_members").delete().eq("group_id", id);
     const { error } = await supabaseAdmin.from("chat_groups").delete().eq("id", id);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    await deleteGroupEvents(id);
     return NextResponse.json({ success: true, dissolved: true, member_ids: memberIdsBefore });
   }
 
@@ -249,5 +268,7 @@ export const DELETE = withAuth(async (_req, ctx, user) => {
     .eq("group_id", id)
     .eq("user_id", user.id);
   if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  // Pesan sistem "Y keluar".
+  await recordGroupEvent(id, user, "member_left");
   return NextResponse.json({ success: true, left: true, member_ids: memberIdsBefore });
 });

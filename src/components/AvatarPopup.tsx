@@ -4,8 +4,11 @@
 //   - foto diperbesar (lingkaran),
 //   - 2 ikon aksi di bawah: "Chat" (buka DM) & "Info" (buka profil penuh).
 // Klik di luar / Esc / back Android → tutup.
-import { useEffect } from "react";
+// kind="group": foto profil GRUP (avatar_url grup) — "Chat" buka grup,
+// "Info" buka Info Grup.
+import { useEffect, useState } from "react";
 import Avatar from "@/components/Avatar";
+import PhotoViewer from "@/components/PhotoViewer";
 
 type Props = {
   user: {
@@ -17,9 +20,13 @@ type Props = {
   onClose: () => void;
   onChat: () => void;
   onInfo: () => void;
+  kind?: "user" | "group";
 };
 
-export default function AvatarPopup({ user, onClose, onChat, onInfo }: Props) {
+export default function AvatarPopup({ user, onClose, onChat, onInfo, kind = "user" }: Props) {
+  const isGroup = kind === "group";
+  // Tap foto → layar penuh (ala WA). Tutup layar penuh = tutup popup juga.
+  const [showFull, setShowFull] = useState(false);
   // Esc tutup; Android back tutup.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -60,19 +67,28 @@ export default function AvatarPopup({ user, onClose, onChat, onInfo }: Props) {
         {/* Foto diperbesar */}
         <div className="bg-slate-50 flex items-center justify-center p-4">
           {user.profile_photo_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={user.profile_photo_url}
-              alt={user.name}
-              className="w-56 h-56 rounded-full object-cover bg-slate-200"
-              referrerPolicy="no-referrer"
-            />
+            <button
+              type="button"
+              onClick={() => setShowFull(true)}
+              className={`${isGroup ? "rounded-2xl" : "rounded-full"} active:scale-[0.98] transition`}
+              aria-label="Lihat foto layar penuh"
+              title="Lihat foto layar penuh"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={user.profile_photo_url}
+                alt={user.name}
+                className={`w-56 h-56 object-cover bg-slate-200 ${isGroup ? "rounded-2xl" : "rounded-full"}`}
+                referrerPolicy="no-referrer"
+              />
+            </button>
           ) : (
             <Avatar
-              id={user.id}
+              id={isGroup ? `group:${user.id}` : user.id}
               name={user.name}
               photoUrl={null}
               size={224}
+              shape={isGroup ? "square" : "circle"}
             />
           )}
         </div>
@@ -109,6 +125,17 @@ export default function AvatarPopup({ user, onClose, onChat, onInfo }: Props) {
           </button>
         </div>
       </div>
+      {showFull && user.profile_photo_url && (
+        <PhotoViewer
+          src={user.profile_photo_url}
+          title={user.name}
+          subtitle={user.role ?? null}
+          onClose={() => {
+            setShowFull(false);
+            onClose();
+          }}
+        />
+      )}
     </div>
   );
 }

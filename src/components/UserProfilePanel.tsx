@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
+import PhotoViewer from "@/components/PhotoViewer";
 
 type MediaItem = {
   id: string;
@@ -25,6 +26,8 @@ export default function UserProfilePanel({ userId, name, role, photoUrl, onClose
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [groups, setGroups] = useState<CommonGroup[]>([]);
   const [bigItem, setBigItem] = useState<MediaItem | null>(null);
+  // Foto profil layar penuh (tap foto besar, ala WA).
+  const [viewPhoto, setViewPhoto] = useState(false);
 
   useEffect(() => {
     fetch(`/api/dm/media?with=${userId}`)
@@ -69,9 +72,18 @@ export default function UserProfilePanel({ userId, name, role, photoUrl, onClose
         <div className="flex-1 overflow-y-auto bg-slate-50">
           {/* Identitas ala WA: foto besar bulat + nama + role, lalu row tombol Chat | Voice | Video */}
           <div className="bg-white flex flex-col items-center px-4 pt-8 pb-5 border-b border-slate-100">
-            <div className="rounded-full ring-1 ring-black/5 overflow-hidden shadow-[var(--sh-sm)]">
+            <button
+              type="button"
+              onClick={() => {
+                if (photoUrl) setViewPhoto(true);
+              }}
+              disabled={!photoUrl}
+              className="block rounded-full ring-1 ring-black/5 overflow-hidden shadow-[var(--sh-sm)] disabled:cursor-default enabled:active:scale-[0.98] transition"
+              aria-label={photoUrl ? "Lihat foto profil" : name}
+              title={photoUrl ? "Lihat foto profil" : undefined}
+            >
               <Avatar id={userId} name={name} photoUrl={photoUrl} size={160} />
-            </div>
+            </button>
             <div className="mt-4 text-[22px] font-semibold text-center text-slate-900 leading-tight">
               {name}
             </div>
@@ -228,6 +240,9 @@ export default function UserProfilePanel({ userId, name, role, photoUrl, onClose
             />
           )}
         </div>
+      )}
+      {viewPhoto && photoUrl && (
+        <PhotoViewer src={photoUrl} title={name} subtitle={role ?? null} onClose={() => setViewPhoto(false)} />
       )}
     </div>
   );

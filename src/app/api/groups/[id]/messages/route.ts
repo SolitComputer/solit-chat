@@ -11,6 +11,7 @@ import { sendPushToUsers, type PushChat } from "@/lib/push";
 import { previewFrom } from "@/lib/msgPreview";
 import { extractMentions } from "@/lib/mentions";
 import { attachReactions } from "@/lib/reactions";
+import { listGroupEvents } from "@/lib/groupEvents";
 
 export const runtime = "nodejs";
 
@@ -168,6 +169,20 @@ export const GET = withAuth(async (req, ctx, user) => {
   const mids = await memberIds(id);
   const member_count = mids.length;
 
+  // Pesan sistem grup (ganti foto, dll) dalam rentang pesan yang dikirim.
+  // Batas bawah: pesan tertua di batch kalau masih ada yang lebih lama.
+  // (Pesan di batch sudah pasti > clearedAt, jadi "oldest" otomatis sesudah clearedAt.)
+  const oldest: string | null = allMsgs[0]?.created_at ?? null;
+  const newest: string | null = allMsgs[allMsgs.length - 1]?.created_at ?? null;
+  const evRaw = await listGroupEvents(id, {
+    after: !since && hasMore && oldest ? oldest : clearedAt,
+    before,
+    until: since && hasNewer ? newest : null,
+  });
+  // Mode "since": cuma event mulai titik loncat.
+  const sinceMs = since ? Date.parse(since) : null;
+  const events = sinceMs === null ? evRaw : evRaw.filter((e) => Date.parse(e.created_at) >= sinceMs);
+
   const withSigned = await attachSignedUrls((msgs ?? []) as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);
   const withPhotos = await attachSenderPhotos(withPolls as any[]);
@@ -191,6 +206,7 @@ export const GET = withAuth(async (req, ctx, user) => {
     has_newer: hasNewer,
     member_count,
     member_ids: mids,
+    events,
   });
 });
 

@@ -864,14 +864,30 @@ export default function Sidebar() {
                 onlineDot={isOnline(c.id)}
               />
             </button>
+          ) : c.type === "group" ? (
+            // Tap avatar GRUP → popup foto profil grup (sama seperti DM).
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (selectMode) return;
+                setAvatarPopupConv(c);
+              }}
+              className="shrink-0 rounded-lg"
+              aria-label="Lihat foto grup"
+              title="Lihat foto grup"
+            >
+              <Avatar
+                id={`group:${c.id}`}
+                name={c.name}
+                photoUrl={c.avatar_url ?? null}
+                size={52}
+                shape="square"
+              />
+            </button>
           ) : (
-            <Avatar
-              id={c.type === "dm" ? c.id : `group:${c.id}`}
-              name={c.name}
-              photoUrl={c.type === "dm" ? c.profile_photo_url ?? null : c.avatar_url ?? null}
-              size={52}
-              shape={c.type === "group" ? "square" : "circle"}
-            />
+            <Avatar id={c.id} name={c.name} photoUrl={c.profile_photo_url ?? null} size={52} />
           )}
           {!isAi && selected.has(`${c.type}:${c.id}`) && (
             <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-[color:var(--brand-600)] text-white flex items-center justify-center ring-2 ring-white z-10">
@@ -1964,7 +1980,30 @@ export default function Sidebar() {
       )}
 
       {/* BATCH 3 #2: popup foto profil dari row daftar chat. */}
-      {avatarPopupConv && (
+      {avatarPopupConv && avatarPopupConv.type === "group" && (
+        <AvatarPopup
+          kind="group"
+          user={{
+            id: avatarPopupConv.id,
+            name: avatarPopupConv.name,
+            role: "Grup",
+            profile_photo_url: avatarPopupConv.avatar_url ?? null,
+          }}
+          onClose={() => setAvatarPopupConv(null)}
+          onChat={() => {
+            const gid = avatarPopupConv.id;
+            setAvatarPopupConv(null);
+            router.push(`/group/${gid}`);
+          }}
+          onInfo={() => {
+            const gid = avatarPopupConv.id;
+            setAvatarPopupConv(null);
+            // Buka grup + Info Grup via query param — GroupRoom bisa deteksi.
+            router.push(`/group/${gid}?openInfo=1`);
+          }}
+        />
+      )}
+      {avatarPopupConv && avatarPopupConv.type !== "group" && (
         <AvatarPopup
           user={{
             id: avatarPopupConv.id,

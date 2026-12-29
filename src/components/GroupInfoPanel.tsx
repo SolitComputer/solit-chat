@@ -1,6 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Avatar from "@/components/Avatar";
+import ImageCropModal from "@/components/ImageCropModal";
+import PhotoViewer from "@/components/PhotoViewer";
+import { useBackCapture } from "@/lib/useBackCapture";
 import { useIsTouch } from "@/lib/useIsTouch";
 
 export type GroupDetail = {
@@ -66,6 +70,18 @@ export default function GroupInfoPanel({
   const [memberSheet, setMemberSheet] = useState<GroupMember | null>(null);
   const [showAllMembers, setShowAllMembers] = useState(false);
   const groupPhotoRef = useRef<HTMLInputElement>(null);
+  // Foto grup layar penuh + crop persegi sebelum upload (ala WA).
+  const [viewPhoto, setViewPhoto] = useState(false);
+  const [cropSrc, setCropSrc] = useState<string | null>(null);
+  function closeCrop() {
+    setCropSrc((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }
+  // Back Android / Esc saat crop terbuka → cuma batalin crop (panel tetap).
+  useBackCapture(cropSrc !== null, closeCrop);
+  useEffect(() => () => { if (cropSrc) URL.revokeObjectURL(cropSrc); }, [cropSrc]);
 
   useEffect(() => {
     if (mode === "add") {
@@ -251,7 +267,16 @@ export default function GroupInfoPanel({
         {/* Identitas grup ala WA: foto bulat besar + nama + "Group · N members" + 4 tombol aksi */}
         <div className="bg-white flex flex-col items-center px-4 pt-8 pb-5 border-b border-slate-100">
           <div className="relative">
-            <div className="rounded-full ring-1 ring-black/5 overflow-hidden shadow-[var(--sh-sm)]">
+            <button
+              type="button"
+              onClick={() => {
+                if (group.avatar_url) setViewPhoto(true);
+              }}
+              disabled={!group.avatar_url}
+              className="block rounded-full ring-1 ring-black/5 overflow-hidden shadow-[var(--sh-sm)] disabled:cursor-default enabled:active:scale-[0.98] transition"
+              aria-label={group.avatar_url ? "Lihat foto grup" : group.name}
+              title={group.avatar_url ? "Lihat foto grup" : undefined}
+            >
               <Avatar
                 id={`group:${group.id}`}
                 name={group.name}
@@ -259,7 +284,7 @@ export default function GroupInfoPanel({
                 size={160}
                 shape="circle"
               />
-            </div>
+            </button>
             {canMgm && (
               <>
                 <button
@@ -282,8 +307,14 @@ export default function GroupInfoPanel({
                   hidden
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) uploadGroupPhoto(f);
                     e.target.value = "";
+                    if (!f) return;
+                    // GIF tidak di-crop (animasi bakal hilang) → langsung upload.
+                    if (f.type.startsWith("image/") && f.type !== "image/gif") {
+                      setCropSrc(URL.createObjectURL(f));
+                    } else {
+                      uploadGroupPhoto(f);
+                    }
                   }}
                 />
               </>
@@ -676,6 +707,31 @@ export default function GroupInfoPanel({
           </div>
         </div>
       )}
+      {viewPhoto && group.avatar_url && (
+        <PhotoViewer
+          src={group.avatar_url}
+          title={group.name}
+          subtitle={`Grup · ${members.length} anggota`}
+          onClose={() => setViewPhoto(false)}
+        />
+      )}
+      {cropSrc &&
+        createPortal(
+          // Event dari portal tetap bubble ke parent React → stop biar panel nggak ketutup.
+          <div onClick={(e) => e.stopPropagation()}>
+            <ImageCropModal
+              src={cropSrc}
+              fixedAspect={1}
+              title="Potong Foto Grup"
+              onCancel={closeCrop}
+              onCropped={(blob) => {
+                closeCrop();
+                uploadGroupPhoto(new File([blob], "foto-grup.jpg", { type: "image/jpeg" }));
+              }}
+            />
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

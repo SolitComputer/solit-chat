@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Avatar from "@/components/Avatar";
 import Composer, { ComposerHandle, OutgoingAttachment, OutgoingAlbumItem } from "@/components/Composer";
 import MessageBubble from "@/components/MessageBubble";
@@ -14,6 +14,7 @@ import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfoPanel";
 import UserProfilePanel from "@/components/UserProfilePanel";
+import AvatarPopup from "@/components/AvatarPopup";
 import MessageInfoPanel from "@/components/MessageInfoPanel";
 import ChatThemePicker from "@/components/ChatThemePicker";
 import { getThemeId, getPreset, presetToStyle } from "@/lib/chatTheme";
@@ -62,6 +63,19 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [showInfo, setShowInfo] = useState(false);
   const [infoInitialMode, setInfoInitialMode] = useState<"view" | "add">("view");
   const [notMember, setNotMember] = useState(false);
+  // Pesan sistem grup ("X mengubah foto grup ini") — dari API messages (field events).
+  const [groupEvents, setGroupEvents] = useState<GroupEventItem[]>([]);
+  // Popup foto profil grup (tap avatar di header).
+  const [showAvatarPopup, setShowAvatarPopup] = useState(false);
+
+  // Dari Sidebar popup foto grup → /group/<id>?openInfo=1 → buka Info Grup.
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    if (searchParams?.get("openInfo") === "1" && group) {
+      setInfoInitialMode("view");
+      setShowInfo(true);
+    }
+  }, [searchParams, group]);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
@@ -121,7 +135,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     // DESKTOP: Escape = tutup chat kalo nggak ada overlay / search aktif
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
-      if (emojiPicker || showThemePicker || forwardPayload || infoMsg || ctxMenu || showInfo || searchOpen || selectMode || replyTo || editing) return;
+      if (emojiPicker || showThemePicker || forwardPayload || infoMsg || ctxMenu || showInfo || searchOpen || selectMode || replyTo || editing || showAvatarPopup) return;
       router.push("/");
     }
     window.addEventListener("app:back", onBack);
@@ -130,7 +144,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       window.removeEventListener("app:back", onBack);
       window.removeEventListener("keydown", onKey);
     };
-  }, [emojiPicker, forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker, router]);
+  }, [emojiPicker, forwardPayload, infoMsg, ctxMenu, showInfo, searchOpen, selectMode, replyTo, editing, showThemePicker, showAvatarPopup, router]);
 
   // Drag & drop file dari File Explorer (poin 8) — desktop/web only.
   function onDropFiles(e: React.DragEvent) {
@@ -218,6 +232,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       }
       initialDoneRef.current = true;
       setMessages(d.messages);
+      setGroupEvents(Array.isArray(d.events) ? d.events : []);
       setMemberCount(d.member_count ?? 0);
       setHasNewer(!!d.has_newer);
       if (jump) setJumpReady(jump.id);
@@ -840,6 +855,27 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
     return out;
   }, [messages]);
 
+  // Pesan sistem ditaruh tepat SEBELUM pesan pertama yang lebih baru darinya;
+  // yang lebih baru dari semua pesan → di paling bawah (tailEvents).
+  const { eventsBefore, tailEvents } = useMemo(() => {
+    const before = new Map<string, GroupEventItem[]>();
+    const tail: GroupEventItem[] = [];
+    for (const ev of mergeMemberEvents(groupEvents)) {
+      const t = Date.parse(ev.created_at);
+      const anchor = messages.find((m) => Date.parse(m.created_at) > t);
+      if (anchor) before.set(anchor.id, [...(before.get(anchor.id) ?? []), ev]);
+      else tail.push(ev);
+    }
+    return { eventsBefore: before, tailEvents: tail };
+  }, [groupEvents, messages]);
+
+  // Event baru di paling bawah (mis. foto grup diganti) → ikut scroll kalau lagi di bawah.
+  useEffect(() => {
+    if (tailEvents.length === 0 || !incoming.atBottomRef.current) return;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tailEvents.length]);
+
   function scrollToBottom() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }
@@ -994,6 +1030,18 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
               <polyline points="15 18 9 12 15 6" />
             </svg>
           </Link>
+          {/* Avatar grup tap → POPUP foto grup. Nama/info area tap → Info Grup. */}
+          <button
+            type="button"
+            onClick={() => {
+              if (group) setShowAvatarPopup(true);
+            }}
+            className="shrink-0 rounded-lg hover:opacity-90 active:scale-95 transition"
+            aria-label="Lihat foto grup"
+            title="Lihat foto grup"
+          >
+            <Avatar id={`group:${groupId}`} name={group?.name ?? "G"} photoUrl={group?.avatar_url ?? null} size={40} shape="square" />
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1002,7 +1050,6 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
             }}
             className="flex items-center gap-3 flex-1 min-w-0 text-left hover:bg-slate-50 rounded-lg px-1 -mx-1 transition-colors"
           >
-            <Avatar id={`group:${groupId}`} name={group?.name ?? "G"} photoUrl={group?.avatar_url ?? null} size={40} shape="square" />
             <div className="flex-1 min-w-0">
               <div className="text-[15px] font-semibold text-slate-900 truncate">
                 {group?.name ?? "..."}
@@ -1137,9 +1184,13 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
               const prev = i > 0 ? g.items[i - 1] : null;
               const samePrevSender = !!(prev && prev.sender_id === m.sender_id);
               const replyToMsg = m.reply_to_id ? messageMap.get(m.reply_to_id) ?? null : null;
+              const evs = eventsBefore.get(m.id);
               return (
+                <Fragment key={m.id}>
+                {evs?.map((ev) => (
+                  <GroupEventRow key={ev.id} ev={ev} me={me} />
+                ))}
                 <MessageBubble
-                  key={m.id}
                   msg={m}
                   mine={m.sender_id === me}
                   conv="group"
@@ -1175,9 +1226,13 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
                   onSendReply={(text) => sendReplyTo(m, text)}
                   onPollUpdate={(p) => onPollUpdate(p, m.id)}
                 />
+                </Fragment>
               );
             })}
           </section>
+        ))}
+        {tailEvents.map((ev) => (
+          <GroupEventRow key={ev.id} ev={ev} me={me} />
         ))}
         <div ref={bottomRef} />
         </div>
@@ -1319,6 +1374,24 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
         />
       )}
 
+      {showAvatarPopup && group && (
+        <AvatarPopup
+          kind="group"
+          user={{
+            id: groupId,
+            name: group.name,
+            role: memberCount > 0 ? `Grup · ${memberCount} anggota` : "Grup",
+            profile_photo_url: group.avatar_url ?? null,
+          }}
+          onClose={() => setShowAvatarPopup(false)}
+          // Tap "Chat" di popup = sudah di grup ini → tutup aja.
+          onChat={() => { /* already in this group */ }}
+          onInfo={() => {
+            setInfoInitialMode("view");
+            setShowInfo(true);
+          }}
+        />
+      )}
       {showInfo && group && (
         <GroupInfoPanel
           group={group}
@@ -1358,6 +1431,88 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
       {showThemePicker && (
         <ChatThemePicker scope={themeScope} onClose={() => setShowThemePicker(false)} />
       )}
+    </div>
+  );
+}
+
+// ---- Pesan sistem grup (chat_group_events) ----
+type GroupEventItem = {
+  id: string;
+  actor_id: string | null;
+  actor_name: string;
+  event_type: string;
+  detail?: string | null;
+  target_id?: string | null;
+  created_at: string;
+  // Hasil gabung event anggota yang dicatat bareng (mis. tambah 3 orang sekaligus).
+  targets?: Array<{ id: string | null; name: string }>;
+};
+
+// Tambah/keluarkan beberapa anggota sekaligus = beberapa baris dengan aktor, tipe,
+// dan created_at yang sama → digabung jadi 1 baris pesan sistem.
+function mergeMemberEvents(list: GroupEventItem[]): GroupEventItem[] {
+  const out: GroupEventItem[] = [];
+  for (const ev of list) {
+    const isMember = ev.event_type === "member_added" || ev.event_type === "member_removed";
+    const target = { id: ev.target_id ?? null, name: ev.detail || "Anggota" };
+    const last = out[out.length - 1];
+    if (
+      isMember &&
+      last &&
+      last.event_type === ev.event_type &&
+      last.actor_id === ev.actor_id &&
+      last.created_at === ev.created_at
+    ) {
+      last.targets = [...(last.targets ?? []), target];
+      continue;
+    }
+    out.push(isMember ? { ...ev, targets: [target] } : ev);
+  }
+  return out;
+}
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")}, dan ${names[names.length - 1]}`;
+}
+
+function groupEventText(ev: GroupEventItem, me: string | null): string | null {
+  const actor = me && ev.actor_id === me ? "Kamu" : ev.actor_name || "Seseorang";
+  if (ev.event_type === "avatar_changed") return `${actor} mengubah foto grup ini`;
+  if (ev.event_type === "avatar_removed") return `${actor} menghapus foto grup ini`;
+  if (ev.event_type === "member_added" || ev.event_type === "member_removed") {
+    const raw = ev.targets ?? [{ id: ev.target_id ?? null, name: ev.detail || "Anggota" }];
+    // "Kamu" ditaruh paling depan (gaya WA: "X menambahkan Kamu, A, dan B").
+    const names = [
+      ...raw.filter((t) => me && t.id === me).map(() => "Kamu"),
+      ...raw.filter((t) => !(me && t.id === me)).map((t) => t.name),
+    ];
+    const verb = ev.event_type === "member_added" ? "menambahkan" : "mengeluarkan";
+    return `${actor} ${verb} ${joinNames(names)}`;
+  }
+  if (ev.event_type === "member_left") return `${actor} keluar`;
+  if (ev.event_type === "name_changed") {
+    return ev.detail ? `${actor} mengubah nama grup menjadi "${ev.detail}"` : `${actor} mengubah nama grup`;
+  }
+  return null;
+}
+
+function GroupEventRow({ ev, me }: { ev: GroupEventItem; me: string | null }) {
+  const text = groupEventText(ev, me);
+  if (!text) return null;
+  const time = new Date(ev.created_at).toLocaleString("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Jakarta",
+  });
+  return (
+    <div className="flex justify-center py-1.5" role="note">
+      <div
+        className="max-w-[85%] text-center bg-white text-[12px] text-slate-600 px-3 py-1 rounded-lg shadow-[var(--sh-xs)] ring-1 ring-[color:var(--border-default)]"
+        title={time}
+      >
+        {text}
+      </div>
     </div>
   );
 }
