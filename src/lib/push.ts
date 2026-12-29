@@ -12,6 +12,7 @@ export type PushChat = {
   avatarPath?: string | null; // storage path ATAU URL penuh; di-sign di sini kalau perlu
   senderName: string; // nama pengirim pesan ini (grup: "Nama: pesan")
   preview: string; // label sama dengan preview daftar chat
+  mention?: boolean; // grup: penerima di-@mention / @semua → judul "· Kamu disebut"
 };
 
 type PushPayload = {
@@ -163,6 +164,7 @@ export async function sendPushToUsers(userIds: string[], payload: PushPayload) {
           avatar_url: await resolveAvatar(chat.avatarPath),
           preview: (chat.preview || payload.body).slice(0, 500),
           url,
+          ...(chat.mention ? { mention: "1" } : {}),
           ts: String(Date.now()),
         },
         android: { priority: "high" },

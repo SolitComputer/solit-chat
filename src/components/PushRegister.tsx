@@ -1,7 +1,14 @@
 "use client";
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { nativeNotifStyle } from "@/lib/nativeNotif";
+import {
+  getNativeTone,
+  nativeNotifStyle,
+  nativeToneAvailable,
+  playNativeTone,
+  setNativeTone,
+} from "@/lib/nativeNotif";
+import { getNotifSound } from "@/lib/notifSound";
 
 // Register FCM token ke server via /api/device-token + handle KLIK notif (deep-link ke chat).
 // Akses plugin lewat window.Capacitor.Plugins.PushNotifications — JANGAN
@@ -64,6 +71,13 @@ export default function PushRegister() {
 
         await Push.register();
 
+        // APK baru pertama kali: salin pilihan nada lama (localStorage WebView) ke APK
+        // supaya nada yang dulu dipilih langsung berlaku di notifikasi.
+        if (nativeToneAvailable()) {
+          const cur = await getNativeTone();
+          if (cur && !cur.saved) await setNativeTone(getNotifSound(), 100);
+        }
+
         const reg = await Push.addListener("registration", async (t: { value: string }) => {
           try {
             // APK baru → server kirim push chat data-only (notif gaya WA dirakit APK).
@@ -89,16 +103,33 @@ export default function PushRegister() {
           }
         );
 
+        // App TERBUKA + pesan chat masuk (APK baru, push data-only) untuk chat yang
+        // TIDAK sedang dibuka → bunyikan nada pilihan lewat suara notifikasi HP
+        // (mode getar/senyap/Jangan Ganggu dicek di APK). Chat yang dibisukan
+        // memang tidak dikirimi push oleh server.
+        const recv = await Push.addListener("pushNotificationReceived", (n: any) => {
+          const data = n?.data;
+          if (data?.sc_kind !== "chat" || !nativeToneAvailable()) return;
+          if (document.visibilityState !== "visible") return;
+          if (typeof data.url === "string" && window.location.pathname === data.url) return;
+          // Push lama yang diputar ulang plugin saat app baru dibuka → jangan bunyi telat.
+          const ts = Number(data.ts);
+          if (Number.isFinite(ts) && Date.now() - ts > 15000) return;
+          void playNativeTone();
+        });
+
         if (cancelled) {
           reg?.remove?.();
           err?.remove?.();
           act?.remove?.();
+          recv?.remove?.();
           return;
         }
         remove = () => {
           reg?.remove?.();
           err?.remove?.();
           act?.remove?.();
+          recv?.remove?.();
         };
       } catch (e) {
         console.error("[push] setup gagal", e);

@@ -374,7 +374,7 @@ export const POST = withAuth(async (req, ctx, user) => {
           title: `${groupName} · Kamu disebut`,
           body: `${user.name}: ${preview}`,
           data: { type: "group_mention", groupId: id, url: `/group/${id}` },
-          chat: chatInfo,
+          chat: { ...chatInfo, mention: true },
         });
       }
       if (normal.length > 0) {

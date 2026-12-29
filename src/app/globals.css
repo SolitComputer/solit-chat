@@ -523,3 +523,10 @@ html.dark .msg-pressed::before {
     animation: none;
   }
 }
+
+/* Baris daftar chat: jangan bisa di-drag (link & foto avatar). Tanpa ini Android
+   menampilkan popup drag "Nama + https://…" saat tekan lama & mode pilih batal. */
+.conv-row-nodrag,
+.conv-row-nodrag * {
+  -webkit-user-drag: none;
+}

@@ -92,3 +92,59 @@ export function useRefetchOnChatPush(url: string | null | undefined, refetch: ()
     };
   }, [url]);
 }
+
+// ===================== Nada & volume notifikasi (APK) =====================
+// Disimpan di APK (SharedPreferences, per perangkat). APK memakai channel notif
+// sesuai nada + tingkat volume, jadi berlaku juga saat app ditutup / HP terkunci.
+
+export const NOTIF_VOLUME_LEVELS = [20, 40, 60, 80, 100] as const;
+
+export type NativeTone = { tone: string; level: number; saved: boolean };
+
+/** APK ini mendukung nada & volume notif (APK lama → false). */
+export function nativeToneAvailable(): boolean {
+  const p = solitNative();
+  return !!p && typeof p.setNotifTone === "function" && typeof p.playNotifTone === "function";
+}
+
+/** Sedang di dalam APK (lama atau baru). */
+export function isNativeApp(): boolean {
+  return !!capacitor();
+}
+
+export async function getNativeTone(): Promise<NativeTone | null> {
+  const p = solitNative();
+  if (!p || typeof p.getNotifTone !== "function") return null;
+  try {
+    const r = await p.getNotifTone();
+    return { tone: String(r?.tone ?? "tritone"), level: Number(r?.level ?? 100), saved: !!r?.saved };
+  } catch {
+    return null;
+  }
+}
+
+export async function setNativeTone(tone: string, level: number): Promise<void> {
+  const p = solitNative();
+  if (!p || typeof p.setNotifTone !== "function") return;
+  try {
+    await p.setNotifTone({ tone, level });
+  } catch {
+    /* noop */
+  }
+}
+
+/**
+ * Putar nada lewat suara notifikasi HP. Tanpa argumen = pilihan tersimpan.
+ * Return null kalau bunyi, selain itu alasan tidak bunyi
+ * ("silent" | "vibrate" | "dnd" | "volume0" | "none" | "error").
+ */
+export async function playNativeTone(tone?: string, level?: number): Promise<string | null> {
+  const p = solitNative();
+  if (!p || typeof p.playNotifTone !== "function") return "error";
+  try {
+    const r = await p.playNotifTone(tone ? { tone, level } : {});
+    return r?.played ? null : String(r?.reason ?? "error");
+  } catch {
+    return "error";
+  }
+}

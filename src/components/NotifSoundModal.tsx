@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   NOTIF_SOUNDS,
   getNotifSound,
@@ -7,12 +7,57 @@ import {
   playNotifSound,
   type NotifSoundId,
 } from "@/lib/notifSound";
+import {
+  NOTIF_VOLUME_LEVELS,
+  getNativeTone,
+  isNativeApp,
+  nativeToneAvailable,
+  playNativeTone,
+  setNativeTone,
+} from "@/lib/nativeNotif";
+
+// Alasan nada tidak bunyi saat "Putar" di APK (HP yang menentukan, kita hormati).
+const BLOCK_HINT: Record<string, string> = {
+  vibrate: "HP sedang mode getar, jadi nada tidak berbunyi.",
+  silent: "HP sedang mode senyap, jadi nada tidak berbunyi.",
+  dnd: "Jangan Ganggu sedang aktif, jadi nada tidak berbunyi.",
+  volume0: "Volume notifikasi HP sedang 0. Naikkan volume notifikasi untuk mendengar nada.",
+  error: "Gagal memutar nada.",
+};
 
 export default function NotifSoundModal({ onClose }: { onClose: () => void }) {
   const [sel, setSel] = useState<NotifSoundId>(getNotifSound());
   const ctxRef = useRef<AudioContext | null>(null);
+  // APK baru: nada & volume disimpan di APK & dipakai notifikasi HP.
+  const [native] = useState(() => nativeToneAvailable());
+  // APK lama: pilihan cuma tersimpan di app, belum berlaku di notifikasi HP.
+  const [oldApk] = useState(() => isNativeApp() && !nativeToneAvailable());
+  const [level, setLevel] = useState<number>(100);
+  const [hint, setHint] = useState<string | null>(null);
 
-  function preview(id: NotifSoundId) {
+  useEffect(() => {
+    if (!native) return;
+    let alive = true;
+    void getNativeTone().then((t) => {
+      if (!alive || !t) return;
+      if (NOTIF_SOUNDS.some((s) => s.id === t.tone)) setSel(t.tone as NotifSoundId);
+      setLevel(t.level);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [native]);
+
+  async function preview(id: NotifSoundId, lvl: number = level) {
+    if (id === "none") {
+      setHint(null);
+      return;
+    }
+    if (native) {
+      const reason = await playNativeTone(id, lvl);
+      setHint(reason ? BLOCK_HINT[reason] ?? null : null);
+      return;
+    }
     try {
       const AC = window.AudioContext || (window as any).webkitAudioContext;
       if (!AC) return;
@@ -28,8 +73,18 @@ export default function NotifSoundModal({ onClose }: { onClose: () => void }) {
   function choose(id: NotifSoundId) {
     setSel(id);
     setNotifSound(id);
-    preview(id);
+    if (native) void setNativeTone(id, level);
+    void preview(id);
   }
+
+  function changeLevel(idx: number) {
+    const lvl = NOTIF_VOLUME_LEVELS[Math.max(0, Math.min(NOTIF_VOLUME_LEVELS.length - 1, idx))];
+    setLevel(lvl);
+    void setNativeTone(sel, lvl);
+    void preview(sel, lvl);
+  }
+
+  const levelIdx = Math.max(0, NOTIF_VOLUME_LEVELS.indexOf(level as (typeof NOTIF_VOLUME_LEVELS)[number]));
 
   return (
     <div
@@ -68,6 +123,52 @@ export default function NotifSoundModal({ onClose }: { onClose: () => void }) {
             </button>
           ))}
         </div>
+
+        {/* Volume — cuma di APK (Android: relatif ke volume notifikasi HP). */}
+        {native && (
+          <div className="px-4 pt-3 pb-2 border-t">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium text-slate-800">Volume nada</span>
+              <span className="text-xs tabular-nums text-slate-500">{level}%</span>
+            </div>
+            <div className="flex items-center gap-3 mt-2">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-slate-400 shrink-0" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              </svg>
+              <input
+                type="range"
+                min={0}
+                max={NOTIF_VOLUME_LEVELS.length - 1}
+                step={1}
+                value={levelIdx}
+                onChange={(e) => changeLevel(Number(e.target.value))}
+                disabled={sel === "none"}
+                aria-label="Volume nada notifikasi"
+                className="flex-1 accent-[#0e7490] disabled:opacity-40"
+              />
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-slate-400 shrink-0" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 010 7.07" />
+                <path d="M19.07 4.93a10 10 0 010 14.14" />
+              </svg>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-slate-500">
+              Mengikuti volume notifikasi HP: 100% = sama dengan volume notifikasi HP.
+            </p>
+          </div>
+        )}
+
+        {(hint || oldApk) && (
+          <div className="px-4 pb-2 pt-1">
+            {hint && <p className="text-xs text-slate-600">{hint}</p>}
+            {oldApk && (
+              <p className="text-xs text-slate-600">
+                Perbarui aplikasi Solit Chat agar nada ini juga berlaku di notifikasi HP.
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="px-4 py-3 border-t text-right">
           <button
             type="button"

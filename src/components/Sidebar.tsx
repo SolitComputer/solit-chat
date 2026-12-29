@@ -609,7 +609,18 @@ export default function Sidebar() {
         (navigator.maxTouchPoints ?? 0) > 0 ||
         (typeof window.matchMedia === "function" &&
           window.matchMedia("(pointer: coarse)").matches));
-    if (isTouchDevice) return;
+    if (isTouchDevice) {
+      // Android memicu contextmenu saat tekan lama (pointerType "touch"). Jadikan
+      // pemicu mode pilih cadangan, jaga-jaga kalau timer long-press keburu batal.
+      // Klik kanan mouse (pointerType "mouse") tetap seperti sebelumnya.
+      if ((e.nativeEvent as PointerEvent).pointerType === "touch" && !longPressedRef.current) {
+        clearLong();
+        longPressedRef.current = true;
+        try { (navigator as any).vibrate?.(10); } catch { /* noop */ }
+        enterSelect(c);
+      }
+      return;
+    }
     setRowMenu({ x: e.clientX, y: e.clientY, conv: c });
   }
 
@@ -761,6 +772,10 @@ export default function Sidebar() {
       <Link
         key={`${c.type}:${c.id}`}
         href={href}
+        // <a> bawaan bisa di-drag: di Android tekan lama memulai drag link (popup
+        // abu-abu nama + URL) & membatalkan touch → mode pilih tidak jalan.
+        draggable={false}
+        onDragStart={(e) => e.preventDefault()}
         onContextMenu={(e) => {
           if (isAi) { e.preventDefault(); return; }
           onRowContextMenu(e, c);
@@ -791,7 +806,7 @@ export default function Sidebar() {
             toggleSelect(c);
           }
         }}
-        className={`group relative flex items-center gap-3 px-4 md:px-3 py-3.5 md:py-2.5 border-b border-slate-100/60 transition-colors select-none ${!isAi && selected.has(`${c.type}:${c.id}`)
+        className={`conv-row-nodrag group relative flex items-center gap-3 px-4 md:px-3 py-3.5 md:py-2.5 border-b border-slate-100/60 transition-colors select-none ${!isAi && selected.has(`${c.type}:${c.id}`)
           ? "bg-[color:var(--brand-50)]"
           : active
             ? "bg-cyan-50"
