@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 
 type Community = {
@@ -39,12 +39,16 @@ function useVisibleViewport(active: boolean) {
 export default function CommunityList({
   embedded = false,
   openCreateKey = 0,
+  refreshKey = 0,
 }: {
   embedded?: boolean;
   // Berubah (naik) → buka form "Komunitas baru" (dipakai tombol bulat tab Komunitas).
   openCreateKey?: number;
+  // Berubah → muat ulang daftar (mis. jumlah permintaan gabung berubah).
+  refreshKey?: number;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -61,7 +65,7 @@ export default function CommunityList({
       setLoading(false);
     }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [pathname, refreshKey]);
 
   // Tombol bulat (FAB) tab Komunitas → buka form yang sama dengan baris "Komunitas baru".
   useEffect(() => {

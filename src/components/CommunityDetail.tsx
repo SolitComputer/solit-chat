@@ -50,7 +50,7 @@ export default function CommunityDetail({ id }: { id: string }) {
   return (
     <div className="flex flex-col h-screen bg-[color:var(--surface-app)]">
       <div className="safe-top bg-white border-b border-[color:var(--border-default)] px-3 py-3 flex items-center gap-3 shrink-0">
-        <button type="button" onClick={() => router.push("/communities")} className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-600 flex items-center justify-center" aria-label="Kembali">
+        <button type="button" onClick={() => router.push("/communities")} className="md:hidden w-9 h-9 rounded-full hover:bg-slate-100 text-slate-600 flex items-center justify-center" aria-label="Kembali">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
         </button>
         {community && (

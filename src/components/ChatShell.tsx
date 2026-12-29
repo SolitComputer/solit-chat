@@ -17,7 +17,8 @@ export default function ChatShell({ children }: { children: React.ReactNode }) {
     pathname === "/mira" ||
     pathname === "/melody" ||
          pathname === "/pilih-kontak" ||
-    pathname === "/berbintang";
+    pathname === "/berbintang" ||
+    pathname.startsWith("/communities");
 
     // ESC DESKTOP (ala WhatsApp Web): tutup chat yang lagi dibuka.
     useEffect(() => {

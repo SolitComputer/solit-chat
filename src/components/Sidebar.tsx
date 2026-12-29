@@ -87,6 +87,42 @@ function truncateText(s: string, max: number): string {
   return s.slice(0, max) + "...";
 }
 
+// Tombol ikon di rail kiri (desktop) + badge angka.
+function RailButton({
+  label,
+  active,
+  badge = 0,
+  onClick,
+  children,
+}: {
+  label: string;
+  active: boolean;
+  badge?: number;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={badge > 0 ? `${label} (${badge})` : label}
+      aria-current={active ? "page" : undefined}
+      className={`relative mb-1 w-11 h-11 rounded-full flex items-center justify-center transition-colors ${active
+        ? "bg-[color:var(--brand-50)] text-[color:var(--brand-700)]"
+        : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+        }`}
+    >
+      {children}
+      {badge > 0 && (
+        <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[color:var(--brand-600)] text-white text-[11px] font-bold tabular-nums flex items-center justify-center">
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
 export default function Sidebar() {
   const [me, setMe] = useState<Me | null>(null);
   const [convs, setConvs] = useState<Conv[]>([]);            // daftar NON-arsip (Chat/Grup)
@@ -94,6 +130,7 @@ export default function Sidebar() {
   const [archivedCount, setArchivedCount] = useState(0);
   const [communityPending, setCommunityPending] = useState(0); // total permintaan gabung yang perlu di-ACC
   const [viewArchived, setViewArchived] = useState(false);
+  const [viewCommunity, setViewCommunity] = useState(false); // desktop: rail Komunitas aktif
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [showNewChat, setShowNewChat] = useState(false);
@@ -174,6 +211,18 @@ export default function Sidebar() {
   useEffect(() => {
     load();
   }, [load, pathname]);
+
+  // Desktop: buka/refresh langsung di /communities/... → rail Komunitas ikut aktif.
+  useEffect(() => {
+    if (pathname.startsWith("/communities")) setViewCommunity(true);
+  }, [pathname]);
+
+  // Desktop: pindah menu lewat rail ikon kiri.
+  function openRail(view: "chats" | "community" | "archived") {
+    setShowProfile(false);
+    setViewCommunity(view === "community");
+    setViewArchived(view === "archived");
+  }
 
   // Badge Komunitas: total permintaan gabung yang perlu di-ACC (poll 30 detik).
   useEffect(() => {
@@ -1279,43 +1328,50 @@ export default function Sidebar() {
       {/* ===== RAIL IKON KIRI — DESKTOP ONLY ===== */}
       <div className="hidden md:flex w-[64px] shrink-0 bg-white flex-col items-center py-3 border-r border-[color:var(--border-default)]">
         {/* Chats */}
-        <button
-          type="button"
-          onClick={() => setViewArchived(false)}
-          title="Chats"
-          aria-label="Chats"
-          className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all ${!viewArchived
-            ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
-            : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            }`}
+        <RailButton
+          label="Chats"
+          active={!viewArchived && !viewCommunity}
+          badge={unreadChats}
+          onClick={() => openRail("chats")}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
           </svg>
-        </button>
+        </RailButton>
 
-        {/* Arsip */}
-        <button
-          type="button"
-          onClick={() => setViewArchived(true)}
-          title="Arsip"
-          aria-label="Arsip"
-          className={`relative mt-1 w-11 h-11 rounded-xl flex items-center justify-center transition-all ${viewArchived
-            ? "bg-[color:var(--brand-600)] text-white shadow-[var(--sh-sm)]"
-            : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            }`}
+        {/* Komunitas (desktop) */}
+        <RailButton
+          label="Komunitas"
+          active={viewCommunity}
+          badge={communityPending}
+          onClick={() => openRail("community")}
+        >
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="8" r="2.8" />
+            <path d="M6.8 18.5v-.8a4 4 0 014-4h2.4a4 4 0 014 4v.8z" />
+            <circle cx="4.6" cy="10.2" r="1.8" />
+            <path d="M1.5 17.5v-.6a2.8 2.8 0 012.3-2.7" />
+            <circle cx="19.4" cy="10.2" r="1.8" />
+            <path d="M22.5 17.5v-.6a2.8 2.8 0 00-2.3-2.7" />
+          </svg>
+        </RailButton>
+
+        {/* Garis pemisah */}
+        <div className="my-2 h-px w-10 bg-[color:var(--border-default)]" />
+
+        {/* Arsip (desktop) */}
+        <RailButton
+          label="Arsip"
+          active={viewArchived && !viewCommunity}
+          badge={archivedCount}
+          onClick={() => openRail("archived")}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="21 8 21 21 3 21 3 8" />
             <rect x="1" y="3" width="22" height="5" />
             <line x1="10" y1="12" x2="14" y2="12" />
           </svg>
-          {archivedCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[color:var(--brand-600)] text-white text-[10px] font-semibold flex items-center justify-center">
-              {archivedCount > 99 ? "99+" : archivedCount}
-            </span>
-          )}
-        </button>
+        </RailButton>
 
         <div className="flex-1" />
 
@@ -1462,7 +1518,7 @@ export default function Sidebar() {
                 {activeTab === 0 ? "Solit Chat" : activeTab === 1 ? "Grup" : activeTab === 2 ? "Arsip" : "Profil"}
               </div>
               <div className="hidden md:block text-lg font-semibold truncate">
-                {viewArchived ? "Arsip" : "Chats"}
+                {viewCommunity ? "Komunitas" : viewArchived ? "Arsip" : "Chats"}
               </div>
             </div>
 
@@ -1546,7 +1602,7 @@ export default function Sidebar() {
 
         {/* Search — pill + ikon (ala WA).
             REVISI BATCH 2: hide di tab Profil (mobile). Placeholder ngikut tab. */}
-        <div className="hidden md:block px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70">
+        <div className={`hidden ${viewCommunity ? "" : "md:block"} px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70`}>
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1581,7 +1637,7 @@ export default function Sidebar() {
         </div>
 
         {/* Chip filter — cuma tab Chat (0) di mobile; desktop ngikut !viewArchived. */}
-        {!viewArchived && (
+        {!viewArchived && !viewCommunity && (
           <div className="hidden md:flex items-center gap-2 px-4 md:px-3 py-2.5 md:py-2 bg-white border-b border-slate-100/70 overflow-x-auto [&::-webkit-scrollbar]:hidden">
             {chips.map((chip) => {
               const activeChip = filter === chip.key;
@@ -1667,7 +1723,7 @@ export default function Sidebar() {
             <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Komunitas")}
               <div className="flex-1 min-h-0 overflow-hidden">
-                <CommunityList embedded openCreateKey={communityCreateKey} />
+               <CommunityList embedded openCreateKey={communityCreateKey} refreshKey={communityPending} />
               </div>
             </section>
             {/* Panel 2 — Arsip */}
@@ -1767,9 +1823,15 @@ export default function Sidebar() {
 
         {/* ===== LIST — DESKTOP: satu daftar (dikontrol rail + chip) ===== */}
         <nav className="hidden md:block flex-1 overflow-y-auto overflow-x-hidden bg-white">
-          {renderPinned(viewArchived, false)}
-          {renderRows(viewArchived ? panelArchived : panelChat, viewArchived ? "archived" : "chat")}
-          {!viewArchived && <GlobalMessageResults q={q} convs={[...convs, ...archivedConvs]} />}
+          {viewCommunity ? (
+            <CommunityList embedded refreshKey={communityPending} />
+          ) : (
+            <>
+              {renderPinned(viewArchived, false)}
+              {renderRows(viewArchived ? panelArchived : panelChat, viewArchived ? "archived" : "chat")}
+              {!viewArchived && <GlobalMessageResults q={q} convs={[...convs, ...archivedConvs]} />}
+            </>
+          )}
         </nav>
 
         {/* FAB (mobile) — shortcut sesuai tab, ala WhatsApp. Pakai alur yang sudah ada:
