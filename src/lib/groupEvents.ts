@@ -11,6 +11,8 @@ export const GROUP_EVENT_TYPES = [
   "member_added",
   "member_removed",
   "member_left",
+  "owner_added",
+  "owner_removed",
 ] as const;
 export type GroupEventType = (typeof GROUP_EVENT_TYPES)[number];
 
@@ -20,8 +22,8 @@ export type GroupEvent = {
   actor_id: string | null;
   actor_name: string;
   event_type: GroupEventType;
-  detail: string | null; // name_changed → nama baru; member_* → nama anggota target
-  target_id: string | null; // member_added / member_removed → user yang ditambah/dikeluarkan
+  detail: string | null; // name_changed → nama baru; member_* / owner_* → nama anggota target
+  target_id: string | null; // member_added/removed, owner_added/removed → user target
   created_at: string;
 };
 
@@ -52,7 +54,7 @@ export async function recordGroupEvent(
 export async function recordMemberEvents(
   groupId: string,
   actor: Actor,
-  type: "member_added" | "member_removed",
+  type: "member_added" | "member_removed" | "owner_added" | "owner_removed",
   targetIds: string[]
 ): Promise<void> {
   if (targetIds.length === 0) return;

@@ -1491,6 +1491,13 @@ function groupEventText(ev: GroupEventItem, me: string | null): string | null {
     return `${actor} ${verb} ${joinNames(names)}`;
   }
   if (ev.event_type === "member_left") return `${actor} keluar`;
+  if (ev.event_type === "owner_added" || ev.event_type === "owner_removed") {
+    const t = ev.targets?.[0] ?? { id: ev.target_id ?? null, name: ev.detail || "Anggota" };
+    const who = me && t.id === me ? "Kamu" : t.name;
+    return ev.event_type === "owner_added"
+      ? `${actor} menjadikan ${who} owner grup`
+      : `${actor} memberhentikan ${who} sebagai owner grup`;
+  }
   if (ev.event_type === "name_changed") {
     return ev.detail ? `${actor} mengubah nama grup menjadi "${ev.detail}"` : `${actor} mengubah nama grup`;
   }

@@ -204,6 +204,11 @@ export const PATCH = withAuth(async (req, ctx, user) => {
       .eq("group_id", id)
       .eq("user_id", uid);
     if (error) return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    // Pesan sistem "X menjadikan Y owner grup" / "X memberhentikan Y sebagai owner"
+    // — cuma kalau role-nya benar-benar berubah.
+    if ((target as any).role !== role) {
+      await recordMemberEvents(id, user, role === "owner" ? "owner_added" : "owner_removed", [uid]);
+    }
   } else if (action === "set_avatar") {
     const url =
       typeof body.avatar_url === "string" && body.avatar_url.trim()
