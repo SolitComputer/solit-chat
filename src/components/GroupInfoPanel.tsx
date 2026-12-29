@@ -71,6 +71,22 @@ export default function GroupInfoPanel({
   const [memberSheet, setMemberSheet] = useState<GroupMember | null>(null);
   const [showAllMembers, setShowAllMembers] = useState(false);
   const groupPhotoRef = useRef<HTMLInputElement>(null);
+  // Menu sumber foto grup (ala WA): Kamera / Galeri / Hapus foto.
+  const groupCameraRef = useRef<HTMLInputElement>(null);
+  const [photoMenu, setPhotoMenu] = useState(false);
+  useBackCapture(photoMenu, () => setPhotoMenu(false));
+
+  function onPickGroupPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    // GIF tidak di-crop (animasi bakal hilang) → langsung upload.
+    if (f.type.startsWith("image/") && f.type !== "image/gif") {
+      setCropSrc(URL.createObjectURL(f));
+    } else {
+      uploadGroupPhoto(f);
+    }
+  }
   // Foto grup layar penuh + crop persegi sebelum upload (ala WA).
   const [viewPhoto, setViewPhoto] = useState(false);
   const [cropSrc, setCropSrc] = useState<string | null>(null);
@@ -298,7 +314,7 @@ export default function GroupInfoPanel({
               <>
                 <button
                   type="button"
-                  onClick={() => groupPhotoRef.current?.click()}
+                  onClick={() => setPhotoMenu(true)}
                   disabled={busy}
                   title="Ganti foto grup"
                   aria-label="Ganti foto grup"
@@ -314,17 +330,16 @@ export default function GroupInfoPanel({
                   type="file"
                   accept="image/*"
                   hidden
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = "";
-                    if (!f) return;
-                    // GIF tidak di-crop (animasi bakal hilang) → langsung upload.
-                    if (f.type.startsWith("image/") && f.type !== "image/gif") {
-                      setCropSrc(URL.createObjectURL(f));
-                    } else {
-                      uploadGroupPhoto(f);
-                    }
-                  }}
+                  onChange={onPickGroupPhoto}
+                />
+                {/* capture → langsung buka kamera HP (APK: lewat file chooser Capacitor, izin CAMERA sudah ada). */}
+                <input
+                  ref={groupCameraRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  hidden
+                  onChange={onPickGroupPhoto}
                 />
               </>
             )}
@@ -771,6 +786,92 @@ export default function GroupInfoPanel({
           </div>
         </div>
       )}
+      {photoMenu &&
+        createPortal(
+          // Event dari portal tetap bubble ke parent React → stop biar panel nggak ketutup.
+          <div
+            className="fixed inset-0 z-[75] bg-black/40 flex items-end sm:items-center justify-center"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPhotoMenu(false);
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Foto grup"
+          >
+            <div
+              className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl pb-[env(safe-area-inset-bottom)] shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 pt-4 pb-2 text-[15px] font-semibold text-slate-900">Foto grup</div>
+              <div className="grid grid-cols-3 gap-2 px-4 pb-4">
+                {isTouch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoMenu(false);
+                      groupCameraRef.current?.click();
+                    }}
+                    className="flex flex-col items-center gap-1.5 py-3 rounded-xl hover:bg-slate-50 active:bg-slate-100 text-slate-700"
+                  >
+                    <span className="w-12 h-12 rounded-full ring-1 ring-slate-200 flex items-center justify-center text-[color:var(--brand-700)]">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
+                        <circle cx="12" cy="13" r="4" />
+                      </svg>
+                    </span>
+                    <span className="text-[12px] font-medium">Kamera</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotoMenu(false);
+                    groupPhotoRef.current?.click();
+                  }}
+                  className="flex flex-col items-center gap-1.5 py-3 rounded-xl hover:bg-slate-50 active:bg-slate-100 text-slate-700"
+                >
+                  <span className="w-12 h-12 rounded-full ring-1 ring-slate-200 flex items-center justify-center text-[color:var(--brand-700)]">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="2" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <polyline points="21 15 16 10 5 21" />
+                    </svg>
+                  </span>
+                  <span className="text-[12px] font-medium">{isTouch ? "Galeri" : "Pilih foto"}</span>
+                </button>
+                {group.avatar_url && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoMenu(false);
+                      removeGroupPhoto();
+                    }}
+                    className="flex flex-col items-center gap-1.5 py-3 rounded-xl hover:bg-red-50 active:bg-red-100 text-red-600"
+                  >
+                    <span className="w-12 h-12 rounded-full ring-1 ring-red-200 flex items-center justify-center">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6" />
+                        <path d="M10 11v6M14 11v6" />
+                        <path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2" />
+                      </svg>
+                    </span>
+                    <span className="text-[12px] font-medium">Hapus foto</span>
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoMenu(false)}
+                className="w-full py-3 text-sm text-slate-500 border-t border-slate-100 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
       {viewPhoto && group.avatar_url && (
         <PhotoViewer
           src={group.avatar_url}
