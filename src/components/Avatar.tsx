@@ -1,6 +1,26 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { avatarColor, avatarInitials } from "@/lib/avatar";
+
+// Thumbnail (ala WA): avatar kecil (daftar chat, header, anggota) ambil versi
+// kecil lewat optimizer Next (/_next/image) — hemat kuota & lebih cepat.
+// Cuma untuk file storage Supabase kita (lihat images.remotePatterns di
+// next.config.ts). Gagal → otomatis jatuh ke foto asli, lalu ke inisial.
+const STORAGE_PREFIX = (() => {
+  try {
+    const u = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "https://supabase.solit.id");
+    return `${u.origin}/storage/v1/object/`;
+  } catch {
+    return "https://supabase.solit.id/storage/v1/object/";
+  }
+})();
+
+function thumbUrl(src: string, size: number): string | null {
+  if (size > 128 || !src.startsWith(STORAGE_PREFIX)) return null;
+  // ~2x ukuran tampil (layar HP retina), dibulatkan ke lebar yang diizinkan Next.
+  const w = size <= 32 ? 64 : size <= 48 ? 96 : 128;
+  return `/_next/image?url=${encodeURIComponent(src)}&w=${w}&q=75`;
+}
 
 type Props = {
   id: string;
@@ -28,8 +48,15 @@ export default function Avatar({
   shape = "circle",
   onlineDot = false,
 }: Props) {
-  const [broken, setBroken] = useState(false);
+  // "thumb" → coba versi kecil dulu; "full" → foto asli; "broken" → inisial.
+  const thumb = photoUrl ? thumbUrl(photoUrl, size) : null;
+  const [stage, setStage] = useState<"thumb" | "full" | "broken">(thumb ? "thumb" : "full");
+  useEffect(() => {
+    setStage(photoUrl && thumbUrl(photoUrl, size) ? "thumb" : "full");
+  }, [photoUrl, size]);
+  const broken = stage === "broken";
   const showPhoto = !!photoUrl && !broken;
+  const imgSrc = stage === "thumb" && thumb ? thumb : photoUrl;
   const bg = avatarColor(id);
   const txt = avatarInitials(name);
   const fontSize = Math.max(11, Math.floor(size * 0.4));
@@ -61,10 +88,12 @@ export default function Avatar({
         {showPhoto ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={photoUrl!}
+            src={imgSrc!}
             alt={name}
             className="absolute inset-0 w-full h-full object-cover"
-            onError={() => setBroken(true)}
+            decoding="async"
+            loading="lazy"
+            onError={() => setStage((s) => (s === "thumb" ? "full" : "broken"))}
             referrerPolicy="no-referrer"
           />
         ) : (
