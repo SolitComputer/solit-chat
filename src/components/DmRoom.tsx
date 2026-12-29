@@ -14,7 +14,7 @@ import HeaderMenu, { HeaderMenuItem } from "@/components/HeaderMenu";
 import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import UserProfilePanel from "@/components/UserProfilePanel";
-import AvatarPopup from "@/components/AvatarPopup";
+import AvatarPopup, { originFrom, type PopupOrigin } from "@/components/AvatarPopup";
 import ChatThemePicker from "@/components/ChatThemePicker";
 import { getThemeId, getPreset, presetToStyle } from "@/lib/chatTheme";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -89,6 +89,7 @@ export default function DmRoom({ userId }: { userId: string }) {
   const [showProfile, setShowProfile] = useState(false);
   // BATCH 3 #2: popup foto profil (tap avatar).
   const [showAvatarPopup, setShowAvatarPopup] = useState(false);
+  const [avatarOrigin, setAvatarOrigin] = useState<PopupOrigin | null>(null);
   // BATCH 3 #4: tema obrolan (wallpaper) — scope "dm:<uid>".
   const [showThemePicker, setShowThemePicker] = useState(false);
   const themeScope = `dm:${userId}`;
@@ -998,7 +999,10 @@ export default function DmRoom({ userId }: { userId: string }) {
             {other ? (
               <button
                 type="button"
-                onClick={() => setShowAvatarPopup(true)}
+                onClick={(e) => {
+                  setAvatarOrigin(originFrom(e.currentTarget));
+                  setShowAvatarPopup(true);
+                }}
                 className="shrink-0 rounded-full hover:opacity-90 active:scale-95 transition"
                 aria-label="Lihat foto profil"
                 title="Lihat foto profil"
@@ -1374,6 +1378,7 @@ export default function DmRoom({ userId }: { userId: string }) {
       )}
       {showAvatarPopup && other && (
         <AvatarPopup
+          origin={avatarOrigin}
           user={{
             id: other.id,
             name: other.name,

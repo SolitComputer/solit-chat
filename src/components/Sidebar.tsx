@@ -15,7 +15,7 @@ import NewChatModal from "@/components/NewChatModal";
 import NotifSoundModal from "@/components/NotifSoundModal";
 import EmptyState from "@/components/EmptyState";
 import FontSizeSetting from "@/components/FontSizeSetting";
-import AvatarPopup from "@/components/AvatarPopup";
+import AvatarPopup, { originFrom, type PopupOrigin } from "@/components/AvatarPopup";
 import ThemeToggle from "@/components/ThemeToggle";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
@@ -116,6 +116,7 @@ export default function Sidebar() {
   const [presenceMap, setPresenceMap] = useState<Record<string, string | null>>({});
   // BATCH 3 #2: popup foto profil dari tap avatar row daftar chat (DM only).
   const [avatarPopupConv, setAvatarPopupConv] = useState<Conv | null>(null);
+  const [avatarOrigin, setAvatarOrigin] = useState<PopupOrigin | null>(null);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; conv: Conv } | null>(null);
   const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -850,6 +851,7 @@ export default function Sidebar() {
                 e.preventDefault();
                 e.stopPropagation();
                 if (selectMode) return;
+                setAvatarOrigin(originFrom(e.currentTarget));
                 setAvatarPopupConv(c);
               }}
               className="shrink-0 rounded-full"
@@ -872,6 +874,7 @@ export default function Sidebar() {
                 e.preventDefault();
                 e.stopPropagation();
                 if (selectMode) return;
+                setAvatarOrigin(originFrom(e.currentTarget));
                 setAvatarPopupConv(c);
               }}
               className="shrink-0 rounded-lg"
@@ -1982,6 +1985,7 @@ export default function Sidebar() {
       {/* BATCH 3 #2: popup foto profil dari row daftar chat. */}
       {avatarPopupConv && avatarPopupConv.type === "group" && (
         <AvatarPopup
+          origin={avatarOrigin}
           kind="group"
           user={{
             id: avatarPopupConv.id,
@@ -2005,6 +2009,7 @@ export default function Sidebar() {
       )}
       {avatarPopupConv && avatarPopupConv.type !== "group" && (
         <AvatarPopup
+          origin={avatarOrigin}
           user={{
             id: avatarPopupConv.id,
             name: avatarPopupConv.name,

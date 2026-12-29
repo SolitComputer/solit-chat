@@ -6,7 +6,7 @@
 // Klik di luar / Esc / back Android → tutup.
 // kind="group": foto profil GRUP (avatar_url grup) — "Chat" buka grup,
 // "Info" buka Info Grup.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Avatar from "@/components/Avatar";
 import PhotoViewer from "@/components/PhotoViewer";
 
@@ -21,20 +21,94 @@ type Props = {
   onChat: () => void;
   onInfo: () => void;
   kind?: "user" | "group";
+  // Posisi avatar yang di-tap (viewport) → animasi foto "membesar" dari situ (ala WA).
+  origin?: PopupOrigin | null;
 };
 
-export default function AvatarPopup({ user, onClose, onChat, onInfo, kind = "user" }: Props) {
+export type PopupOrigin = { x: number; y: number; width: number; height: number };
+
+/** Ambil posisi elemen avatar yang di-tap buat prop `origin`. */
+export function originFrom(el: Element | null | undefined): PopupOrigin | null {
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+}
+
+const prefersReducedMotion = () =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export default function AvatarPopup({ user, onClose, onChat, onInfo, kind = "user", origin = null }: Props) {
   const isGroup = kind === "group";
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const photoRef = useRef<HTMLDivElement>(null);
+  const closingRef = useRef(false);
+
+  // FLIP: kartu diskalakan dengan titik pusat di tengah foto, lalu digeser
+  // supaya foto pas menimpa avatar asal → dianimasikan ke posisi normal.
+  function flipFrames(): Keyframe[] | null {
+    const card = cardRef.current;
+    const photo = photoRef.current;
+    if (!origin || !card || !photo || typeof card.animate !== "function") return null;
+    const c = card.getBoundingClientRect();
+    const p = photo.getBoundingClientRect();
+    if (p.width <= 0) return null;
+    const s = Math.max(0.05, origin.width / p.width);
+    const pcx = p.left + p.width / 2;
+    const pcy = p.top + p.height / 2;
+    card.style.transformOrigin = `${pcx - c.left}px ${pcy - c.top}px`;
+    const dx = origin.x + origin.width / 2 - pcx;
+    const dy = origin.y + origin.height / 2 - pcy;
+    return [
+      { transform: `translate(${dx}px, ${dy}px) scale(${s})`, opacity: 0.4 },
+      { transform: "none", opacity: 1 },
+    ];
+  }
+
+  // Animasi buka (sebelum paint, biar nggak kedip di posisi akhir).
+  useLayoutEffect(() => {
+    if (prefersReducedMotion()) return;
+    backdropRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+    const frames = flipFrames();
+    if (frames) {
+      cardRef.current?.animate(frames, { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+    } else {
+      cardRef.current?.animate?.(
+        [{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "none" }],
+        { duration: 180, easing: "ease-out" }
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Tutup dengan animasi balik ke avatar (tap luar / Esc / back).
+  function requestClose() {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const frames = prefersReducedMotion() ? null : flipFrames();
+    const card = cardRef.current;
+    const backdrop = backdropRef.current;
+    if (!frames || !card) {
+      onClose();
+      return;
+    }
+    const opts: KeyframeAnimationOptions = { duration: 180, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" };
+    const anims = [card.animate([...frames].reverse(), opts)];
+    if (backdrop?.animate) anims.push(backdrop.animate([{ opacity: 1 }, { opacity: 0 }], opts));
+    Promise.all(anims.map((a) => a.finished)).then(onClose, onClose);
+  }
   // Tap foto → layar penuh (ala WA). Tutup layar penuh = tutup popup juga.
   const [showFull, setShowFull] = useState(false);
   // Esc tutup; Android back tutup.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") requestClose();
     }
     function onBack(e: Event) {
       const ev = e as CustomEvent<{ handled: { v: boolean } }>;
-      onClose();
+      requestClose();
       ev.detail.handled.v = true;
     }
     window.addEventListener("keydown", onKey);
@@ -47,13 +121,16 @@ export default function AvatarPopup({ user, onClose, onChat, onInfo, kind = "use
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-6"
-      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-center justify-center p-6"
+      onClick={requestClose}
       role="dialog"
       aria-modal="true"
     >
+      {/* Latar terpisah biar bisa di-fade sendiri tanpa ikut kartu. */}
+      <div ref={backdropRef} className="absolute inset-0 bg-black/70 backdrop-blur-sm" aria-hidden="true" />
       <div
-        className="bg-white rounded-2xl w-full max-w-xs overflow-hidden shadow-2xl"
+        ref={cardRef}
+        className="relative bg-white rounded-2xl w-full max-w-xs overflow-hidden shadow-2xl will-change-transform"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Nama di header */}
@@ -66,6 +143,7 @@ export default function AvatarPopup({ user, onClose, onChat, onInfo, kind = "use
 
         {/* Foto diperbesar */}
         <div className="bg-slate-50 flex items-center justify-center p-4">
+          <div ref={photoRef} className="leading-none">
           {user.profile_photo_url ? (
             <button
               type="button"
@@ -91,6 +169,7 @@ export default function AvatarPopup({ user, onClose, onChat, onInfo, kind = "use
               shape={isGroup ? "square" : "circle"}
             />
           )}
+          </div>
         </div>
 
         {/* 2 ikon aksi */}

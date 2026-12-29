@@ -14,7 +14,7 @@ import InRoomSearch from "@/components/InRoomSearch";
 import MobileSelectBar, { SelectAction } from "@/components/MobileSelectBar";
 import GroupInfoPanel, { GroupDetail, GroupMember } from "@/components/GroupInfoPanel";
 import UserProfilePanel from "@/components/UserProfilePanel";
-import AvatarPopup from "@/components/AvatarPopup";
+import AvatarPopup, { originFrom, type PopupOrigin } from "@/components/AvatarPopup";
 import MessageInfoPanel from "@/components/MessageInfoPanel";
 import ChatThemePicker from "@/components/ChatThemePicker";
 import { getThemeId, getPreset, presetToStyle } from "@/lib/chatTheme";
@@ -68,6 +68,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   const [groupEvents, setGroupEvents] = useState<GroupEventItem[]>([]);
   // Popup foto profil grup (tap avatar di header).
   const [showAvatarPopup, setShowAvatarPopup] = useState(false);
+  const [avatarOrigin, setAvatarOrigin] = useState<PopupOrigin | null>(null);
 
   // Dari Sidebar popup foto grup → /group/<id>?openInfo=1 → buka Info Grup.
   const searchParams = useSearchParams();
@@ -1037,8 +1038,10 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
           {/* Avatar grup tap → POPUP foto grup. Nama/info area tap → Info Grup. */}
           <button
             type="button"
-            onClick={() => {
-              if (group) setShowAvatarPopup(true);
+            onClick={(e) => {
+              if (!group) return;
+              setAvatarOrigin(originFrom(e.currentTarget));
+              setShowAvatarPopup(true);
             }}
             className="shrink-0 rounded-lg hover:opacity-90 active:scale-95 transition"
             aria-label="Lihat foto grup"
@@ -1380,6 +1383,7 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
 
       {showAvatarPopup && group && (
         <AvatarPopup
+          origin={avatarOrigin}
           kind="group"
           user={{
             id: groupId,
