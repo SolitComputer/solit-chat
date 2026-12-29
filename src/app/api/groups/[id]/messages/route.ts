@@ -181,7 +181,12 @@ export const GET = withAuth(async (req, ctx, user) => {
   });
   // Mode "since": cuma event mulai titik loncat.
   const sinceMs = since ? Date.parse(since) : null;
-  const events = sinceMs === null ? evRaw : evRaw.filter((e) => Date.parse(e.created_at) >= sinceMs);
+  const evInRange = sinceMs === null ? evRaw : evRaw.filter((e) => Date.parse(e.created_at) >= sinceMs);
+  // Ala WA: kabar jadi/berhenti owner cuma dikirim ke orang yang bersangkutan
+  // (disaring di server, anggota lain nggak menerimanya sama sekali).
+  const events = evInRange.filter(
+    (e) => (e.event_type !== "owner_added" && e.event_type !== "owner_removed") || e.target_id === user.id
+  );
 
   const withSigned = await attachSignedUrls((msgs ?? []) as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);

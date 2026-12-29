@@ -1495,11 +1495,8 @@ function groupEventText(ev: GroupEventItem, me: string | null): string | null {
   }
   if (ev.event_type === "member_left") return `${actor} keluar`;
   if (ev.event_type === "owner_added" || ev.event_type === "owner_removed") {
-    const t = ev.targets?.[0] ?? { id: ev.target_id ?? null, name: ev.detail || "Anggota" };
-    const who = me && t.id === me ? "Kamu" : t.name;
-    return ev.event_type === "owner_added"
-      ? `${actor} menjadikan ${who} owner grup`
-      : `${actor} memberhentikan ${who} sebagai owner grup`;
+    // Server cuma mengirim event ini ke orangnya sendiri (ala WA "Kamu sekarang admin").
+    return ev.event_type === "owner_added" ? "Kamu sekarang owner grup" : "Kamu bukan lagi owner grup";
   }
   if (ev.event_type === "group_created") {
     return ev.detail ? `${actor} membuat grup "${ev.detail}"` : `${actor} membuat grup ini`;
