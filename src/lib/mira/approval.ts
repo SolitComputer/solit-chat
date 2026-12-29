@@ -52,12 +52,14 @@ async function getUserIdsByRole(role: string): Promise<string[]> {
   return ids;
 }
 
+// Return true HANYA kalau pesan benar-benar tersimpan di thread penerima.
+// SINYAL OUTPUT — dipakai sebelum bilang "sudah saya kabari".
 async function sendMiraMessageTo(
   recipientUserId: string,
   content: string,
   metadata?: Record<string, any>
-): Promise<void> {
-  await supabaseAdmin
+): Promise<boolean> {
+  const { error } = await supabaseAdmin
     .from("ai_cfo_messages")
     .insert({
       user_id: recipientUserId,
@@ -65,6 +67,11 @@ async function sendMiraMessageTo(
       content,
       metadata: metadata ?? null,
     });
+  if (error) {
+    console.error("[mira approval] gagal kirim pesan ke", recipientUserId, error);
+    return false;
+  }
+  return true;
 }
 
 // ---- 1. executeDecisionAction (refactored from branch C) ----
@@ -176,39 +183,51 @@ export async function executeDecisionAction(params: {
     action === "approve"
       ? `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) DISETUJUI oleh ${actor.name}.`
       : `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) DITOLAK oleh ${actor.name}.`;
-  await sendMiraMessageTo(d.requester_id, pemohonMsg, { decision_id: decisionId });
+  const pemohonTerkabari = await sendMiraMessageTo(d.requester_id, pemohonMsg, { decision_id: decisionId });
   sendPushToUsers([d.requester_id], {
     title: "Mira",
     body: pemohonPush.slice(0, 180),
     data: { type: "mira_decision", decision_id: decisionId },
   }).catch(() => {});
 
-  // Kalau approved, notify PURCHASING
+  // Kalau approved, notify PURCHASING. Kalimat "sudah saya kabari" disusun dari
+  // HASIL kirim (berapa yang benar-benar tersimpan), bukan teks tetap.
+  let infoPurchasing = "";
   if (action === "approve") {
-    const purchIds = await getUserIdsByRole("PURCHASING");
+    const purchIds = (await getUserIdsByRole("PURCHASING")).filter((uid) => uid !== actor.id);
     const purchMsg =
       `✅ **Siap dicairkan** — disetujui ${actor.name}\n\n` +
       `Nominal: **${rupiah(d.nominal)}**\n` +
       `Kategori: ${d.kategori}\n` +
       `Keperluan: ${d.keperluan}`;
     const purchPush = `Pengajuan ${rupiah(d.nominal)} (${d.kategori}) DISETUJUI oleh ${actor.name} — siap dicairkan manual.`;
+    const terkabari: string[] = [];
     for (const uid of purchIds) {
-      if (uid === actor.id) continue;
-      await sendMiraMessageTo(uid, purchMsg, { decision_id: decisionId });
+      if (await sendMiraMessageTo(uid, purchMsg, { decision_id: decisionId })) terkabari.push(uid);
     }
-    if (purchIds.length > 0) {
-      sendPushToUsers(purchIds, {
+    if (terkabari.length > 0) {
+      sendPushToUsers(terkabari, {
         title: "Mira",
         body: purchPush.slice(0, 180),
         data: { type: "mira_ready_disburse", decision_id: decisionId },
       }).catch(() => {});
     }
+    if (purchIds.length === 0) {
+      infoPurchasing = " ⚠️ Belum ada akun Purchasing aktif (selain kamu) yang bisa saya kabari — tolong sampaikan langsung ke Purchasing.";
+    } else if (terkabari.length === purchIds.length) {
+      infoPurchasing = ` Purchasing sudah saya kabari (${terkabari.length} orang).`;
+    } else if (terkabari.length === 0) {
+      infoPurchasing = " ⚠️ Tapi kabar ke Purchasing GAGAL terkirim karena kendala sistem — tolong sampaikan langsung.";
+    } else {
+      infoPurchasing = ` Purchasing sudah saya kabari ${terkabari.length} dari ${purchIds.length} orang; sisanya gagal terkirim karena kendala sistem.`;
+    }
   }
+  const infoPemohon = pemohonTerkabari ? "" : " ⚠️ Kabar ke pemohon GAGAL terkirim karena kendala sistem.";
 
   const adminReplyMsg =
     action === "approve"
-      ? `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DISETUJUI atas nama ${actor.name}. Purchasing sudah saya kabari.`
-      : `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DITOLAK atas nama ${actor.name}.${reason ? " Alasan tambahan tercatat." : ""}`;
+      ? `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DISETUJUI atas nama ${actor.name}.${infoPurchasing}${infoPemohon}`
+      : `Oke, pengajuan ${rupiah(d.nominal)} (${d.kategori}) saya tandai DITOLAK atas nama ${actor.name}.${reason ? " Alasan tambahan tercatat." : ""}${infoPemohon}`;
 
   return {
     ok: true,

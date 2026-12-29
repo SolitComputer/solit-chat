@@ -218,6 +218,22 @@ function looksLikeCancel(text: string): boolean {
   return false;
 }
 
+// Jawaban "batal" untuk KARTU yang sedang menunggu: harus pendek & jelas.
+// Kalimat panjang yang kebetulan mengandung "ngga jadi"/"batal" (mis. sedang
+// membahas data) BUKAN pembatalan kartu → diteruskan ke otak, kartu tetap menunggu.
+function looksLikeBatalKartu(text: string): boolean {
+  const t = text.trim();
+  if (looksLikeConfirmNo(t)) return true;
+  return t.length <= 30 && looksLikeCancel(t) && !looksLikeStatusOrQuestion(t);
+}
+
+// Satu kartu aktif per orang: saat otak menyiapkan kartu baru, kartu lama yang
+// belum dijawab ditutup supaya "ya" berikutnya tidak nyasar ke kartu lama.
+async function tutupKartuLama(ids: (string | null | undefined)[]): Promise<void> {
+  const unik = new Set(ids.filter((x): x is string => typeof x === "string" && x.length > 0));
+  for (const id of unik) await clearPendingPengajuan(id);
+}
+
 // Selisih yang dianggap "sama" antara nominal diminta vs nominal bon.
 const NOMINAL_TOL = 500;
 
@@ -979,55 +995,15 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, adminReply]) });
   }
 
-  // ---------- (D) LAPORAN KEUANGAN MINGGUAN (on-demand) ----------
-  // Dideteksi SEBELUM alur pengajuan/confirm supaya frase "laporan keuangan"
-  // tidak ketangkep sebagai "pengajuan dana". Gate: hanya role yang lolos
-  // canSeeKas (ADMIN) — role lain ditolak sopan.
-  const laporanReq = looksLikeLaporanRequest(raw);
-  if (laporanReq.requested) {
-    if (!canSeeKas({ role: user.role, roles: user.roles })) {
-      const reply = await insertMsg(
-        user.id,
-        "assistant",
-        "Mohon maaf, Laporan Keuangan Mingguan khusus untuk Admin. Saya belum bisa berbagi angka cashflow mingguan ke role lain."
-      );
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-    try {
-      const range = weekRangeWIB(laporanReq.label);
-      const agg = await computeWeeklyCashflowReport(range);
-      const { text, usedFallback } = await generateWeeklyReportNarration(agg);
-      const header = `📊 **Laporan Keuangan Mingguan Mira** — ${range.startWIB} s/d ${range.endWIB} (WIB)\n\n`;
-      const reply = await insertMsg(user.id, "assistant", header + text, {
-        source: "weekly_report",
-        range_start: range.startWIB,
-        range_end: range.endWIB,
-        label: laporanReq.label,
-        used_fallback: usedFallback,
-        totals: {
-          masuk: agg.current.totalMasuk,
-          keluar: agg.current.totalKeluar,
-          net: agg.current.net,
-        },
-      });
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    } catch (err: any) {
-      console.error("[mira weekly-report on-demand] gagal:", err?.message ?? err);
-      const reply = await insertMsg(
-        user.id,
-        "assistant",
-        "Mira gagal menghitung laporan keuangan saat ini. Coba beberapa saat lagi."
-      );
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-  }
+  // (D) dihapus — laporan mingguan sekarang dipanggil OTAK lewat alat laporan_mingguan,
+  // supaya "laporan cashflow Agustus–Desember" tidak ketangkep jadi laporan mingguan.
 
   // ---------- (C.2) PENDING APPROVAL CONFIRMATION (natural) ----------
   // Admin sudah lihat konfirmasi Mira dan sekarang menjawab.
   const pendingApproval = await getPendingApproval(user.id);
   if (!image && !tugasLanjut && pendingApproval && canApprove([user.role, ...(user.roles ?? [])])) {
     const pa = pendingApproval.data;
-    if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
+    if (looksLikeBatalKartu(raw)) {
       await clearPendingApproval(pendingApproval.msgId);
       const reply = await insertMsg(user.id, "assistant", "Oke, dibatalkan. Pengajuan tidak diubah.");
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
@@ -1087,7 +1063,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // jawaban konfirmasi titip, bukan konfirmasi pengajuan.
   const pendingTitip = await getPendingTitip(user.id);
   if (!image && !keOtakApproval && pendingTitip) {
-    if (looksLikeConfirmNo(raw) || looksLikeCancel(raw)) {
+    if (looksLikeBatalKartu(raw)) {
       await clearPendingPengajuan(pendingTitip.msgId);
       const reply = await insertMsg(user.id, "assistant", "Oke, nggak jadi aku kirim.");
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
@@ -1130,20 +1106,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
       });
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    // Jawaban belum jelas → tanya ulang, pending tetap.
-    const namaPenerima = pendingTitip.data.recipients.map((x) => x.name).join(", ");
-    const reply = await insertMsg(
-      user.id,
-      "assistant",
-      `Ketik **ya** untuk aku kirim ke ${namaPenerima}, atau **batal** untuk urung.`
-    );
-    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    // Bukan jawaban kartu → diteruskan ke OTAK (kartu tetap menunggu; otak diberi tahu
+    // lewat kartu_menunggu di konteks). Dulu dibalas template "ketik ya/batal".
   }
 
   // ---------- (BATCH) Pengajuan sekaligus >1 item dalam 1 chat ----------
   const pendingBatch = await getPendingBatch(user.id);
   if (!image && !keOtakApproval && pendingBatch) {
-    if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
+    if (looksLikeBatalKartu(raw)) {
       await clearPendingPengajuan(pendingBatch.msgId);
       const reply = await insertMsg(
         user.id,
@@ -1163,24 +1133,15 @@ export const POST = withAuth(async (req, _ctx, user) => {
         const reply = await insertMsg(user.id, "assistant", askText, { pending_batch: next });
         return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
       }
-      const reply = await insertMsg(
-        user.id,
-        "assistant",
-        "Ketik **ya** untuk lanjut mengajukan semuanya, atau **batal** untuk membatalkan."
-      );
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      // Bukan "ya" → diteruskan ke OTAK, kartu tetap menunggu.
     }
-    if (pendingBatch.data.stage === "method") {
-      const methods = parseMethodList(raw, pendingBatch.data.items.length);
-      if (!methods) {
-        const n = pendingBatch.data.items.length;
-        const reply = await insertMsg(
-          user.id,
-          "assistant",
-          `Metodenya belum pas. Ada ${n} pengajuan — balas ${n} metode urut (contoh: \`cash, saldo, cash\`), atau ketik \`cash\`/\`saldo\` untuk semua.`
-        );
-        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-      }
+    // Metode hanya dibaca dari jawaban pendek yang bukan pertanyaan ("saldo kita berapa?" ≠ metode).
+    // Tidak terbaca → diteruskan ke OTAK, kartu tetap menunggu.
+    const methods =
+      pendingBatch.data.stage === "method" && raw.trim().length <= 60 && !looksLikeStatusOrQuestion(raw)
+        ? parseMethodList(raw, pendingBatch.data.items.length)
+        : null;
+    if (methods) {
       await clearPendingPengajuan(pendingBatch.msgId);
       // Masuk tahap NANYA-BALIK dulu (per item) sebelum diputuskan.
       const klarBatch: PendingKlarifikasiData = {
@@ -1204,7 +1165,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // konfirmasi/pengajuan baru. Belum ada yang masuk POS selama tahap ini.
   const pendingKlar = await getPendingKlarifikasi(user.id);
   if (!image && !keOtakApproval && pendingKlar) {
-    if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
+    if (looksLikeBatalKartu(raw)) {
       await clearPendingPengajuan(pendingKlar.msgId);
       const reply = await insertMsg(
         user.id,
@@ -1230,7 +1191,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
 
   // ---------- (B.2.m) Jawaban METODE (Cash/Saldo) pengajuan tunggal — fitur 2 ----------
   if (!image && !keOtakApproval && pending && pending.data.await_method) {
-    if (looksLikeCancel(raw) || looksLikeConfirmNo(raw)) {
+    if (looksLikeBatalKartu(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
         user.id,
@@ -1239,34 +1200,30 @@ export const POST = withAuth(async (req, _ctx, user) => {
       );
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     }
-    const method = parseMethod(raw);
-    if (!method) {
-      const reply = await insertMsg(
-        user.id,
-        "assistant",
-        "Metodenya belum kebaca. Pilih salah satu ya:\n<pilihan>\nCash\nSaldo\n</pilihan>"
-      );
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    // Metode hanya dibaca dari jawaban pendek yang bukan pertanyaan ("saldo kita berapa?" ≠ metode).
+    // Tidak terbaca → diteruskan ke OTAK, kartu tetap menunggu.
+    const method = raw.trim().length <= 30 && !looksLikeStatusOrQuestion(raw) ? parseMethod(raw) : null;
+    if (method) {
+      await clearPendingPengajuan(pending.msgId);
+      // Masuk tahap NANYA-BALIK dulu (1 item) sebelum diputuskan.
+      const klarTunggal: PendingKlarifikasiData = {
+        idx: 0,
+        prefixText: pending.data.prefix_text ?? "",
+        items: [
+          {
+            nominal: pending.data.nominal,
+            kategori: pending.data.kategori ?? "",
+            keperluan: pending.data.keperluan ?? "",
+            method,
+            bukti_foto_path: pending.data.bukti_foto_path ?? null,
+            ada_bukti: !!pending.data.bukti_foto_path,
+            qa: [],
+            settled: false,
+          },
+        ],
+      };
+      return drivePengajuanKlarifikasi(user, klarTunggal, userMsg);
     }
-    await clearPendingPengajuan(pending.msgId);
-    // Masuk tahap NANYA-BALIK dulu (1 item) sebelum diputuskan.
-    const klarTunggal: PendingKlarifikasiData = {
-      idx: 0,
-      prefixText: pending.data.prefix_text ?? "",
-      items: [
-        {
-          nominal: pending.data.nominal,
-          kategori: pending.data.kategori ?? "",
-          keperluan: pending.data.keperluan ?? "",
-          method,
-          bukti_foto_path: pending.data.bukti_foto_path ?? null,
-          ada_bukti: !!pending.data.bukti_foto_path,
-          qa: [],
-          settled: false,
-        },
-      ],
-    };
-    return drivePengajuanKlarifikasi(user, klarTunggal, userMsg);
   }
 
   if (
@@ -1298,7 +1255,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // ---------- (B.2.r) REKONSILIASI nominal — pending.rekonsiliasi = true ----------
   // Mira sudah tanya "ikut diminta atau ikut bon?". Baca jawaban user.
   if (!image && !keOtakApproval && pending && pending.data.rekonsiliasi) {
-    if (looksLikeCancel(raw)) {
+    if (looksLikeBatalKartu(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
         user.id,
@@ -1370,19 +1327,13 @@ export const POST = withAuth(async (req, _ctx, user) => {
         userMsg
       );
     }
-    // Jawaban belum jelas — tanya ulang, tetap pertahankan pending rekonsiliasi.
-    const askLagi =
-      nominalBon !== null
-        ? `Mohon dipastikan ya: mau diajukan **${rupiah(nominalDiminta)}** sesuai yang kamu minta, atau ikut bon **${rupiah(nominalBon)}**? Kalau mau saya yang putuskan, tinggal bilang *terserah*.`
-        : `Mohon dipastikan ya: ajukan **${rupiah(nominalDiminta)}** sesuai yang kamu minta?`;
-    const reply = await insertMsg(user.id, "assistant", askLagi);
-    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+    // Jawaban belum jelas → diteruskan ke OTAK, pending rekonsiliasi tetap menunggu.
   }
 
   // Batal saat masih TAHAP KONFIRMASI (belum tersubmit) → batalkan draft-nya.
   // Guard draft: draft punya branch sendiri (B.1.d) yang handle cancel-nya,
   // supaya jawaban "no" ke pertanyaan draft nggak ketangkep sebagai confirmNo.
-  if (!image && pending && !pending.data.draft && (looksLikeConfirmNo(raw) || looksLikeCancel(raw))) {
+  if (!image && pending && !pending.data.draft && looksLikeBatalKartu(raw)) {
     await clearPendingPengajuan(pending.msgId);
     const reply = await insertMsg(
       user.id,
@@ -1392,19 +1343,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
     return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
   }
 
-  // Niat membatalkan TAPI tidak ada draft pending → pengajuan sudah tersubmit.
-  // Mira tidak bisa membatalkan yang sudah masuk → arahkan ke Purchasing.
-  if (!image && !pending && looksLikeCancel(raw) && !looksLikePengajuanQuery(raw) && !looksLikeTitipPesan(raw)) {
-    const reply = await insertMsg(
-      user.id,
-      "assistant",
-      "Mohon maaf, pengajuan yang sudah diajukan tidak bisa saya batalkan dari sini ya. " +
-      "Pengajuan yang sudah masuk hanya bisa dibatalkan lewat tim Purchasing. " +
-      "Kalau memang perlu dibatalkan, silakan hubungi Purchasing untuk diproses langsung.\n" +
-      "<pilihan>\nCek status pengajuan saya\nAjukan dana\n</pilihan>"
-    );
-    return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-  }
+  // (Template "pengajuan yang sudah diajukan tidak bisa saya batalkan" dihapus.)
+  // Kalimat berisi "batal/ngga jadi" tanpa kartu yang menunggu sekarang sampai ke OTAK,
+  // yang memahami maksudnya (aturannya di prompt # PENGAJUAN DANA BARU).
 
   // ---------- (B.1.d) LANJUTKAN DRAFT PENGAJUAN ----------
   // DITARUH SEBELUM B.1 supaya jawaban user yang kebetulan mengandung angka
@@ -1413,7 +1354,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // Mira tanyakan tadi. Vision TIDAK dipanggil lagi — nominal_bon dibawa dari
   // draft.
   if (!image && !keOtakApproval && pending && pending.data.draft) {
-    if (looksLikeCancel(raw)) {
+    if (looksLikeBatalKartu(raw)) {
       await clearPendingPengajuan(pending.msgId);
       const reply = await insertMsg(
         user.id,
@@ -1481,31 +1422,13 @@ export const POST = withAuth(async (req, _ctx, user) => {
   // (image TANPA niat pengajuan) tetap jatuh ke branch A di bawah.
   const nominalGuess = parseNominal(raw);
 
-  // ---------- (BATCH.NEW) Deteksi >1 pengajuan dalam 1 pesan ----------
-  if (
-    !image &&
-    !keOtakApproval &&
-    !looksLikePengajuanQuery(raw) &&
-    !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
-    (looksLikePengajuan(raw) || nominalGuess !== null) &&
-    countNominals(raw) >= 2
-  ) {
-    const items = await extractPengajuanBatch(raw);
-    if (items.length >= 2) {
-      const listText = items
-        .map((it, i) => `${i + 1}. ${it.kategori} — ${rupiah(it.nominal)} (${it.keperluan})`)
-        .join("\n");
-      const confirmText =
-        `Saya catat ${items.length} pengajuan:\n${listText}\n\nSudah benar?\n` +
-        "<pilihan>\nYa, ajukan semua | ya\nBatal\n</pilihan>";
-      const data: PendingBatchData = { items, stage: "confirm" };
-      const reply = await insertMsg(user.id, "assistant", confirmText, { pending_batch: data });
-      return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
-    }
-    // <2 item valid → lanjut ke alur tunggal di bawah.
-  }
+  // (BATCH.NEW) dihapus — pengajuan baru tanpa foto (tunggal maupun borongan) sekarang
+  // dipahami OTAK lewat alat siapkan_pengajuan.
 
+  // Sementara HANYA untuk pesan yang membawa foto (jalur bukti/vision). Pengajuan tanpa
+  // foto sudah lewat otak (alat siapkan_pengajuan).
   if (
+    image &&
     !keOtakApproval &&
     !looksLikePengajuanQuery(raw) &&
     !(looksLikeTitipPesan(raw) && !looksLikePengajuan(raw)) &&
@@ -1690,6 +1613,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
                 status: "BELUM dieksekusi — menunggu penanya ketik ya / batal",
               }
               : null,
+          // SINYAL: kartu lain (titipan/pengajuan/metode/dll) yang masih menunggu jawaban.
+          // Pesan yang sampai ke otak BUKAN jawaban kartu itu — kartunya tetap menunggu.
+          kartu_menunggu: ringkasKartuMenunggu({
+            titip: pendingTitip,
+            batch: pendingBatch,
+            klar: pendingKlar,
+            pengajuan: pending,
+          }),
           // Angka batas internal: HANYA untuk ADMIN/CEO (seeSensitive) — biar Mira
           // bisa transparan soal dasar keputusannya ke mereka. Role lain tetap null,
           // jadi tidak mungkin bocor. Keputusan final tetap di decide.ts.
@@ -1903,6 +1834,52 @@ export const POST = withAuth(async (req, _ctx, user) => {
         },
       });
 
+      tools.push({
+        name: "siapkan_pengajuan",
+        description:
+          "Siapkan pengajuan dana BARU atas nama penanya (satu atau beberapa item sekaligus). Panggil HANYA kalau " +
+          "penanya jelas mau MENGAJUKAN dana — bukan bertanya soal pengajuan yang sudah ada, bukan membahas data/laporan, " +
+          "bukan menyebut nominal dalam konteks lain. Nominal, kategori, dan keperluan wajib dari kata-kata penanya; " +
+          "kalau ada yang belum disebut, tanya dulu. Alat ini TIDAK mengajukan — ia menyiapkan kartu konfirmasi; " +
+          "pengajuan baru diproses setelah penanya mengetik 'ya'. Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            item: {
+              type: "array" as const,
+              description: "Daftar pengajuan. Satu objek per pengajuan (maks 10).",
+              items: {
+                type: "object" as const,
+                properties: {
+                  nominal: { type: "number" as const, description: "Nominal Rupiah, angka saja." },
+                  kategori: { type: "string" as const, description: "Label singkat: ATK, Bensin, Konsumsi, Service, dll." },
+                  keperluan: { type: "string" as const, description: "Dipakai untuk apa, sesuai kata penanya." },
+                },
+                required: ["nominal", "kategori", "keperluan"],
+              },
+            },
+          },
+          required: ["item"],
+        },
+      });
+      // Laporan keuangan mingguan — gate sama dengan refleks lama (canSeeKas).
+      const bolehLaporan = canSeeKas({ role: user.role, roles: user.roles });
+      if (bolehLaporan) {
+        tools.push({
+          name: "laporan_mingguan",
+          description:
+            "Tampilkan Laporan Keuangan Mingguan (cashflow minggu ini atau minggu lalu). Pakai HANYA untuk laporan mingguan; " +
+            "laporan periode lain atau analisa khusus dikerjakan dengan baca_database. Hasil alat adalah SINYAL STATUS NYATA.",
+          input_schema: {
+            type: "object" as const,
+            properties: {
+              periode: { type: "string" as const, enum: ["ini", "lalu"], description: "Minggu ini atau minggu lalu." },
+            },
+            required: ["periode"],
+          },
+        });
+      }
+
       if (isApprover) {
         tools.push({
           name: "siapkan_approval",
@@ -1958,6 +1935,8 @@ export const POST = withAuth(async (req, _ctx, user) => {
       let chartSpec: MiraChartSpec | null = null;
       // Kartu approval yang disiapkan alat siapkan_approval (maks 1 kartu per balasan).
       let approvalCard: ApprovalCard | null = null;
+      // Kartu pengajuan baru (siapkan_pengajuan) atau laporan mingguan (laporan_mingguan).
+      let kartuLain: { jenis: "pengajuan" | "laporan"; text: string; meta: Record<string, any> } | null = null;
 
       while (true) {
         // REM langkah & waktu — dicek SEBELUM memanggil otak lagi.
@@ -2047,13 +2026,29 @@ export const POST = withAuth(async (req, _ctx, user) => {
               user,
               tu.input,
               replyDecIdPagar, // ID pengajuan dari pesan yang dibalas (kalau ada)
-              titipCard !== null || approvalCard !== null
+              titipCard !== null || approvalCard !== null || kartuLain !== null
             );
             if (hasil.card) approvalCard = hasil.card;
             toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
+          } else if (tu.name === "siapkan_pengajuan") {
+            // OUTPUT → OTAK: kartu disiapkan, BELUM diajukan. Sinyal nyata dikirim balik.
+            const hasil = handleSiapkanPengajuan(
+              tu.input,
+              image !== null,
+              titipCard !== null || approvalCard !== null || kartuLain !== null
+            );
+            if (hasil.card) kartuLain = { jenis: "pengajuan", ...hasil.card };
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
+          } else if (tu.name === "laporan_mingguan" && bolehLaporan) {
+            const hasil = await handleLaporanMingguan(
+              tu.input,
+              titipCard !== null || approvalCard !== null || kartuLain !== null
+            );
+            if (hasil.card) kartuLain = { jenis: "laporan", ...hasil.card };
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
           } else if (tu.name === "siapkan_titip") {
             // OUTPUT → OTAK: hasil nyata (status, terkirim:false, alasan) dikirim balik.
-            const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null || approvalCard !== null);
+            const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null || approvalCard !== null || kartuLain !== null);
             if (hasil.card) titipCard = hasil.card;
             toolResults.push({
               type: "tool_result",
@@ -2110,7 +2105,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_approval
         // dibaca (C.2) di giliran berikutnya saat admin ketik "ya"/"batal".
         // Kartu lama yang belum dijawab dianggap selesai — yang berlaku kartu terbaru.
-        if (pendingApproval) await clearPendingApproval(pendingApproval.msgId);
+        await tutupKartuLama([pendingApproval?.msgId, pendingTitip?.msgId, pendingBatch?.msgId, pendingKlar?.msgId, pending?.msgId]);
         const intro = finalText.trim();
         const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + approvalCard.text, ingatanState);
         const meta: Record<string, any> = {
@@ -2123,10 +2118,23 @@ export const POST = withAuth(async (req, _ctx, user) => {
       if (titipCard) {
         // Pengantar dari otak (kalau ada) + kartu baku dari kode. pending_titip
         // dibaca (T.0) di giliran berikutnya saat pemohon ketik "ya"/"batal".
+        await tutupKartuLama([pendingApproval?.msgId, pendingTitip?.msgId, pendingBatch?.msgId, pendingKlar?.msgId, pending?.msgId]);
         const intro = finalText.trim();
         const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + titipCard.text, ingatanState);
         const reply = await insertMsg(user.id, "assistant", content, {
           pending_titip: titipCard.pending,
+          ...(chartSpec ? { chart: chartSpec } : {}),
+        });
+        return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
+      }
+      if (kartuLain) {
+        // Pengantar dari otak (kalau ada) + kartu/laporan baku dari kode.
+        // Kartu pengajuan dibaca (B.2 / BATCH) di giliran berikutnya saat pemohon ketik "ya"/"batal".
+        if (kartuLain.jenis === "pengajuan") await tutupKartuLama([pendingApproval?.msgId, pendingTitip?.msgId, pendingBatch?.msgId, pendingKlar?.msgId, pending?.msgId]);
+        const intro = finalText.trim();
+        const content = tempelFooterIngatan((intro ? intro + "\n\n" : "") + kartuLain.text, ingatanState);
+        const reply = await insertMsg(user.id, "assistant", content, {
+          ...kartuLain.meta,
           ...(chartSpec ? { chart: chartSpec } : {}),
         });
         return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
@@ -2273,7 +2281,12 @@ async function processOnePengajuan(
   method: "CASH" | "SALDO",
   bukti_foto_path: string | null,
   klarifikasi: Array<{ tanya: string; jawab: string }> = []
-): Promise<{ res: Awaited<ReturnType<typeof decidePengajuan>>; frId: string | null; frErr: boolean }> {
+): Promise<{
+  res: Awaited<ReturnType<typeof decidePengajuan>>;
+  frId: string | null;
+  frErr: boolean;
+  eskalasiGagal: boolean; // true = eskalasi tidak sampai ke Admin mana pun
+}> {
   const frInsert: Record<string, any> = {
     requester_id: user.id,
     requester_name: user.name,
@@ -2329,6 +2342,7 @@ async function processOnePengajuan(
       .eq("is_approved", false);
   }
 
+  let eskalasiGagal = false;
   if (res.status === "acc_by_ai") {
     const purchIds = await getUserIdsByRole("PURCHASING");
     const metodeLabel = method === "SALDO" ? "Saldo" : "Cash";
@@ -2376,10 +2390,14 @@ async function processOnePengajuan(
       `\n\nSetujui atau tolak lewat tombol di bawah. Kalau mau menolak dengan alasan, ketik:\n` +
       `\`TOLAK ${res.decisionId} <alasan>\`\n` +
       `<pilihan>\nSetujui | SETUJU ${res.decisionId}\nTolak | TOLAK ${res.decisionId}\n</pilihan>`;
+    let adminTerkabari = 0;
     for (const uid of adminIds) {
       if (uid === user.id) continue;
-      await sendMiraMessageTo(uid, adminMsg, { decision_id: res.decisionId });
+      if (await sendMiraMessageTo(uid, adminMsg, { decision_id: res.decisionId })) adminTerkabari++;
     }
+    // SINYAL: pesan ke pemohon bilang "sudah diteruskan ke Admin" — kalau tidak ada
+    // satu pun Admin yang menerima, pemohon wajib diberi tahu (lihat eskalasiGagal).
+    eskalasiGagal = adminTerkabari === 0;
     if (adminIds.length > 0) {
       sendPushToUsers(adminIds, {
         title: "Mira",
@@ -2394,7 +2412,7 @@ async function processOnePengajuan(
   // di atas → notif Purchasing + fund_requests di-approve), hanya pesan/notif
   // "FYI — pengajuan dari sesama pemegang wewenang" yang tidak lagi dikirim.
 
-  return { res, frId, frErr: !!frErrObj };
+  return { res, frId, frErr: !!frErrObj, eskalasiGagal };
 }
 
 // ---------- SUBMIT 1 PENGAJUAN + BALASAN (tunggal) ----------
@@ -2407,10 +2425,12 @@ async function submitPengajuanAndReply(
   userMsg: Msg | null,
   klarifikasi: Array<{ tanya: string; jawab: string }> = []
 ): Promise<NextResponse> {
-  const { res, frId, frErr } = await processOnePengajuan(user, data, method, bukti_foto_path, klarifikasi);
-  const frFailedNote = frErr
-    ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin."
-    : "";
+  const { res, frId, frErr, eskalasiGagal } = await processOnePengajuan(user, data, method, bukti_foto_path, klarifikasi);
+  const frFailedNote =
+    (frErr ? "\n\n⚠️ Catatan: baris pengajuan belum tercatat di tabel POS (fund_requests). Hubungi admin." : "") +
+    (eskalasiGagal
+      ? "\n\n⚠️ Catatan sistem: pengajuan ini BELUM berhasil sampai ke Admin karena kendala sistem. Tolong kabari Admin langsung."
+      : "");
   const metodeTag = method === "SALDO" ? " _(metode: Saldo)_" : " _(metode: Cash)_";
   const replyText =
     prefixText +
@@ -2443,7 +2463,7 @@ async function processBatchAndReply(
       keperluan: it.keperluan,
       ada_bukti: false,
     };
-    const { res } = await processOnePengajuan(user, data, method, null, qaList[i] ?? []);
+    const { res, eskalasiGagal } = await processOnePengajuan(user, data, method, null, qaList[i] ?? []);
     const icon =
       res.status === "acc_by_ai" ? "✅" : res.status === "rejected_by_ai" ? "❌" : "🟡";
     const hasil =
@@ -2453,7 +2473,8 @@ async function processBatchAndReply(
           ? "ditolak"
           : "diteruskan ke Admin";
     lines.push(
-      `${icon} ${it.kategori} ${rupiah(it.nominal)} (${method === "SALDO" ? "Saldo" : "Cash"}) — ${hasil}`
+      `${icon} ${it.kategori} ${rupiah(it.nominal)} (${method === "SALDO" ? "Saldo" : "Cash"}) — ${hasil}` +
+      (eskalasiGagal ? " ⚠️ (belum sampai ke Admin karena kendala sistem — tolong kabari Admin langsung)" : "")
     );
   }
   const replyText =
@@ -2800,6 +2821,194 @@ async function handleSiapkanTitip(
     },
     card: { pending: { recipients, pesan }, text },
   };
+}
+
+// ---------- KARTU MENUNGGU (sinyal ke otak) ----------
+// Ringkasan kartu yang belum dijawab, untuk konteks otak. null = tidak ada.
+function ringkasKartuMenunggu(p: {
+  titip: { data: PendingTitipData } | null;
+  batch: { data: PendingBatchData } | null;
+  klar: { data: PendingKlarifikasiData } | null;
+  pengajuan: { data: PendingPengajuanData } | null;
+}): Record<string, any> | null {
+  if (p.titip) {
+    return {
+      jenis: "titip_pesan",
+      penerima: p.titip.data.recipients.map((r) => r.name),
+      status: "BELUM terkirim — menunggu penanya ketik ya / batal",
+    };
+  }
+  if (p.batch) {
+    return {
+      jenis: "pengajuan_borongan",
+      jumlah_item: p.batch.data.items.length,
+      status:
+        p.batch.data.stage === "confirm"
+          ? "BELUM diajukan — menunggu penanya ketik ya / batal"
+          : "BELUM diajukan — menunggu penanya pilih metode (cash/saldo per item)",
+    };
+  }
+  if (p.klar) {
+    const it = p.klar.data.items[p.klar.data.idx];
+    return {
+      jenis: "pertanyaan_klarifikasi_pengajuan",
+      pertanyaan: it?.pendingQ ?? null,
+      status: "Pengajuan BELUM diajukan — menunggu jawaban penanya atas pertanyaan itu",
+    };
+  }
+  if (p.pengajuan) {
+    const d = p.pengajuan.data;
+    const status = d.draft
+      ? "Draf pengajuan dengan foto bukti — datanya belum lengkap"
+      : d.await_method
+        ? "BELUM diajukan — menunggu penanya pilih metode Cash / Saldo"
+        : d.rekonsiliasi
+          ? "BELUM diajukan — menunggu penanya pilih nominal: ikut bon atau sesuai permintaan"
+          : "BELUM diajukan — menunggu penanya ketik ya / batal";
+    return { jenis: "pengajuan", nominal: d.nominal || null, kategori: d.kategori, status };
+  }
+  return null;
+}
+
+// ---------- ALAT OTAK: siapkan_pengajuan ----------
+// Otak memanggil alat ini kalau paham penanya mau mengajukan dana baru. Kode
+// memvalidasi isian, menyiapkan kartu konfirmasi (format sama dengan alur lama),
+// lalu mengirim SINYAL HASIL balik ke otak. Alat ini TIDAK mengajukan — pengajuan
+// baru diproses di (B.2)/(BATCH) setelah penanya ketik "ya".
+type PengajuanSignal =
+  | { status: "menunggu_konfirmasi"; diajukan: false; jumlah_item: number; total: number; catatan: string }
+  | { status: "gagal" | "ditolak"; diajukan: false; alasan: string };
+
+function handleSiapkanPengajuan(
+  input: any,
+  adaGambar: boolean,
+  sudahAdaKartu: boolean
+): { signal: PengajuanSignal; card: { text: string; meta: Record<string, any> } | null } {
+  const tolak = (status: "gagal" | "ditolak", alasan: string) => ({
+    signal: { status, diajukan: false as const, alasan },
+    card: null,
+  });
+  if (sudahAdaKartu) {
+    return tolak("ditolak", "Sudah ada kartu di balasan ini. Satu balasan maksimal satu kartu.");
+  }
+  if (adaGambar) {
+    return tolak(
+      "ditolak",
+      "Pesan ini membawa foto, jadi pengajuannya diproses jalur bukti. Minta penanya kirim ulang fotonya BERSAMA " +
+      "kalimat pengajuannya (mis. 'ajukan bensin 50rb buat antar barang' + foto). Kalau fotonya bukan bukti, minta " +
+      "penanya mengajukan tanpa foto."
+    );
+  }
+  const arr: any[] = Array.isArray(input?.item) ? input.item : [];
+  if (arr.length === 0) {
+    return tolak("gagal", "Belum ada item pengajuan. Tanyakan nominal, kategori, dan keperluannya ke penanya.");
+  }
+  if (arr.length > 10) {
+    return tolak("ditolak", "Maksimal 10 pengajuan sekaligus. Minta penanya membaginya.");
+  }
+  const items: Array<{ nominal: number; kategori: string; keperluan: string }> = [];
+  const kurang: string[] = [];
+  arr.forEach((it, i) => {
+    const nominal =
+      typeof it?.nominal === "number" && Number.isFinite(it.nominal) && it.nominal > 0 ? Math.round(it.nominal) : null;
+    const kategori = typeof it?.kategori === "string" && it.kategori.trim() ? it.kategori.trim().slice(0, 50) : null;
+    const keperluan = typeof it?.keperluan === "string" && it.keperluan.trim() ? it.keperluan.trim().slice(0, 300) : null;
+    const miss: string[] = [];
+    if (!nominal) miss.push("nominal");
+    if (!kategori) miss.push("kategori");
+    if (!keperluan) miss.push("keperluan");
+    if (miss.length > 0 || !nominal || !kategori || !keperluan) {
+      kurang.push(`${arr.length > 1 ? `item ${i + 1}: ` : ""}${miss.join(", ")}`);
+    } else {
+      items.push({ nominal, kategori, keperluan });
+    }
+  });
+  if (kurang.length > 0) {
+    return tolak(
+      "gagal",
+      `Data pengajuan belum lengkap (${kurang.join("; ")}). Tanyakan ke penanya dulu — JANGAN mengarang nominal, kategori, atau keperluan.`
+    );
+  }
+
+  let text: string;
+  let meta: Record<string, any>;
+  if (items.length === 1) {
+    const it = items[0];
+    const pengajuan: PendingPengajuanData = { nominal: it.nominal, kategori: it.kategori, keperluan: it.keperluan };
+    text = `Saya catat ya: **${rupiah(it.nominal)}** untuk ${it.keperluan} (${it.kategori}). Sudah benar?\n<pilihan>\nYa, ajukan\nBatal\n</pilihan>`;
+    meta = { pending_pengajuan: pengajuan };
+  } else {
+    const listText = items
+      .map((it, i) => `${i + 1}. ${it.kategori} — ${rupiah(it.nominal)} (${it.keperluan})`)
+      .join("\n");
+    const batch: PendingBatchData = { items, stage: "confirm" };
+    text =
+      `Saya catat ${items.length} pengajuan:\n${listText}\n\nSudah benar?\n` +
+      "<pilihan>\nYa, ajukan semua | ya\nBatal\n</pilihan>";
+    meta = { pending_batch: batch };
+  }
+  return {
+    signal: {
+      status: "menunggu_konfirmasi",
+      diajukan: false,
+      jumlah_item: items.length,
+      total: items.reduce((s, it) => s + it.nominal, 0),
+      catatan:
+        "Kartu konfirmasi ditampilkan sistem di bawah jawabanmu. Pengajuan BELUM diajukan — baru diproses setelah " +
+        "penanya mengetik 'ya' (lalu sistem menanyakan metode Cash/Saldo). Jangan tulis ulang isi kartu dan jangan " +
+        "bilang sudah diajukan. Cukup 1 kalimat pengantar singkat.",
+    },
+    card: { text, meta },
+  };
+}
+
+// ---------- ALAT OTAK: laporan_mingguan ----------
+// Isi laporan dihitung kode (computeWeeklyCashflowReport + narasi), sama seperti
+// refleks (D) lama. Otak cuma memutuskan KAPAN laporan ini yang diminta.
+async function handleLaporanMingguan(
+  input: any,
+  sudahAdaKartu: boolean
+): Promise<{ signal: Record<string, any>; card: { text: string; meta: Record<string, any> } | null }> {
+  if (sudahAdaKartu) {
+    return {
+      signal: { status: "ditolak", ditampilkan: false, alasan: "Sudah ada kartu di balasan ini. Satu balasan maksimal satu kartu." },
+      card: null,
+    };
+  }
+  const label: "ini" | "lalu" = input?.periode === "lalu" ? "lalu" : "ini";
+  try {
+    const range = weekRangeWIB(label);
+    const agg = await computeWeeklyCashflowReport(range);
+    const { text, usedFallback } = await generateWeeklyReportNarration(agg);
+    const header = `📊 **Laporan Keuangan Mingguan Mira** — ${range.startWIB} s/d ${range.endWIB} (WIB)\n\n`;
+    return {
+      signal: {
+        status: "ditampilkan",
+        ditampilkan: true,
+        periode: `${range.startWIB} s/d ${range.endWIB}`,
+        catatan:
+          "Laporan lengkap (header, angka, narasi) ditampilkan sistem di bawah jawabanmu. Jangan tulis ulang isinya; " +
+          "cukup 1 kalimat pengantar singkat atau tidak usah menulis apa-apa.",
+      },
+      card: {
+        text: header + text,
+        meta: {
+          source: "weekly_report",
+          range_start: range.startWIB,
+          range_end: range.endWIB,
+          label,
+          used_fallback: usedFallback,
+          totals: { masuk: agg.current.totalMasuk, keluar: agg.current.totalKeluar, net: agg.current.net },
+        },
+      },
+    };
+  } catch (err: any) {
+    console.error("[mira laporan_mingguan] gagal:", err?.message ?? err);
+    return {
+      signal: { status: "gagal", ditampilkan: false, alasan: "Sistem gagal menghitung laporan mingguan saat ini. Sampaikan apa adanya." },
+      card: null,
+    };
+  }
 }
 
 // ---------- ALAT OTAK: siapkan_approval ----------
