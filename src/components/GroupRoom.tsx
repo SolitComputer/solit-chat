@@ -882,6 +882,9 @@ export default function GroupRoom({ groupId }: { groupId: string }) {
   function handleScroll() {
     const el = scrollerRef.current;
     if (!el) return;
+    // Scroll = tutup bar reaksi / menu tekan-lama (ala WA, biar nggak nyangkut).
+    if (ctxMenu) setCtxMenu(null);
+    if (wallMenu) setWallMenu(null);
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     setAtBottom(dist < 120);
     incoming.setAtBottomFlag(dist < 120); // sampai bawah → badge pesan baru reset
