@@ -101,6 +101,8 @@ export default function Sidebar() {
   // BATCH: fabOpen dihapus — tombol pensil FAB sekarang navigate langsung ke /pilih-kontak
   const [showProfile, setShowProfile] = useState(false); // desktop-only overlay
   const [showNotifSound, setShowNotifSound] = useState(false);
+  // FAB tab Komunitas → naikkan angka ini untuk membuka form "Komunitas baru" di CommunityList.
+  const [communityCreateKey, setCommunityCreateKey] = useState(0);
   // BATCH 2.1: pager mobile sekarang 4 panel (Chat/Grup/Arsip/Profil).
   // activeTab = index 0..3, dipakai cuma di mobile. Desktop tetap pakai
   // viewArchived + filter + showProfile (overlay slide-right lama).
@@ -1646,7 +1648,7 @@ export default function Sidebar() {
             <section className="w-1/5 h-full flex flex-col overflow-hidden bg-white">
               {!selectMode && panelHeader("Komunitas")}
               <div className="flex-1 min-h-0 overflow-hidden">
-                <CommunityList embedded />
+                <CommunityList embedded openCreateKey={communityCreateKey} />
               </div>
             </section>
             {/* Panel 2 — Arsip */}
@@ -1751,23 +1753,63 @@ export default function Sidebar() {
           {!viewArchived && <GlobalMessageResults q={q} convs={[...convs, ...archivedConvs]} />}
         </nav>
 
-        {/* FAB pensil — klik langsung buka halaman /pilih-kontak (ala WhatsApp).
-            Sebelumnya tombol ini buka menu popup (Mira/Melody/Chat Baru/Grup Baru);
-            sekarang semua opsi itu hidup di dalam halaman Pilih Kontak. */}
-        <div className={`md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3 ${selectMode ? "hidden" : ""}`}>
-          <button
-            type="button"
-            onClick={() => router.push("/pilih-kontak")}
-            title="Chat Baru"
-            aria-label="Chat Baru"
-            className="w-14 h-14 rounded-full bg-grad-brand hover:brightness-110 active:scale-95 text-white shadow-[var(--sh-fab-xl)] ring-2 ring-white/80 flex items-center justify-center transition"
-          >
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
-            </svg>
-          </button>
-        </div>
+        {/* FAB (mobile) — shortcut sesuai tab, ala WhatsApp. Pakai alur yang sudah ada:
+            Chat → /pilih-kontak, Grup → /groups/new, Komunitas → form "Komunitas baru"
+            (CommunityList). Arsip & Anda → disembunyikan. */}
+        {(() => {
+          const fabTab = activeTab <= 2 ? activeTab : null;
+          const fab = [
+            { label: "Chat Baru", onClick: () => router.push("/pilih-kontak") },
+            { label: "Grup Baru", onClick: () => router.push("/groups/new") },
+            { label: "Komunitas Baru", onClick: () => setCommunityCreateKey((k) => k + 1) },
+          ];
+          const iconCls = (i: number) =>
+            `absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none ${
+              activeTab === i ? "opacity-100 rotate-0 scale-100" : "opacity-0 -rotate-90 scale-50"
+            }`;
+          return (
+            <div className={`md:hidden absolute bottom-20 right-5 z-30 flex flex-col items-end gap-3 ${selectMode ? "hidden" : ""}`}>
+              <button
+                type="button"
+                onClick={() => { if (fabTab !== null) fab[fabTab].onClick(); }}
+                title={fabTab !== null ? fab[fabTab].label : undefined}
+                aria-label={fabTab !== null ? fab[fabTab].label : undefined}
+                aria-hidden={fabTab === null}
+                tabIndex={fabTab === null ? -1 : 0}
+                className={`relative w-14 h-14 rounded-full bg-grad-brand hover:brightness-110 active:scale-95 text-white shadow-[var(--sh-fab-xl)] ring-2 ring-white/80 flex items-center justify-center transition-[transform,opacity,filter] duration-200 motion-reduce:transition-none ${
+                  fabTab === null ? "opacity-0 scale-50 pointer-events-none" : "opacity-100 scale-100"
+                }`}
+              >
+                {/* Chat: pensil (seperti sebelumnya) */}
+                <span className={iconCls(0)}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
+                  </svg>
+                </span>
+                {/* Grup: orang + tambah */}
+                <span className={iconCls(1)}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <line x1="19" y1="8" x2="19" y2="14" />
+                    <line x1="22" y1="11" x2="16" y2="11" />
+                  </svg>
+                </span>
+                {/* Komunitas: grup orang dalam kotak + tambah */}
+                <span className={iconCls(2)}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="2" y="3" width="15" height="15" rx="4" />
+                    <circle cx="9.5" cy="8.5" r="2.3" />
+                    <path d="M5.5 15a4 4 0 018 0" />
+                    <line x1="19.5" y1="15" x2="19.5" y2="22" />
+                    <line x1="23" y1="18.5" x2="16" y2="18.5" />
+                  </svg>
+                </span>
+              </button>
+            </div>
+          );
+        })()}
         {menuOpen && (
           <div className="md:hidden">
             <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />

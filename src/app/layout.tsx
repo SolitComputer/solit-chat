@@ -1,15 +1,17 @@
 import type { Metadata, Viewport } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import { Figtree } from "next/font/google";
 import AndroidBackHandler from "@/components/AndroidBackHandler";
 import SplashScreen from "@/components/SplashScreen";
 import { Toaster } from "sonner";
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({
+// Font utama app. Mau ganti font lagi? Cukup ganti import + nama fungsi di sini,
+// nama variabel --font-app tetap sama.
+const appFont = Figtree({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700", "800"],
   display: "swap",
-  variable: "--font-jakarta",
+  variable: "--font-app",
 });
 
 export const metadata: Metadata = {
@@ -44,7 +46,7 @@ const THEME_BOOT = `(function(){try{var t=localStorage.getItem('app-theme')||'sy
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" className={jakarta.variable} data-font-size="medium" suppressHydrationWarning>
+    <html lang="id" className={appFont.variable} data-font-size="medium" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: FONT_SIZE_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />

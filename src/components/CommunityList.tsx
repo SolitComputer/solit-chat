@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 
@@ -12,7 +13,37 @@ type Community = {
   pending_count: number;
 };
 
-export default function CommunityList({ embedded = false }: { embedded?: boolean }) {
+// Kotak area yang benar-benar kelihatan (di atas keyboard HP). Browser HP sering
+// tidak mengecilkan layout viewport saat keyboard muncul, jadi sheet bawah bisa
+// ketutup keyboard kalau cuma pakai "fixed inset-0".
+function useVisibleViewport(active: boolean) {
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+  useEffect(() => {
+    if (!active || typeof window === "undefined") return;
+    const vv = window.visualViewport;
+    const update = () =>
+      setBox(vv ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: window.innerHeight });
+    update();
+    vv?.addEventListener("resize", update);
+    vv?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    return () => {
+      vv?.removeEventListener("resize", update);
+      vv?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [active]);
+  return box;
+}
+
+export default function CommunityList({
+  embedded = false,
+  openCreateKey = 0,
+}: {
+  embedded?: boolean;
+  // Berubah (naik) → buka form "Komunitas baru" (dipakai tombol bulat tab Komunitas).
+  openCreateKey?: number;
+}) {
   const router = useRouter();
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,6 +63,29 @@ export default function CommunityList({ embedded = false }: { embedded?: boolean
   }
   useEffect(() => { load(); }, []);
 
+  // Tombol bulat (FAB) tab Komunitas → buka form yang sama dengan baris "Komunitas baru".
+  useEffect(() => {
+    if (openCreateKey > 0) {
+      setErr(null);
+      setShowCreate(true);
+    }
+  }, [openCreateKey]);
+
+  // Tombol kembali Android → tutup form dulu.
+  useEffect(() => {
+    if (!showCreate) return;
+    function onBack(e: Event) {
+      const ev = e as CustomEvent<{ handled: { v: boolean } }>;
+      if (ev.detail?.handled.v) return;
+      if (!creating) setShowCreate(false);
+      ev.detail.handled.v = true;
+    }
+    window.addEventListener("app:back", onBack);
+    return () => window.removeEventListener("app:back", onBack);
+  }, [showCreate, creating]);
+
+  const vbox = useVisibleViewport(showCreate);
+
   async function createCommunity() {
     const nm = name.trim();
     if (!nm || creating) return;
@@ -47,6 +101,13 @@ export default function CommunityList({ embedded = false }: { embedded?: boolean
       if (!d.success) throw new Error(d.message || "Gagal");
       setShowCreate(false);
       setName("");
+      // Langsung masuk daftar (tanpa nunggu reload), lalu buka komunitasnya seperti sebelumnya.
+      setCommunities((prev) =>
+        prev.some((c) => c.id === d.community.id)
+          ? prev
+          : [{ pending_count: 0, group_count: 1, ...d.community }, ...prev]
+      );
+      void load();
       router.push(`/communities/${d.community.id}`);
     } catch (e: any) {
       setErr(e?.message || "Gagal buat komunitas");
@@ -103,19 +164,52 @@ export default function CommunityList({ embedded = false }: { embedded?: boolean
         )}
       </div>
 
-      {showCreate && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center" onClick={() => !creating && setShowCreate(false)}>
-          <div className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl p-5" onClick={(e) => e.stopPropagation()}>
-            <div className="text-[17px] font-bold text-slate-900 mb-3">Komunitas baru</div>
-            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") createCommunity(); }} placeholder="Nama komunitas" maxLength={60} className="w-full bg-[color:var(--surface-sunken)] rounded-xl px-4 py-3 text-[15px] outline-none focus:ring-2 focus:ring-[color:var(--ring-brand)] text-slate-900" />
-            {err && <div className="text-xs text-red-600 mt-2">{err}</div>}
-            <div className="flex justify-end gap-2 mt-4">
-              <button type="button" onClick={() => setShowCreate(false)} disabled={creating} className="px-4 py-2 text-sm font-medium text-slate-600">Batal</button>
-              <button type="button" onClick={createCommunity} disabled={!name.trim() || creating} className="px-5 py-2 text-sm font-semibold rounded-full bg-[color:var(--brand-600)] text-white disabled:opacity-40">{creating ? "Membuat…" : "Buat"}</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Portal ke <body>: daftar ini ditaruh di dalam pager geser (punya transform),
+          dan "position: fixed" di dalam elemen ber-transform ikut kotak pager (lebar 5 tab),
+          bukan layar — dulu itu yang bikin form kepotong & ketutup bottom nav. */}
+      {showCreate &&
+        createPortal(
+          <div
+            className="fixed inset-x-0 top-0 h-[100dvh] z-[70] bg-black/40 flex items-end sm:items-center justify-center"
+            style={vbox ? { top: vbox.top, height: vbox.height } : undefined}
+            onClick={() => !creating && setShowCreate(false)}
+          >
+            <form
+              className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl p-5 max-h-full overflow-y-auto"
+              style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void createCommunity();
+              }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="community-new-title"
+            >
+              <div id="community-new-title" className="text-[17px] font-bold text-slate-900 mb-3">Komunitas baru</div>
+              <label htmlFor="community-new-name" className="block text-[13px] font-medium text-slate-600 mb-1.5">
+                Nama komunitas
+              </label>
+              <input
+                id="community-new-name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Mis. Karyawan Solit 03"
+                maxLength={60}
+                enterKeyHint="done"
+                className="w-full bg-[color:var(--surface-sunken)] rounded-xl px-4 py-3 text-[15px] outline-none focus:ring-2 focus:ring-[color:var(--ring-brand)] text-slate-900"
+              />
+              <div className="mt-1 text-right text-[11px] tabular-nums text-slate-400">{name.length}/60</div>
+              {err && <div className="text-xs text-red-600 mt-1">{err}</div>}
+              <div className="flex justify-end gap-2 mt-3">
+                <button type="button" onClick={() => setShowCreate(false)} disabled={creating} className="px-4 py-2 text-sm font-medium text-slate-600">Batal</button>
+                <button type="submit" disabled={!name.trim() || creating} className="px-5 py-2 text-sm font-semibold rounded-full bg-[color:var(--brand-600)] text-white disabled:opacity-40">{creating ? "Membuat…" : "Buat"}</button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
