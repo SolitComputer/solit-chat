@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
+import { broadcastTopic } from "@/lib/realtimeManager";
+import { groupTopic, userTopic } from "@/lib/topics";
 
 type CGroup = {
   id: string;
@@ -256,7 +258,17 @@ function JoinRequestsModal({ groupId, groupName, onClose }: { groupId: string; g
         body: JSON.stringify({ request_id: requestId, action }),
       });
       const d = await r.json();
-      if (d.success) setReqs((prev) => prev.filter((x) => x.id !== requestId));
+      if (d.success) {
+        setReqs((prev) => prev.filter((x) => x.id !== requestId));
+        // ACC → kabari realtime: room grup refetch (pesan sistem + daftar anggota)
+        // & daftar chat tiap anggota (anggota baru langsung lihat grupnya).
+        if (action === "approve" && typeof d.by === "string") {
+          const by = d.by as string;
+          broadcastTopic(groupTopic(groupId), "members", { by });
+          const ids: string[] = Array.isArray(d.member_ids) ? d.member_ids : [];
+          ids.forEach((uid) => broadcastTopic(userTopic(uid), "inbox", { by }));
+        }
+      }
     } finally {
       setBusy(null);
     }

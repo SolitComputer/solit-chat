@@ -90,5 +90,15 @@ export const POST = withAuth(async (req, ctx, user) => {
     .update({ status: action === "approve" ? "approved" : "rejected", decided_at: new Date().toISOString(), decided_by: user.id })
     .eq("id", requestId);
 
+  if (action === "approve") {
+    // Daftar anggota (termasuk yang baru masuk) → client kirim sinyal realtime
+    // ke room grup + inbox tiap anggota (pola broadcast client-side).
+    const { data: mem } = await supabaseAdmin.from("chat_group_members").select("user_id").eq("group_id", id);
+    return NextResponse.json({
+      success: true,
+      by: user.id,
+      member_ids: ((mem ?? []) as any[]).map((m) => m.user_id as string),
+    });
+  }
   return NextResponse.json({ success: true });
 });
