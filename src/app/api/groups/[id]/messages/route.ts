@@ -12,6 +12,7 @@ import { previewFrom } from "@/lib/msgPreview";
 import { extractMentions } from "@/lib/mentions";
 import { attachReactions } from "@/lib/reactions";
 import { listGroupEvents } from "@/lib/groupEvents";
+import { isGroupEventVisibleTo } from "@/lib/groupEventText";
 
 export const runtime = "nodejs";
 
@@ -184,9 +185,7 @@ export const GET = withAuth(async (req, ctx, user) => {
   const evInRange = sinceMs === null ? evRaw : evRaw.filter((e) => Date.parse(e.created_at) >= sinceMs);
   // Ala WA: kabar jadi/berhenti owner cuma dikirim ke orang yang bersangkutan
   // (disaring di server, anggota lain nggak menerimanya sama sekali).
-  const events = evInRange.filter(
-    (e) => (e.event_type !== "owner_added" && e.event_type !== "owner_removed") || e.target_id === user.id
-  );
+  const events = evInRange.filter((e) => isGroupEventVisibleTo(e, user.id));
 
   const withSigned = await attachSignedUrls((msgs ?? []) as any[]);
   const withPolls = await attachPolls(withSigned as any[], user.id);

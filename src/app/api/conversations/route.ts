@@ -5,6 +5,8 @@ import { CHAT_BUCKET } from "@/lib/storage";
 import { previewFrom } from "@/lib/msgPreview";
 import { isMutedUntil } from "@/lib/convState";
 import { hiddenMessageIds } from "@/lib/hiddenMessages";
+import { recentGroupEvents } from "@/lib/groupEvents";
+import { groupEventText, isGroupEventVisibleTo, mergeMemberEvents } from "@/lib/groupEventText";
 
 export const runtime = "nodejs";
 
@@ -390,6 +392,36 @@ export const GET = withAuth(async (req, _ctx, user) => {
 
     // Phase 3B: attach reaction terbaru per group
     await attachLastReactionToGroups(groupItems, allMsgs ?? [], user.id);
+
+    // Pesan sistem grup ("X mengubah foto grup ini", dll) jadi preview kalau
+    // lebih baru dari pesan/reaksi terakhir (ala WA). Nggak nambah unread.
+    const evs = (await recentGroupEvents(gids)).filter(
+      (e) => isGroupEventVisibleTo(e, user.id) && !isCleared(`group:${e.group_id}`, e.created_at)
+    );
+    const evByGroup = new Map<string, typeof evs>();
+    for (const e of evs) {
+      const list = evByGroup.get(e.group_id) ?? [];
+      // Cuma event terbaru per grup (+ baris lain yang dicatat bareng, mis. tambah 3 orang).
+      if (list.length === 0 || (list[0].created_at === e.created_at && list[0].event_type === e.event_type)) {
+        list.push(e);
+        evByGroup.set(e.group_id, list);
+      }
+    }
+    for (const item of groupItems) {
+      const batch = evByGroup.get(item.id);
+      if (!batch || batch.length === 0) continue;
+      const evAt = Date.parse(batch[0].created_at);
+      const lastAt = item.last_time ? Date.parse(item.last_time) : 0;
+      if (!(evAt > lastAt)) continue;
+      const merged = mergeMemberEvents([...batch].reverse())[0];
+      const text = merged ? groupEventText(merged, user.id) : null;
+      if (!text) continue;
+      item.last_message = text;
+      item.last_time = batch[0].created_at;
+      item.last_outgoing = false;
+      item.last_status = undefined;
+      item.last_reaction = null;
+    }
   }
 
   // Filter berdasarkan arsip/tidak

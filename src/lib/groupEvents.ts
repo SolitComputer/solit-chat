@@ -116,3 +116,26 @@ export async function listGroupEvents(
     .filter((e) => (GROUP_EVENT_TYPES as readonly string[]).includes(e.event_type))
     .map((e) => ({ ...e, detail: e.detail ?? null, target_id: e.target_id ?? null }));
 }
+
+/**
+ * Event terbaru per grup (buat preview daftar chat). Dikembalikan urut
+ * terbaru → lama, maks ~300 baris total; pemanggil yang memilih per grup.
+ * Lunak: gagal / tabel belum ada → [].
+ */
+export async function recentGroupEvents(groupIds: string[]): Promise<GroupEvent[]> {
+  if (groupIds.length === 0) return [];
+  for (const cols of COLSETS) {
+    const res = await supabaseAdmin
+      .from("chat_group_events")
+      .select(cols)
+      .in("group_id", groupIds)
+      .order("created_at", { ascending: false })
+      .limit(300);
+    if (!res.error) {
+      return ((res.data ?? []) as unknown as GroupEvent[])
+        .filter((e) => (GROUP_EVENT_TYPES as readonly string[]).includes(e.event_type))
+        .map((e) => ({ ...e, detail: e.detail ?? null, target_id: e.target_id ?? null }));
+    }
+  }
+  return [];
+}
