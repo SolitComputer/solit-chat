@@ -21,6 +21,11 @@ const MiraChart = dynamic(() => import("@/components/MiraChart"), {
   loading: () => <div className="mt-2 h-[230px] w-[min(520px,72vw)] rounded-lg bg-black/5 animate-pulse" />,
 });
 
+const MiraDiagram = dynamic(() => import("@/components/MiraDiagram"), {
+  ssr: false,
+  loading: () => <div className="mt-2 h-[230px] w-[min(560px,72vw)] rounded-lg bg-black/5 animate-pulse" />,
+});
+
 type MiraMsg = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -686,7 +691,13 @@ export default function MiraRoom() {
                               {renderContent(parsed.text)}
                             </div>
                           )}
-                          {!mine && m.metadata?.chart ? <MiraChart raw={m.metadata.chart} /> : null}
+                          {!mine && m.metadata?.chart ? (
+                            m.metadata.chart.jenis === "diagram" ? (
+                              <MiraDiagram raw={m.metadata.chart} />
+                            ) : (
+                              <MiraChart raw={m.metadata.chart} />
+                            )
+                          ) : null}
                           {showOptions && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               {parsed.options.map((opt) => (
