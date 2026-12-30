@@ -20,6 +20,8 @@ import ThemeToggle from "@/components/ThemeToggle";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
+import { canUseAlya } from "@/lib/alya/access";
+import AlyaAvatar from "@/components/alya/AlyaAvatar";
 import { getAllDrafts } from "@/lib/drafts";
 import CommunityList from "@/components/CommunityList";
 // a
@@ -40,7 +42,7 @@ type Conv = {
   last_status?: "sent" | "delivered" | "read";
   // BATCH 1: tandai AI row (Mira/Melody) — nggak force-pin lagi, ikut urut
   // by last_time bareng chat biasa. renderRow bakal gambar avatar khusus.
-  is_ai?: "mira" | "melody";
+  is_ai?: "mira" | "melody" | "alya";
   // Phase 3B: reaction terbaru di conversation (kalau ada, UI tampilin
   // "You reacted X to: ..." ala WA Web menggantikan last_message)
   last_reaction?: {
@@ -148,6 +150,8 @@ export default function Sidebar() {
   const [miraLast, setMiraLast] = useState<{ text: string; time: string | null } | null>(null);
   // BATCH 1: pesan terakhir Melody — buat urut row Melody bareng chat lain.
   const [melodyLast, setMelodyLast] = useState<{ text: string; time: string | null } | null>(null);
+  // Pesan terakhir Alya, untuk preview & urutan barisnya.
+  const [alyaLast, setAlyaLast] = useState<{ text: string; time: string | null } | null>(null);
   // BATCH 4a: presence map (userId → last_seen ISO | null) untuk titik hijau
   // di avatar DM. Hanya untuk type === "dm" & bukan AI.
   const [presenceMap, setPresenceMap] = useState<Record<string, string | null>>({});
@@ -349,6 +353,29 @@ export default function Sidebar() {
     };
   }, [me, pathname]);
 
+  // Preview Alya: baris pertama saja (judul laporan), bukan isi tabelnya.
+  useEffect(() => {
+    if (!me || !canUseAlya({ role: me.role, roles: me.roles })) return;
+    let alive = true;
+    (async () => {
+      try {
+        const r = await fetch("/api/alya/messages?limit=1");
+        const d = await r.json();
+        if (!alive || !d?.success || !Array.isArray(d.messages) || d.messages.length === 0) return;
+        const last = d.messages[d.messages.length - 1];
+        setAlyaLast({
+          text: String(last.content ?? "").trim().split("\n")[0].replace(/\*\*/g, ""),
+          time: last.created_at ?? null,
+        });
+      } catch {
+        /* gagal → biarin teks bawaan */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [me, pathname]);
+
   // BATCH 4a: fetch presence batch untuk DM di daftar chat; poll tiap 30s.
   // Kumpulin id user DM (type==="dm" & bukan AI) dari convs + archivedConvs.
   // Satu request batch per putaran — hemat.
@@ -460,8 +487,22 @@ export default function Sidebar() {
         is_ai: "melody",
       });
     }
+    if (canUseAlya({ role: me.role, roles: me.roles })) {
+      rows.push({
+        type: "dm",
+        id: "__alya__",
+        name: "Alya",
+        profile_photo_url: null,
+        last_message: alyaLast?.text || "Asisten Akuntansi · laba rugi, neraca & jurnal",
+        last_time: alyaLast?.time ?? null,
+        unread_count: 0,
+        pinned_at: null,
+        archived_at: null,
+        is_ai: "alya",
+      });
+    }
     return rows;
-  }, [me, miraLast, melodyLast]);
+  }, [me, miraLast, melodyLast, alyaLast]);
 
   // Sort Conv seperti server: pinned_at desc dulu, lalu last_time desc.
   const sortConvs = useCallback((list: Conv[]): Conv[] => {
@@ -816,9 +857,11 @@ export default function Sidebar() {
       ? "/mira"
       : isAi === "melody"
         ? "/melody"
-        : c.type === "dm"
-          ? `/dm/${c.id}`
-          : `/group/${c.id}`;
+        : isAi === "alya"
+          ? "/alya"
+          : c.type === "dm"
+            ? `/dm/${c.id}`
+            : `/group/${c.id}`;
     const active = pathname === href;
     return (
       <Link
@@ -892,6 +935,8 @@ export default function Sidebar() {
                 <circle cx="18" cy="16" r="3" />
               </svg>
             </span>
+          ) : isAi === "alya" ? (
+            <AlyaAvatar size={52} />
           ) : c.type === "dm" && !c.is_ai ? (
             // BATCH 3 #2: tap avatar DM → popup foto profil (bukan buka chat).
             <button
@@ -960,7 +1005,7 @@ export default function Sidebar() {
           )}
           {/* Badge bintang AI (ganti badge grup) */}
           {isAi && (
-            <span className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] ${isAi === "melody" ? "text-fuchsia-600" : "text-[color:var(--brand-600)]"}`}>
+            <span className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-[color:var(--border-default)] ${isAi === "melody" ? "text-fuchsia-600" : isAi === "alya" ? "text-indigo-600 dark:text-indigo-300" : "text-[color:var(--brand-600)]"}`}>
               <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M12 2l2.6 5.9L21 9l-4.7 4.1L18 20l-6-3.4L6 20l1.7-6.9L3 9l6.4-1.1L12 2z" />
               </svg>
@@ -972,7 +1017,7 @@ export default function Sidebar() {
             <div className={`text-[15px] truncate flex items-center gap-1 ${c.unread_count > 0 || c.marked_unread ? "font-bold text-slate-900" : "font-semibold text-slate-900"}`}>
               <span className="truncate">{c.name}{isSelfRow ? " (Anda)" : ""}</span>
               {isAi && (
-                <span className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${isAi === "melody" ? "bg-fuchsia-50 text-fuchsia-700" : "bg-[color:var(--brand-50)] text-[color:var(--brand-700)]"}`}>
+                <span className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${isAi === "melody" ? "bg-fuchsia-50 text-fuchsia-700" : isAi === "alya" ? "bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300" : "bg-[color:var(--brand-50)] text-[color:var(--brand-700)]"}`}>
                   AI
                 </span>
               )}

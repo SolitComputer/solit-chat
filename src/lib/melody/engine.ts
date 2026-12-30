@@ -12,6 +12,7 @@
 //   state fallback provider dengan POS.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { fetchAllRows } from "@/lib/supabaseFetch";
+import { wrapUntrustedText } from "@/lib/ai/untrusted";
 import {
   MEMBER_COMMON_TOOLS,
   canUseCashflowTool,
@@ -58,15 +59,6 @@ function getDeepSeekKey(): string {
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const toWibDate = (iso: string) => new Date(new Date(iso).getTime() + WIB_OFFSET_MS).toISOString().slice(0, 10);
 const toWibTime = (iso: string) => new Date(new Date(iso).getTime() + WIB_OFFSET_MS).toISOString().slice(11, 19) + " WIB";
-
-// Field bebas (customer_name, analisa teknisi, dst) dibungkus delimiter supaya
-// model tahu ini KUTIPAN DATA, bukan instruksi baru (prompt injection).
-function wrapUntrustedText(text: unknown): string | null {
-  if (text === null || text === undefined) return null;
-  const s = String(text).trim();
-  if (!s) return null;
-  return `<untrusted_data>${s}</untrusted_data>`;
-}
 
 function toIntSafe(value: any, fallback: number, max?: number): number {
   const parsed = typeof value === "number" ? value : parseInt(String(value ?? "").replace(/[^0-9-]/g, ""), 10);

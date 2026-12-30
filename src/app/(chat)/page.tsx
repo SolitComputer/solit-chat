@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
+import { canUseAlya } from "@/lib/alya/access";
+import { AlyaIcon } from "@/components/alya/AlyaAvatar";
 import ForwardModal from "@/components/ForwardModal";
 
 type Me = { id: string; name: string; role: string; roles?: string[] };
@@ -22,6 +24,7 @@ export default function Page() {
   // Role-gate: tombol Mira & Melody hanya tampil kalau user punya akses
   const showMira = !!me && canUseMira({ role: me.role, roles: me.roles });
   const showMelody = !!me && canUseMelody({ role: me.role, roles: me.roles });
+  const showAlya = !!me && canUseAlya({ role: me.role, roles: me.roles });
 
   // "Kirim Dokumen" flow — ala WA Web:
   // 1. Klik tombol → buka file picker native OS
@@ -172,6 +175,11 @@ export default function Page() {
             }
           />
         )}
+
+        {/* Tanya Alya (role-gated) */}
+        {showAlya && (
+          <QuickAction label="Tanya Alya" color="indigo" onClick={() => router.push("/alya")} icon={<AlyaIcon size={26} />} />
+        )}
       </div>
 
       {/* Hidden file input — di-trigger oleh "Kirim Dokumen" */}
@@ -207,7 +215,7 @@ function QuickAction({
 }: {
   label: string;
   icon: React.ReactNode;
-  color: "brand" | "emerald" | "fuchsia" | "amber";
+  color: "brand" | "emerald" | "fuchsia" | "amber" | "indigo";
   onClick: () => void;
 }) {
   const colorMap = {
@@ -219,6 +227,8 @@ function QuickAction({
       "bg-fuchsia-50 text-fuchsia-700 hover:bg-fuchsia-100 dark:bg-fuchsia-900/30 dark:text-fuchsia-300 dark:hover:bg-fuchsia-900/50",
     amber:
       "bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50",
+    indigo:
+      "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-300 dark:hover:bg-indigo-900/50",
   };
   return (
     <button

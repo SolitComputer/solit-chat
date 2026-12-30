@@ -6,6 +6,9 @@ import EmptyState from "@/components/EmptyState";
 import { ChatListSkeleton } from "@/components/Skeleton";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
+import { canUseAlya } from "@/lib/alya/access";
+import AlyaAvatar from "@/components/alya/AlyaAvatar";
+import AlyaBadge from "@/components/alya/AlyaBadge";
 
 type U = { id: string; name: string; role: string; profile_photo_url?: string | null };
 type Me = { id: string; name: string; role: string; roles?: string[]; profile_photo_url?: string | null };
@@ -38,6 +41,7 @@ export default function PilihKontakPage() {
 
   const showMira = !!me && canUseMira({ role: me.role, roles: me.roles });
   const showMelody = !!me && canUseMelody({ role: me.role, roles: me.roles });
+  const showAlya = !!me && canUseAlya({ role: me.role, roles: me.roles });
 
   const term = q.toLowerCase().trim();
   const filtered = useMemo(
@@ -45,7 +49,7 @@ export default function PilihKontakPage() {
     [users, term]
   );
 
-  const totalCount = users.length + (showMira ? 1 : 0) + (showMelody ? 1 : 0);
+  const totalCount = users.length + (showMira ? 1 : 0) + (showMelody ? 1 : 0) + (showAlya ? 1 : 0);
 
   const matchesTerm = (name: string) => !term || name.toLowerCase().includes(term);
 
@@ -174,7 +178,7 @@ export default function PilihKontakPage() {
         )}
 
         {/* AI Section */}
-        {(showMira || showMelody) && (
+        {(showMira || showMelody || showAlya) && (
           <>
             <div className="px-4 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               AI
@@ -236,6 +240,24 @@ export default function PilihKontakPage() {
                   </div>
                   <div className="text-[13px] text-slate-500 dark:text-slate-400 truncate">
                     AI CEO · analisa stok, sales & absen
+                  </div>
+                </div>
+              </button>
+            )}
+            {showAlya && matchesTerm("Alya") && (
+              <button
+                type="button"
+                onClick={() => router.push("/alya")}
+                className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-700 text-left transition-colors"
+              >
+                <AlyaAvatar size={48} />
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-[15px] text-slate-900 dark:text-slate-100 truncate flex items-center gap-1.5">
+                    <span>Alya</span>
+                    <AlyaBadge />
+                  </div>
+                  <div className="text-[13px] text-slate-500 dark:text-slate-400 truncate">
+                    Asisten Akuntansi · laba rugi, neraca & jurnal
                   </div>
                 </div>
               </button>

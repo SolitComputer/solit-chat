@@ -4,6 +4,9 @@ import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 import { canUseMira } from "@/lib/mira/access";
 import { canUseMelody } from "@/lib/melody/access";
+import { canUseAlya } from "@/lib/alya/access";
+import AlyaAvatar from "@/components/alya/AlyaAvatar";
+import AlyaBadge from "@/components/alya/AlyaBadge";
 
 type U = { id: string; name: string; role: string; profile_photo_url?: string | null };
 
@@ -52,16 +55,17 @@ export default function NewChatModal({ onClose, onPick }: Props) {
   // Role gating pakai helper yang sama dgn Sidebar (identitas selalu dari JWT).
   const showMira = !!me && canUseMira({ role: me.role, roles: me.roles });
   const showMelody = !!me && canUseMelody({ role: me.role, roles: me.roles });
+  const showAlya = !!me && canUseAlya({ role: me.role, roles: me.roles });
   const qTerm = q.toLowerCase().trim();
   const aiMatchesQuery = (name: string) => !qTerm || name.toLowerCase().includes(qTerm);
-  const aiVisible = (showMira && aiMatchesQuery("Mira")) || (showMelody && aiMatchesQuery("Melody"));
+  const aiVisible = (showMira && aiMatchesQuery("Mira")) || (showMelody && aiMatchesQuery("Melody")) || (showAlya && aiMatchesQuery("Alya"));
   // Pesan Anda (catatan pribadi) — biar bisa kecari juga lewat search.
   const selfMatches =
     !!me && (!qTerm || me.name.toLowerCase().includes(qTerm) || "pesan anda catatan pribadi saya".includes(qTerm));
 
-  function openAi(slug: "mira" | "melody") {
+  function openAi(slug: "mira" | "melody" | "alya") {
     onClose();
-    router.push(slug === "mira" ? "/mira" : "/melody");
+    router.push(`/${slug}`);
   }
 
   return (
@@ -180,6 +184,22 @@ export default function NewChatModal({ onClose, onPick }: Props) {
                       </span>
                     </div>
                     <div className="text-xs text-slate-600 truncate">AI CEO · analisa stok, sales & absen</div>
+                  </div>
+                </button>
+              )}
+              {showAlya && aiMatchesQuery("Alya") && (
+                <button
+                  type="button"
+                  onClick={() => openAi("alya")}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 active:bg-slate-100 text-left transition"
+                >
+                  <AlyaAvatar size={40} />
+                  <div className="flex-1 min-w-0">
+                    <div className="font-semibold text-sm text-slate-900 truncate flex items-center gap-1.5">
+                      <span>Alya</span>
+                      <AlyaBadge />
+                    </div>
+                    <div className="text-xs text-slate-600 truncate">Asisten Akuntansi · laba rugi, neraca & jurnal</div>
                   </div>
                 </button>
               )}

@@ -16,6 +16,7 @@ export default function ChatShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/groups/") ||
     pathname === "/mira" ||
     pathname === "/melody" ||
+    pathname === "/alya" ||
          pathname === "/pilih-kontak" ||
     pathname === "/berbintang" ||
     pathname.startsWith("/communities");
