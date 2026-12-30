@@ -10,6 +10,8 @@ import { MessageListSkeleton } from "@/components/Skeleton";
 import type { AlyaMessage } from "@/lib/alya/types";
 import { formatDateSeparator, formatTime } from "@/lib/format";
 import { parseMiraOptions } from "@/lib/mira/options";
+import { useAutoGrow } from "@/lib/useAutoGrow";
+import { isTouchDeviceNow } from "@/lib/useIsTouch";
 
 const PAGE_SIZE = 50;
 const LOAD_ERROR = "Riwayat chat belum bisa dimuat. Coba buka lagi sebentar lagi.";
@@ -50,6 +52,7 @@ export default function AlyaRoom() {
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, input);
   // Tinggi area sebelum pesan lama ditambahkan, supaya posisi baca tidak loncat.
   const heightBeforeOlder = useRef<number | null>(null);
 
@@ -126,7 +129,8 @@ export default function AlyaRoom() {
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // HP: Enter = baris baru, kirim lewat tombol. Laptop: Enter = kirim.
+    if (e.key === "Enter" && !e.shiftKey && !isTouchDeviceNow()) {
       e.preventDefault();
       send(input);
     }

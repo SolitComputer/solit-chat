@@ -14,7 +14,8 @@ import MultiPhotoPreview from "@/components/MultiPhotoPreview";
 import MentionPicker, { MentionPick } from "@/components/MentionPicker";
 import type { GroupMember } from "@/components/GroupInfoPanel";
 import { formatBytes } from "@/lib/format";
-import { useIsTouch } from "@/lib/useIsTouch";
+import { useAutoGrow } from "@/lib/useAutoGrow";
+import { isTouchDeviceNow, useIsTouch } from "@/lib/useIsTouch";
 import type { BubbleMsg } from "@/lib/chatTypes";
 import { avatarColor } from "@/lib/avatar";
 import { injectMention } from "@/lib/mentions";
@@ -109,6 +110,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const fileRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, text);
   const draftKeyRef = useRef<string | undefined>(undefined);
   // Tombol kamera: tap = kamera foto, tahan = rekam pesan kamera (video note).
   const camPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -812,7 +814,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 return;
               }
             }
-            if (e.key === "Enter" && !e.shiftKey) {
+            // HP: Enter = baris baru, kirim lewat tombol. Laptop: Enter = kirim.
+            if (e.key === "Enter" && !e.shiftKey && !isTouchDeviceNow()) {
               e.preventDefault();
               handleSend();
             } else if (e.key === "Escape") {
@@ -823,7 +826,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           placeholder={editing ? "Edit pesan..." : file ? "Tambahkan keterangan..." : "Ketik pesan"}
            rows={1}
           disabled={disabled || uploading}
-className="order-2 md:order-3 flex-1 min-w-0 bg-[color:var(--surface-sunken)] rounded-full px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] max-md:!bg-transparent max-md:!ring-0 max-md:!px-1.5 disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white dark:focus:bg-slate-800 transition-all text-slate-900 dark:text-slate-100 caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+className="order-2 md:order-3 flex-1 min-w-0 bg-[color:var(--surface-sunken)] rounded-[20px] px-4 py-2 text-sm outline-none resize-none max-h-32 min-h-[40px] max-md:!bg-transparent max-md:!ring-0 max-md:!px-1.5 disabled:opacity-60 ring-1 ring-transparent focus:ring-2 focus:ring-[color:var(--ring-brand)] focus:bg-white dark:focus:bg-slate-800 transition-all text-slate-900 dark:text-slate-100 caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
 
         {/* Kamera: cuma saat kolom kosong (mulai ngetik → disembunyikan, ala WA). */}

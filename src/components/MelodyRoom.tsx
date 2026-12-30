@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { formatTime, formatDateSeparator } from "@/lib/format";
+import { useAutoGrow } from "@/lib/useAutoGrow";
+import { isTouchDeviceNow } from "@/lib/useIsTouch";
 
 type MelodyMsg = {
   id: string;
@@ -100,6 +102,7 @@ export default function MelodyRoom() {
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, input);
   const firstScrollRef = useRef(true);
 
   const load = useCallback(async () => {
@@ -155,7 +158,8 @@ export default function MelodyRoom() {
   }
 
   function onKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // HP: Enter = baris baru, kirim lewat tombol. Laptop: Enter = kirim.
+    if (e.key === "Enter" && !e.shiftKey && !isTouchDeviceNow()) {
       e.preventDefault();
       send();
     }

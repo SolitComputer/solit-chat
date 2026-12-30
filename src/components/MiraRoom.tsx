@@ -6,6 +6,8 @@ import { MessageListSkeleton } from "@/components/Skeleton";
 import EmptyState from "@/components/EmptyState";
 import { Lightbox } from "@/components/AttachmentView";
 import { formatTime, formatDateSeparator } from "@/lib/format";
+import { useAutoGrow } from "@/lib/useAutoGrow";
+import { isTouchDeviceNow } from "@/lib/useIsTouch";
 import { parseMiraOptions, type MiraOption } from "@/lib/mira/options";
 import { renderContent } from "@/components/ai/MessageContent";
 import ContextMenu, { MenuAction, MenuItem } from "@/components/ContextMenu";
@@ -113,6 +115,7 @@ export default function MiraRoom() {
   const [dragActive, setDragActive] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, input);
   const fileRef = useRef<HTMLInputElement>(null);
   // State reply (gaya WhatsApp) — kutipan tampil di bar atas composer.
   const [replyingTo, setReplyingTo] = useState<{
@@ -454,7 +457,8 @@ export default function MiraRoom() {
   }
 
   function onKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // HP: Enter = baris baru, kirim lewat tombol. Laptop: Enter = kirim.
+    if (e.key === "Enter" && !e.shiftKey && !isTouchDeviceNow()) {
       e.preventDefault();
       send();
     }

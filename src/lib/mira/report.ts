@@ -230,21 +230,21 @@ function buildReportDataBlock(agg: WeeklyReportAggregate): string {
   const kategoriBlock = c.byKategoriKeluar.length === 0
     ? "- (tidak ada pengeluaran minggu ini)"
     : c.byKategoriKeluar
-        .map(
-          (k, i) =>
-            `${i + 1}. ${k.kategori} — ${rupiah(k.total)} (${k.jumlah} entry)`
-        )
-        .join("\n");
+      .map(
+        (k, i) =>
+          `${i + 1}. ${k.kategori} — ${rupiah(k.total)} (${k.jumlah} entry)`
+      )
+      .join("\n");
 
   const topBlock = c.topPengeluaran.length === 0
     ? "- (tidak ada pengeluaran minggu ini)"
     : c.topPengeluaran
-        .map(
-          (t, i) =>
-            `${i + 1}. [${t.tanggal}] ${t.kategori} — ${rupiah(t.nominal)}` +
-            (t.keterangan ? ` · catatan: <untrusted_data>${t.keterangan}</untrusted_data>` : "")
-        )
-        .join("\n");
+      .map(
+        (t, i) =>
+          `${i + 1}. [${t.tanggal}] ${t.kategori} — ${rupiah(t.nominal)}` +
+          (t.keterangan ? ` · catatan: <untrusted_data>${t.keterangan}</untrusted_data>` : "")
+      )
+      .join("\n");
 
   const pctStr = (v: number | null) => (v === null ? "N/A" : `${v >= 0 ? "+" : ""}${v}%`);
 
@@ -304,15 +304,15 @@ function fallbackReport(agg: WeeklyReportAggregate): string {
   const kategori = c.byKategoriKeluar.length === 0
     ? "_(tidak ada pengeluaran)_"
     : c.byKategoriKeluar
-        .slice(0, 8)
-        .map((k) => `- **${k.kategori}** — ${rupiah(k.total)} (${k.jumlah} entry)`)
-        .join("\n");
+      .slice(0, 8)
+      .map((k) => `- **${k.kategori}** — ${rupiah(k.total)} (${k.jumlah} entry)`)
+      .join("\n");
 
   const top = c.topPengeluaran.length === 0
     ? "_(tidak ada pengeluaran)_"
     : c.topPengeluaran
-        .map((t) => `- ${t.tanggal} · **${t.kategori}** — ${rupiah(t.nominal)}`)
-        .join("\n");
+      .map((t) => `- ${t.tanggal} · **${t.kategori}** — ${rupiah(t.nominal)}`)
+      .join("\n");
 
   return (
     `📊 **Laporan Keuangan Mingguan Mira**\n` +
@@ -339,7 +339,7 @@ export async function generateWeeklyReportNarration(agg: WeeklyReportAggregate):
     const userBlock = `Berikut DATA LAPORAN untuk minggu ini. Pakai angka ini persis, jangan mengarang.\n\n${buildReportDataBlock(agg)}`;
     const res = await anthropic.messages.create({
       model,
-      max_tokens: 1500,
+      max_tokens: 4000,
       system: WEEKLY_REPORT_PROMPT,
       messages: [{ role: "user", content: userBlock }],
     });
@@ -347,7 +347,10 @@ export async function generateWeeklyReportNarration(agg: WeeklyReportAggregate):
       .filter((p: any) => p?.type === "text")
       .map((p: any) => String(p.text ?? ""));
     const text = textParts.join("\n").trim();
-    if (!text) return { text: fallbackReport(agg), usedFallback: true, aggregate: agg };
+    // Kepotong batas max_tokens → jangan dikirim seolah utuh, pakai laporan baku dari kode.
+    const kepotong = res.stop_reason === "max_tokens";
+    if (kepotong) console.error("[mira weekly-report] narasi kepotong max_tokens, pakai laporan baku");
+    if (!text || kepotong) return { text: fallbackReport(agg), usedFallback: true, aggregate: agg };
     return { text, usedFallback: false, aggregate: agg };
   } catch (err) {
     console.error("[mira weekly-report] gagal panggil Claude:", (err as any)?.message ?? err);
