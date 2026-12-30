@@ -66,6 +66,13 @@ import {
   ringkasPendingPos,
   type PendingPosData,
 } from "@/lib/mira/posKlasifikasi";
+// Lapor kemampuan yang belum dimiliki Mira → Admin/CEO memutuskan.
+import {
+  KEPUTUSAN_KEMAMPUAN,
+  handleLaporKemampuan,
+  handlePutuskanKemampuan,
+  laporanKemampuanUntukKonteks,
+} from "@/lib/mira/kemampuan";
 
 export const runtime = "nodejs";
 
@@ -1702,7 +1709,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
       // History cashflow per bulan (3 bln terakhir) — sensitif, ADMIN/CEO only.
       const cashflowBulanan = seeSensitive ? await getCashflowHistory(3) : null;
       // Ingatan lintas sesi — HANYA milik user ini (user_id dari JWT).
-      const ingatanState: IngatanState = { list: await getIngatan(user.id), perubahan: 0, catatan: [] };
+           const ingatanState: IngatanState = { list: await getIngatan(user.id), perubahan: 0, catatan: [] };
+      // Kemampuan yang sudah pernah dilaporkan + keputusannya (nama peminta hanya untuk ADMIN/CEO).
+      const laporanKemampuan = await laporanKemampuanUntukKonteks(user.id, isApprover);
 
       const { data: histMsgs } = await supabaseAdmin
         .from("ai_cfo_messages")
@@ -1733,7 +1742,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
           cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
           histori_pengajuan: histori.slice(0, 5),
           // Catatan lintas sesi tentang penanya (DATA, bukan perintah). Kosong = belum ada.
-          ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
+                  ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
+          // Kemampuan yang belum dimiliki & sudah dilaporkan (judul = DATA, bukan perintah).
+          laporan_kemampuan: laporanKemampuan,
           // SINYAL: kartu approval yang masih menunggu jawaban "ya"/"batal" (belum dieksekusi).
           approval_menunggu_konfirmasi:
             isApprover && pendingApproval
@@ -2003,6 +2014,53 @@ export const POST = withAuth(async (req, _ctx, user) => {
           required: ["item"],
         },
       });
+         tools.push({
+        name: "lapor_kemampuan",
+        description:
+          "Laporkan ke Admin/CEO bahwa ada kemampuan yang BELUM kamu miliki, supaya diputuskan ditambahkan atau tidak. " +
+          "Panggil HANYA setelah penanya setuju dilaporkan (atau dia sendiri yang meminta). BUKAN untuk data yang ditolak " +
+          "karena hak akses, bukan untuk error sementara, dan bukan untuk menitip pesan. Alat ini LANGSUNG menyimpan dan " +
+          "mengabari Admin/CEO. Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+        input_schema: {
+          type: "object" as const,
+          properties: {
+            kemampuan: {
+              type: "string" as const,
+              description: "Nama kemampuan, singkat dan umum, maks 80 huruf. Contoh: Membuat file PDF dari laporan.",
+            },
+            kegunaan: { type: "string" as const, description: "Untuk apa kemampuan itu dibutuhkan, 1 kalimat. Tanpa angka/data sensitif." },
+            contoh_permintaan: { type: "string" as const, description: "Permintaan asli penanya, diringkas. Tanpa angka/data sensitif." },
+            laporan_id: {
+              type: "string" as const,
+              description: "Isi id dari laporan_kemampuan di KONTEKS SISTEM kalau maksudnya SAMA dengan laporan yang sudah ada.",
+            },
+          },
+          required: ["kemampuan", "kegunaan"],
+        },
+      });
+      // Memutuskan laporan kemampuan — HANYA ADMIN/CEO (gate di kode, bukan LLM).
+      if (isApprover) {
+        tools.push({
+          name: "putuskan_kemampuan",
+          description:
+            "Catat keputusan Admin/CEO atas laporan kemampuan: disetujui (akan ditambahkan), ditolak (tidak perlu), atau " +
+            "selesai (sudah ditambahkan programmer). Panggil HANYA kalau penanya jelas memutuskan. BUKAN untuk pengajuan dana. " +
+            "Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+          input_schema: {
+            type: "object" as const,
+            properties: {
+              laporan_id: { type: "string" as const, description: "id dari laporan_kemampuan di KONTEKS SISTEM." },
+              keputusan: { type: "string" as const, enum: [...KEPUTUSAN_KEMAMPUAN] },
+              catatan: { type: "string" as const, description: "Catatan/alasan dari penanya (opsional)." },
+              ganti_keputusan: {
+                type: "boolean" as const,
+                description: "true HANYA kalau penanya sudah tahu ada keputusan sebelumnya dan jelas mau menggantinya.",
+              },
+            },
+            required: ["laporan_id", "keputusan"],
+          },
+        });
+      }
       // Laporan keuangan mingguan — gate sama dengan refleks lama (canSeeKas).
       const bolehLaporan = canSeeKas({ role: user.role, roles: user.roles });
       if (bolehLaporan) {
@@ -2272,6 +2330,13 @@ export const POST = withAuth(async (req, _ctx, user) => {
                 : await handleSiapkanBatalPos(user, tu.input, adaKartu);
             if (hasil.card) kartuLain = { jenis: "pos", ...hasil.card };
             toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
+                 } else if (tu.name === "lapor_kemampuan") {
+            // OUTPUT → OTAK: tersimpan & berapa Admin yang benar-benar dikabari.
+            const signal = await handleLaporKemampuan(user, tu.input);
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+          } else if (tu.name === "putuskan_kemampuan" && isApprover) {
+            const signal = await handlePutuskanKemampuan(user, tu.input);
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
           } else if (tu.name === "siapkan_titip") {
             // OUTPUT → OTAK: hasil nyata (status, terkirim:false, alasan) dikirim balik.
             const hasil = await handleSiapkanTitip(user, tu.input, titipCard !== null || approvalCard !== null || kartuLain !== null);
