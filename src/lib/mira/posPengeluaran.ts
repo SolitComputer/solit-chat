@@ -8,6 +8,7 @@
 export const KELOMPOK_PENGELUARAN = {
   OPERASIONAL: "Operasional",
   PERBELANJAAN: "Perbelanjaan",
+  NON_BISNIS: "Non-Bisnis", // ⬅️ BARU: pengeluaran yang tidak memberi keuntungan ke Solit (pribadi/sosial)
 } as const;
 export type KelompokPengeluaran = keyof typeof KELOMPOK_PENGELUARAN;
 
@@ -28,6 +29,7 @@ export const POS_OPERASIONAL = {
   SALES: "Sales",
   MASAK: "Masak",
   PENGELUARAN_UMUM: "Pengeluaran Umum",
+  BUKAN_BIAYA: "Bukan Biaya (Kasbon / Hutang / Piutang)", // ⬅️ BARU: uang keluar yang akan kembali / bukan beban
 } as const;
 
 export const POS_PERBELANJAAN = {
@@ -38,17 +40,25 @@ export const POS_PERBELANJAAN = {
   ASET_TETAP: "Aset Tetap",
 } as const;
 
+// ⬅️ BARU: Non-Bisnis — di-ACC CEO tapi tidak ada keuntungannya untuk Solit.
+export const POS_NON_BISNIS = {
+  PRIBADI: "Pribadi", // keperluan pribadi owner/karyawan yang tidak dikembalikan
+  SOSIAL: "Sosial / Bantuan", // sumbangan, donasi, santunan, bantuan ke pihak luar
+} as const;
+
 export type PosOperasional = keyof typeof POS_OPERASIONAL;
 export type PosPerbelanjaan = keyof typeof POS_PERBELANJAAN;
-export type PosPengeluaran = PosOperasional | PosPerbelanjaan;
+export type PosNonBisnis = keyof typeof POS_NON_BISNIS;
+export type PosPengeluaran = PosOperasional | PosPerbelanjaan | PosNonBisnis;
 
 export const POS_BY_KELOMPOK: Record<KelompokPengeluaran, Readonly<Record<string, string>>> = {
   OPERASIONAL: POS_OPERASIONAL,
   PERBELANJAAN: POS_PERBELANJAAN,
+  NON_BISNIS: POS_NON_BISNIS,
 };
 
 // Semua uang keluar WAJIB punya Kelompok + Pos — termasuk kasbon, cicilan, hutang,
-// piutang, barang dalam perjalanan, dll. (Kasbon/Cicilan → Operasional · Pengeluaran Umum.)
+// piutang, barang dalam perjalanan, dll. (Kasbon/Cicilan/Hutang/Piutang → Operasional · Bukan Biaya.)
 // Daftar pengecualian sengaja dikosongkan; kalau suatu saat ada kategori yang mau
 // dikecualikan lagi, tambahkan kodenya di sini.
 export const NON_BIAYA_CATEGORIES: readonly string[] = [];
@@ -63,7 +73,7 @@ export function needsPos(direction: string | null | undefined, category: string 
 }
 
 export function isKelompok(v: unknown): v is KelompokPengeluaran {
-  return v === "OPERASIONAL" || v === "PERBELANJAAN";
+  return v === "OPERASIONAL" || v === "PERBELANJAAN" || v === "NON_BISNIS";
 }
 
 export function isKelompokPengajuan(v: unknown): v is KelompokPengajuan {

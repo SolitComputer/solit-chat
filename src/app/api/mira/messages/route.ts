@@ -2052,7 +2052,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
                   type: "object" as const,
                   properties: {
                     id: { type: "string" as const, description: "id baris cashflow_entries (UUID)." },
-                    kelompok: { type: "string" as const, enum: ["OPERASIONAL", "PERBELANJAAN"] },
+                    kelompok: { type: "string" as const, enum: ["OPERASIONAL", "PERBELANJAAN", "NON_BISNIS"] },
                     pos: { type: "string" as const, description: "Kode pos sesuai kelompoknya." },
                     alasan: { type: "string" as const, description: "Alasan singkat (dari keterangan/foto/pengaju)." },
                   },
