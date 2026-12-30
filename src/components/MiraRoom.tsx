@@ -15,6 +15,7 @@ import ForwardModal from "@/components/ForwardModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { useClearChatNotification } from "@/lib/nativeNotif";
 import dynamic from "next/dynamic";
+import MiraProfil from "@/components/MiraProfil";
 import MiraSumber from "@/components/MiraSumber";
 
 const MiraChart = dynamic(() => import("@/components/MiraChart"), {
@@ -137,6 +138,7 @@ export default function MiraRoom() {
   const [loadingMore, setLoadingMore] = useState(false);
   const prependRef = useRef<{ h: number; t: number } | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [profilTerbuka, setProfilTerbuka] = useState(false);
   // Context menu (long-press / klik-kanan) + forward — biar Mira punya
   // Teruskan/Salin kayak chat biasa.
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; msg: MiraMsg } | null>(null);
@@ -524,14 +526,21 @@ export default function MiraRoom() {
             <polyline points="12 19 5 12 12 5" />
           </svg>
         </button>
-        <MiraAvatar size={40} />
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center">
-            <div className="text-[15px] font-semibold text-slate-900 truncate">Mira</div>
-            <MiraBadge />
+        <button
+          type="button"
+          onClick={() => setProfilTerbuka(true)}
+          className="flex flex-1 min-w-0 items-center gap-3 text-left"
+          title="Lihat profil dan memori Mira"
+        >
+          <MiraAvatar size={40} />
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center">
+              <div className="text-[15px] font-semibold text-slate-900 truncate">Mira</div>
+              <MiraBadge />
+            </div>
+            <div className="text-[12px] text-slate-500 truncate">CFO AI · menilai pengajuan dana</div>
           </div>
-          <div className="text-[12px] text-slate-500 truncate">CFO AI · menilai pengajuan dana</div>
-        </div>
+        </button>
       </div>
 
       {/* Chat area */}
@@ -840,6 +849,8 @@ export default function MiraRoom() {
           </button>
         </div>
       </div>
+
+      {profilTerbuka && <MiraProfil onClose={() => setProfilTerbuka(false)} />}
 
       {lightboxUrl && (
         <Lightbox

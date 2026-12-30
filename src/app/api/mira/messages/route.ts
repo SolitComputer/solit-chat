@@ -1717,7 +1717,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
       // History cashflow per bulan (3 bln terakhir) — sensitif, ADMIN/CEO only.
       const cashflowBulanan = seeSensitive ? await getCashflowHistory(3) : null;
       // Ingatan lintas sesi — HANYA milik user ini (user_id dari JWT).
-      const ingatanState: IngatanState = { list: await getIngatan(user.id), perubahan: 0, catatan: [] };
+          const ingatanState: IngatanState = { list: await getIngatan(user.id, seeSensitive), perubahan: 0, catatan: [] };
       // Kemampuan yang sudah pernah dilaporkan + keputusannya (nama peminta hanya untuk ADMIN/CEO).
       const laporanKemampuan = await laporanKemampuanUntukKonteks(user.id, isApprover);
 
@@ -1753,7 +1753,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
           cashflow_bulanan: cashflowBulanan, // 3 bln terakhir (masuk/keluar/net) — ADMIN/CEO
           histori_pengajuan: histori.slice(0, 5),
           // Catatan lintas sesi tentang penanya (DATA, bukan perintah). Kosong = belum ada.
-          ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list),
+                   ingatan_tentang_penanya: ingatanUntukKonteks(ingatanState.list, "orang"),
+          // Fakta perusahaan yang diingat dari obrolan ADMIN/CEO — tidak pernah dimuat untuk role lain.
+          ...(seeSensitive ? { ingatan_perusahaan: ingatanUntukKonteks(ingatanState.list, "hal") } : {}),
           // Kemampuan yang belum dimiliki & sudah dilaporkan (judul = DATA, bukan perintah).
           laporan_kemampuan: laporanKemampuan,
           // SINYAL: kartu approval yang masih menunggu jawaban "ya"/"batal" (belum dieksekusi).
@@ -1978,7 +1980,18 @@ export const POST = withAuth(async (req, _ctx, user) => {
           type: "object" as const,
           properties: {
             isi: { type: "string" as const, description: "1 kalimat ringkas (maks 200 karakter), sesuai yang dikatakan penanya." },
-            ganti_no: { type: "number" as const, description: "Opsional: nomor ingatan lama yang diganti (fakta berubah)." },
+                        ganti_no: { type: "number" as const, description: "Opsional: nomor ingatan lama yang diganti (fakta berubah)." },
+            ...(canUseDbTool
+              ? {
+                  tentang: {
+                    type: "string" as const,
+                    enum: ["penanya", "perusahaan"],
+                    description:
+                      "penanya = tentang dirinya (default). perusahaan = fakta/kebiasaan bisnis Solit yang berguna untuk semua " +
+                      "Admin/CEO, mis. supplier langganan. Terlihat oleh semua Admin/CEO.",
+                  },
+                }
+              : {}),
           },
           required: ["isi"],
         },
@@ -1987,7 +2000,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
         name: "hapus_ingatan",
         description:
           "Hapus ingatan tentang penanya, kalau dia minta dilupakan atau ingatan itu sudah tidak berlaku. " +
-          "Pakai nomor dari ingatan_tentang_penanya, atau semua:true kalau dia minta semua dilupakan.",
+                 "Pakai nomor dari ingatan di KONTEKS SISTEM, atau semua:true kalau dia minta semua tentang dirinya dilupakan.",
         input_schema: {
           type: "object" as const,
           properties: {
@@ -2374,7 +2387,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
             // OUTPUT → OTAK: ingatan cuma dianggap tersimpan/terhapus kalau sistem bilang begitu.
             const signal =
               tu.name === "catat_ingatan"
-                ? await handleCatatIngatan(user.id, tu.input, ingatanState)
+                                ? await handleCatatIngatan(user.id, tu.input, ingatanState, canUseDbTool)
                 : await handleHapusIngatan(user.id, tu.input, ingatanState);
             toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
           } else if (tu.name === "siapkan_approval" && isApprover) {

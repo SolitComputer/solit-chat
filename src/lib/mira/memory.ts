@@ -14,7 +14,11 @@ export const MAX_INGATAN_PER_USER = 30;
 export const MAX_PANJANG_INGATAN = 200;
 export const MAX_PERUBAHAN_PER_GILIRAN = 3;
 
-export type Ingatan = { no: number; id: string; isi: string; sejak: string };
+export const MAX_INGATAN_HAL = 50; // ingatan bersama tentang perusahaan
+
+// "orang" = tentang penanya sendiri. "hal" = fakta perusahaan, hanya untuk ADMIN/CEO.
+export type JenisIngatan = "orang" | "hal";
+export type Ingatan = { no: number; id: string; jenis: JenisIngatan; isi: string; sejak: string };
 
 export type IngatanSignal =
   | { status: "tersimpan" | "diperbarui" | "dihapus"; terjadi: true; detail: string }
@@ -50,33 +54,46 @@ function toWIBDate(iso: string): string {
   }
 }
 
-export async function getIngatan(userId: string): Promise<Ingatan[]> {
-  const { data, error } = await supabaseAdmin
+async function bacaIngatan(jenis: JenisIngatan, userId: string): Promise<any[]> {
+  let q = supabaseAdmin
     .from("mira_memories")
-    .select("id, isi, updated_at")
-    .eq("user_id", userId)
-    .eq("is_active", true)
+    .select("id, jenis, isi, updated_at")
+    .eq("jenis", jenis)
+    .eq("is_active", true);
+  if (jenis === "orang") q = q.eq("user_id", userId);
+  const { data, error } = await q
     .order("updated_at", { ascending: true })
-    .limit(MAX_INGATAN_PER_USER);
+    .limit(jenis === "orang" ? MAX_INGATAN_PER_USER : MAX_INGATAN_HAL);
   if (error) {
-    console.error("[mira memory] gagal baca:", error.message);
+    console.error(`[mira memory] gagal baca (${jenis}):`, error.message);
     return [];
   }
-  return ((data ?? []) as any[]).map((r, i) => ({
+  return (data ?? []) as any[];
+}
+
+// bolehHal = ADMIN/CEO. Role lain tidak pernah memuat ingatan "hal".
+// Nomornya berurutan untuk dua jenis, jadi ganti_no / hapus cukup pakai nomor.
+export async function getIngatan(userId: string, bolehHal: boolean): Promise<Ingatan[]> {
+  const orang = await bacaIngatan("orang", userId);
+  const hal = bolehHal ? await bacaIngatan("hal", userId) : [];
+  return [...orang, ...hal].map((r, i) => ({
     no: i + 1,
     id: String(r.id),
+    jenis: r.jenis === "hal" ? "hal" : "orang",
     isi: String(r.isi ?? ""),
     sejak: toWIBDate(String(r.updated_at ?? "")),
   }));
 }
 
 // Bentuk yang dikirim ke otak (tanpa UUID — otak cukup pakai nomor).
-export function ingatanUntukKonteks(list: Ingatan[]) {
-  return list.map((m) => ({ no: m.no, isi: m.isi, sejak: m.sejak }));
+export function ingatanUntukKonteks(list: Ingatan[], jenis: JenisIngatan) {
+  return list.filter((m) => m.jenis === jenis).map((m) => ({ no: m.no, isi: m.isi, sejak: m.sejak }));
 }
 
-function cekIsi(raw: unknown): { ok: true; isi: string } | { ok: false; alasan: string } {
-  const isi = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+export function cekIsi(raw: unknown): { ok: true; isi: string } | { ok: false; alasan: string } {
+  // Tag (mis. tombol <pilihan>) dimatikan supaya ingatan tidak bisa membawa tombol.
+  const isi =
+    typeof raw === "string" ? raw.replace(/</g, "‹").replace(/>/g, "›").replace(/\s+/g, " ").trim() : "";
   if (isi.length < 5) return { ok: false, alasan: "Isi ingatan kosong atau terlalu pendek." };
   if (isi.length > MAX_PANJANG_INGATAN) {
     return { ok: false, alasan: `Isi ingatan terlalu panjang (maks ${MAX_PANJANG_INGATAN} karakter). Ringkas jadi 1 kalimat.` };
@@ -97,8 +114,13 @@ function cekIsi(raw: unknown): { ok: true; isi: string } | { ok: false; alasan: 
 export async function handleCatatIngatan(
   userId: string,
   input: any,
-  state: IngatanState
+  state: IngatanState,
+  bolehHal: boolean
 ): Promise<IngatanSignal> {
+  const jenis: JenisIngatan = input?.tentang === "perusahaan" ? "hal" : "orang";
+  if (jenis === "hal" && !bolehHal) {
+    return { status: "ditolak", terjadi: false, alasan: "Ingatan tentang perusahaan hanya bisa dicatat dari obrolan Admin/CEO." };
+  }
   if (state.perubahan >= MAX_PERUBAHAN_PER_GILIRAN) {
     return { status: "ditolak", terjadi: false, alasan: `Maksimal ${MAX_PERUBAHAN_PER_GILIRAN} perubahan ingatan per balasan.` };
   }
@@ -112,14 +134,16 @@ export async function handleCatatIngatan(
   if (gantiNo !== null) {
     const target = state.list.find((m) => m.no === gantiNo);
     if (!target) return { status: "gagal", terjadi: false, alasan: `Ingatan nomor ${gantiNo} tidak ada.` };
-    const { error } = await supabaseAdmin
+       let q = supabaseAdmin
       .from("mira_memories")
-      .update({ isi, updated_at: new Date().toISOString() })
+      .update({ isi, updated_at: new Date().toISOString(), diubah_oleh: null, diubah_nama: null })
       .eq("id", target.id)
-      .eq("user_id", userId);
-    if (error) {
-      console.error("[mira memory] gagal update:", error.message);
-      return { status: "gagal", terjadi: false, alasan: "Kendala sistem saat menyimpan. Ingatan BELUM berubah." };
+      .eq("is_active", true);
+    if (target.jenis === "orang") q = q.eq("user_id", userId);
+    const { data: ubah, error } = await q.select("id");
+    if (error || (ubah ?? []).length === 0) {
+      if (error) console.error("[mira memory] gagal update:", error.message);
+      return { status: "gagal", terjadi: false, alasan: "Ingatan BELUM berubah (kendala sistem, atau baru saja dihapus)." };
     }
     target.isi = isi;
     state.perubahan += 1;
@@ -131,17 +155,18 @@ export async function handleCatatIngatan(
   if (state.list.some((m) => norm(m.isi) === norm(isi))) {
     return { status: "sudah_ada", terjadi: false, alasan: "Ingatan yang sama sudah ada. Tidak perlu dicatat lagi." };
   }
-  if (state.list.length >= MAX_INGATAN_PER_USER) {
+  const batas = jenis === "orang" ? MAX_INGATAN_PER_USER : MAX_INGATAN_HAL;
+  if (state.list.filter((m) => m.jenis === jenis).length >= batas) {
     return {
       status: "ditolak",
       terjadi: false,
-      alasan: `Ingatan untuk user ini sudah penuh (${MAX_INGATAN_PER_USER}). Pakai ganti_no untuk mengganti yang sudah usang, atau minta user memilih yang dihapus.`,
+      alasan: `Ingatan jenis ini sudah penuh (${batas}). Pakai ganti_no untuk mengganti yang sudah usang, atau minta penanya memilih yang dihapus.`,
     };
   }
 
   const { data, error } = await supabaseAdmin
     .from("mira_memories")
-    .insert({ user_id: userId, isi })
+    .insert({ user_id: userId, isi, jenis })
     .select("id, updated_at")
     .single();
   if (error || !data) {
@@ -149,8 +174,9 @@ export async function handleCatatIngatan(
     return { status: "gagal", terjadi: false, alasan: "Kendala sistem saat menyimpan. Ingatan BELUM tersimpan." };
   }
   state.list.push({
-    no: state.list.length + 1,
+    no: Math.max(0, ...state.list.map((m) => m.no)) + 1,
     id: String((data as any).id),
+    jenis,
     isi,
     sejak: toWIBDate(String((data as any).updated_at ?? "")),
   });
@@ -168,7 +194,8 @@ export async function handleHapusIngatan(
   const nomor: number[] = Array.isArray(input?.no)
     ? input.no.filter((n: any) => typeof n === "number").map((n: number) => Math.trunc(n))
     : [];
-  const targets = semua ? [...state.list] : state.list.filter((m) => nomor.includes(m.no));
+  // "Lupakan semua" = semua tentang penanya. Ingatan perusahaan harus disebut nomornya.
+  const targets = state.list.filter((m) => (semua ? m.jenis === "orang" : nomor.includes(m.no)));
   if (targets.length === 0) {
     return {
       status: "gagal",
@@ -182,8 +209,7 @@ export async function handleHapusIngatan(
     .in(
       "id",
       targets.map((t) => t.id)
-    )
-    .eq("user_id", userId);
+    ); // targets hanya berisi ingatan yang memang dimuat untuk penanya ini
   if (error) {
     console.error("[mira memory] gagal hapus:", error.message);
     return { status: "gagal", terjadi: false, alasan: "Kendala sistem saat menghapus. Ingatan BELUM terhapus." };
