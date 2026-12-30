@@ -47,23 +47,11 @@ export const POS_BY_KELOMPOK: Record<KelompokPengeluaran, Readonly<Record<string
   PERBELANJAAN: POS_PERBELANJAAN,
 };
 
-// Kategori uang keluar yang BUKAN biaya → dikecualikan dari Kelompok/Pos
-// (tidak wajib diisi, Mira juga melewatinya).
-export const NON_BIAYA_CATEGORIES: readonly string[] = [
-  "KASBON",
-  "CICILAN",
-  "HUTANG",
-  "UTANG",
-  "PIUTANG",
-  "KEUNTUNGAN_MITRA",
-  "BARANG_DALAM_PERJALANAN",
-  "DOMPET_LAIN_LAIN", // Dana Pensiun
-  "INVEST",
-  "KEUNTUNGAN_LAIN_LAIN",
-  "PENJUALAN_LAPTOP_OUT", // retur/koreksi penjualan
-  "PENJUALAN_AKSESORIS_OUT",
-  "JASA_SERVICE_OUT",
-];
+// Semua uang keluar WAJIB punya Kelompok + Pos — termasuk kasbon, cicilan, hutang,
+// piutang, barang dalam perjalanan, dll. (Kasbon/Cicilan → Operasional · Pengeluaran Umum.)
+// Daftar pengecualian sengaja dikosongkan; kalau suatu saat ada kategori yang mau
+// dikecualikan lagi, tambahkan kodenya di sini.
+export const NON_BIAYA_CATEGORIES: readonly string[] = [];
 
 export function isNonBiayaCategory(category: string | null | undefined): boolean {
   return !!category && NON_BIAYA_CATEGORIES.includes(category);
