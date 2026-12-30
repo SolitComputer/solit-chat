@@ -15,6 +15,7 @@ import ForwardModal from "@/components/ForwardModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { useClearChatNotification } from "@/lib/nativeNotif";
 import dynamic from "next/dynamic";
+import MiraSumber from "@/components/MiraSumber";
 
 const MiraChart = dynamic(() => import("@/components/MiraChart"), {
   ssr: false,
@@ -698,6 +699,7 @@ export default function MiraRoom() {
                               <MiraChart raw={m.metadata.chart} />
                             )
                           ) : null}
+                          {!mine && m.metadata?.sumber_internet ? <MiraSumber raw={m.metadata.sumber_internet} /> : null}
                           {showOptions && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               {parsed.options.map((opt) => (

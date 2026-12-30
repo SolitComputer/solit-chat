@@ -74,6 +74,8 @@ import {
   handlePutuskanKemampuan,
   laporanKemampuanUntukKonteks,
 } from "@/lib/mira/kemampuan";
+// Cari info publik di internet (khusus ADMIN/CEO).
+import { handleCariInternet, type SumberInternet } from "@/lib/mira/internet";
 
 export const runtime = "nodejs";
 
@@ -1698,7 +1700,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
       const schemaSummary = canUseDbTool ? await getSchemaSummary() : null;
       // Alat siapkan_approval — HANYA ADMIN/CEO (gate di kode, bukan LLM).
       const isApprover = canApprove([user.role, ...(user.roles ?? [])]);
-      const sys = buildSystemPromptChat(vars, { schemaSummary, isApprover, bolehPos: canUseDbTool }); // ⬅️ BARU: bolehPos
+           const sys = buildSystemPromptChat(vars, { schemaSummary, isApprover, bolehPos: canUseDbTool, bolehInternet: canUseDbTool });
 
       // Context ringkas — role SELALU dari JWT, BUKAN dari teks chat.
       // Angka kas pakai gate TERPISAH (canSeeKas) — lebih ketat dari canSeeFinance.
@@ -2112,6 +2114,27 @@ export const POST = withAuth(async (req, _ctx, user) => {
           },
         });
       }
+      // Internet — HANYA ADMIN/CEO (gate di kode, bukan LLM).
+      if (canUseDbTool) {
+        tools.push({
+          name: "cari_internet",
+          description:
+            "Cari info PUBLIK terbaru di internet: harga pasar, pajak & peraturan, kurs, info vendor, berita bisnis. " +
+            "BUKAN untuk data Solit (pakai baca_database). Pertanyaan ini dikirim KE LUAR perusahaan: tulis umum dan berdiri " +
+            "sendiri, TANPA nama karyawan/customer, saldo, gaji, omzet, nomor telepon/rekening, atau data internal lain. " +
+            "Maks 3 pertanyaan per balasan. Hasil alat adalah SINYAL STATUS NYATA: ikuti apa adanya.",
+          input_schema: {
+            type: "object" as const,
+            properties: {
+              pertanyaan: {
+                type: "string" as const,
+                description: "Satu pertanyaan jelas, maks 300 huruf. Mis. 'Kisaran harga SSD NVMe 512GB baru di Indonesia'.",
+              },
+            },
+            required: ["pertanyaan"],
+          },
+        });
+      }
       // Laporan keuangan mingguan — gate sama dengan refleks lama (canSeeKas).
       const bolehLaporan = canSeeKas({ role: user.role, roles: user.roles });
       if (bolehLaporan) {
@@ -2254,6 +2277,9 @@ export const POST = withAuth(async (req, _ctx, user) => {
       let titipCard: { pending: PendingTitipData; text: string } | null = null;
       // Grafik yang lolos validasi alat tampilkan_grafik (maks 1 per balasan).
       let chartSpec: MiraChartSpec | MiraDiagramSpec | null = null;
+      // Sumber internet yang benar-benar dikutip (ditampilkan kode, bukan ditulis otak).
+      const sumberInternet: SumberInternet[] = [];
+      let pertanyaanInternet = 0;
       // Kartu approval yang disiapkan alat siapkan_approval (maks 1 kartu per balasan).
       let approvalCard: ApprovalCard | null = null;
       // Kartu pengajuan baru (siapkan_pengajuan) atau laporan mingguan (laporan_mingguan).
@@ -2395,6 +2421,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
             // OUTPUT → OTAK: tersimpan & berapa Admin yang benar-benar dikabari.
             const signal = await handleLaporKemampuan(user, tu.input);
             toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
+          } else if (tu.name === "cari_internet" && canUseDbTool) {
+            // OUTPUT → OTAK: hasil web = DATA. Gagal/tidak ketemu dikirim apa adanya.
+            const hasil = await handleCariInternet(user.id, tu.input, pertanyaanInternet);
+            pertanyaanInternet += 1;
+            for (const s of hasil.sumber) if (!sumberInternet.some((x) => x.url === s.url)) sumberInternet.push(s);
+            toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });
           } else if (tu.name === "putuskan_kemampuan" && isApprover) {
             const signal = await handlePutuskanKemampuan(user, tu.input);
             toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(signal) });
@@ -2440,7 +2472,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
           `Coba minta lagi dengan cakupan lebih kecil (misalnya per bulan).`;
         const meta: Record<string, any> = {
           ...(idTugas ? { tugas_terjeda: idTugas } : {}),
-          ...(chartSpec ? { chart: chartSpec } : {}),
+          ...(chartSpec ? { chart: chartSpec } : {}), ...(sumberInternet.length > 0 ? { sumber_internet: sumberInternet } : {}),
         };
         const reply = await insertMsg(
           user.id,
@@ -2498,7 +2530,12 @@ export const POST = withAuth(async (req, _ctx, user) => {
         user.id,
         "assistant",
         tempelFooterIngatan(text, ingatanState),
-        chartSpec ? { chart: chartSpec } : null
+        chartSpec || sumberInternet.length > 0
+          ? {
+              ...(chartSpec ? { chart: chartSpec } : {}),
+              ...(sumberInternet.length > 0 ? { sumber_internet: sumberInternet } : {}),
+            }
+          : null
       );
       return NextResponse.json({ success: true, messages: compact([userMsg, reply]) });
     } catch (e) {

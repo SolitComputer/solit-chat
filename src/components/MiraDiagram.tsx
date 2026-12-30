@@ -14,6 +14,7 @@ type Gambar = { w: number; h: number; silang: number; kotak: Kotak[]; garis: Gar
 const FONT = 13;
 const TINGGI_BARIS = 17;
 const LEBAR_HURUF = 7; // perkiraan aman untuk font 13px
+const LEBAR_KAPITAL = 8.8; // huruf besar lebih lebar (mis. "MENUNGGU_SPAREPART")
 const TEPI = 12;
 
 const WARNA: Record<JenisLangkah, { isi: string; garis: string; teks: string }> = {
@@ -41,7 +42,9 @@ function pecahBaris(teks: string, maks: number): string[] {
 
 function ukuran(jenis: JenisLangkah, teks: string): { w: number; h: number; baris: string[] } {
   const baris = pecahBaris(teks, jenis === "keputusan" ? 16 : 22);
-  const lebar = Math.max(...baris.map((b) => b.length)) * LEBAR_HURUF;
+  const lebar = Math.max(
+    ...baris.map((b) => [...b].reduce((n, h) => n + (/[A-Z]/.test(h) ? LEBAR_KAPITAL : LEBAR_HURUF), 0))
+  );
   const tinggi = baris.length * TINGGI_BARIS;
   // Belah ketupat: teks harus muat di tengah, jadi kotaknya lebih besar.
   if (jenis === "keputusan") return { w: Math.max(120, lebar * 1.55 + 24), h: tinggi * 1.9 + 28, baris };
