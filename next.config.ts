@@ -14,6 +14,11 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["pg", "fluent-ffmpeg", "ffmpeg-static", "ffprobe-static", "xlsx", "mammoth", "pdf-parse"],
   images: {
     remotePatterns: [{ protocol: "https", hostname: supabaseHost, pathname: "/storage/v1/object/**" }],
+    // Dari server, supabase.solit.id mengarah ke IP lokal. Aman selama remotePatterns
+    // hanya host itu; jangan tambah wildcard/host lain tanpa meninjau opsi ini (SSRF).
+    dangerouslyAllowLocalIP: true,
+    // Tujuan redirect tidak dicek ke remotePatterns, jadi redirect tidak diikuti.
+    maximumRedirects: 0,
   },
 };
 
