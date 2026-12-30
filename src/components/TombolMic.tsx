@@ -113,7 +113,7 @@ export default function TombolMic({ value, onChange, disabled = false, onMulai }
 
   if (!didukung || layarSentuh) return null;
 
-  const label = mendengar ? "Berhenti mendengarkan" : "Ngomong, nanti jadi tulisan";
+  const label = mendengar ? "Berhenti mendengarkan" : "Ngomong jadi tulisan (bukan voice note)";
   return (
     <button
       type="button"
@@ -127,9 +127,9 @@ export default function TombolMic({ value, onChange, disabled = false, onMulai }
       }`}
     >
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
-        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-        <line x1="12" y1="19" x2="12" y2="22" />
+        {/* gelombang suara → huruf A. Sengaja bukan gambar mic supaya tidak dikira voice note */}
+        <path d="M2 10v4M5.5 7v10M9 10v4" />
+        <path d="M12.5 18 17 6l4.5 12M14 14h6" />
       </svg>
     </button>
   );
