@@ -16,6 +16,7 @@ import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { useClearChatNotification } from "@/lib/nativeNotif";
 import dynamic from "next/dynamic";
 import MiraProfil from "@/components/MiraProfil";
+import TombolMic from "@/components/TombolMic";
 import MiraSumber from "@/components/MiraSumber";
 
 const MiraChart = dynamic(() => import("@/components/MiraChart"), {
@@ -835,6 +836,12 @@ export default function MiraRoom() {
               disabled={sending}
             />
           </div>
+          <TombolMic
+            value={input}
+            onChange={setInput}
+            disabled={sending || uploading}
+            onMulai={() => textRef.current?.focus()}
+          />
           <button
             type="button"
             onClick={() => send()}
