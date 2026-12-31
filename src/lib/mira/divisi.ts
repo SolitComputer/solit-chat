@@ -17,6 +17,7 @@ export const DIVISI = [
   "Dapur",
   "Pengantaran",
   "Pengeluaran Perusahaan Umum",
+  "Programmer",
 ] as const;
 
 export type Divisi = (typeof DIVISI)[number];
@@ -68,6 +69,9 @@ const ALIAS: Record<string, Divisi> = {
   "pengeluaran umum": "Pengeluaran Perusahaan Umum",
   umum: "Pengeluaran Perusahaan Umum",
   ppu: "Pengeluaran Perusahaan Umum",
+  programer: "Programmer",
+  developer: "Programmer",
+  it: "Programmer",
 };
 
 const OFFICIAL = new Map<string, Divisi>(DIVISI.map((d) => [norm(d), d]));
@@ -125,6 +129,7 @@ export function detectDivisiDisebut(text: unknown): Divisi | null {
 const REKOMENDASI: Array<{ re: RegExp; divisi: Divisi[] }> = [
   { re: /\b(spare ?part|sparepart|onderdil|suku cadang|komponen)/, divisi: ["Pengelola Barang", "Admin Barang", "Teknisi"] },
   { re: /\b(ads|iklan|advertis\w*|boost\w*|endorse\w*)\b/, divisi: ["Konten", "Marketing"] },
+   { re: /\b(domain|hosting|vps|server|ssl|website|software|coding|programmer)\b/, divisi: ["Programmer", "Pengeluaran Perusahaan Umum"] },
   { re: /\b(makan\w*|konsumsi|dapur|sayur\w*|beras|bumbu|lauk|galon|elpiji|lpg|minum\w*|snack|jajan)\b/, divisi: ["Dapur", "Pengeluaran Perusahaan Umum"] },
   { re: /\b(bensin|bbm|pertalite|pertamax|solar|ongkir|ongkos kirim|kurir|ekspedisi|antar\w*|kirim\w*|parkir|tol)\b/, divisi: ["Pengantaran", "Sales"] },
   { re: /\b(listrik|pln|token|air|pdam|internet|wifi|indihome|sewa|kontrakan|iuran|kebersihan|keamanan|sampah|pajak|pbb)\b/, divisi: ["Pengeluaran Perusahaan Umum", "Akuntansi"] },
@@ -157,7 +162,7 @@ export function pilihanDivisi(rekomendasi: Divisi[]): string {
 
 /** Blok <pilihan> berisi SEMUA 12 divisi ("#maks 12" = izin lebih dari 4 tombol). */
 export function pilihanSemuaDivisi(): string {
-  return "<pilihan>\n#maks 12\n" + DIVISI.join("\n") + "\n</pilihan>";
+  return `<pilihan>\n#maks ${DIVISI.length}\n` + DIVISI.join("\n") + "\n</pilihan>";
 }
 
 /** Jawaban tombol "Divisi lain" (atau "lainnya"). */

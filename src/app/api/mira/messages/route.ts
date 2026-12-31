@@ -2074,7 +2074,7 @@ export const POST = withAuth(async (req, _ctx, user) => {
                 "Divisi pemohon — isi HANYA kalau penanya menyebut divisinya sendiri di percakapan; JANGAN menebak " +
                 "dari isi pengajuan. Kalau belum disebut, kosongkan: sistem yang akan menanyakan 'Dari divisi mana?'. " +
                 "Divisi BUKAN kategori. Pilihan: Penyedia Barang, Marketing, Sales, Pengelola Barang, Teknisi, " +
-                "Customer Services, Admin Barang, Akuntansi, Konten, Dapur, Pengantaran, Pengeluaran Perusahaan Umum.",
+                "Customer Services, Admin Barang, Akuntansi, Konten, Dapur, Pengantaran, Pengeluaran Perusahaan Umum, Programmer.",
             },
           },
           required: ["item"],

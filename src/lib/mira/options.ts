@@ -16,7 +16,7 @@ export function parseMiraOptions(content: string): { text: string; options: Mira
   let cap = 4;
   const capLine = lines[0]?.match(/^#maks\s+(\d{1,2})$/i);
   if (capLine) {
-    cap = Math.min(12, Math.max(1, Number(capLine[1])));
+    cap = Math.min(20, Math.max(1, Number(capLine[1])));
     lines.shift();
   }
   const options = lines
