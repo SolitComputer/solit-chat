@@ -15,6 +15,7 @@ import ForwardModal from "@/components/ForwardModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { useClearChatNotification } from "@/lib/nativeNotif";
 import dynamic from "next/dynamic";
+import MiraDaftarTanya from "@/components/MiraDaftarTanya";
 import MiraProfil from "@/components/MiraProfil";
 import TombolMic from "@/components/TombolMic";
 import MiraSumber from "@/components/MiraSumber";
@@ -216,10 +217,10 @@ export default function MiraRoom() {
     }, 450);
   }
 
-  function scrollToMsg(id: string) {
+  function scrollToMsg(id: string, posisi: "center" | "start" = "center") {
     const el = document.getElementById(`mira-msg-${id}`);
     if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.scrollIntoView({ behavior: "smooth", block: posisi });
       el.classList.add("ring-2", "ring-[color:var(--brand-400)]");
       setTimeout(() => {
         el.classList.remove("ring-2", "ring-[color:var(--brand-400)]");
@@ -639,7 +640,7 @@ export default function MiraRoom() {
                         )}
                         <div
                           id={`mira-msg-${m.id}`}
-                          className={`px-3 py-2 rounded-[inherit] transition ${mine ? "bubble-out" : "bubble-in ring-1 ring-[color:var(--bubble-in-ring)]"}`}
+                          className={`scroll-mt-4 px-3 py-2 rounded-[inherit] transition ${mine ? "bubble-out" : "bubble-in ring-1 ring-[color:var(--bubble-in-ring)]"}`}
                           style={{
                             borderRadius: mine
                               ? consecutive
@@ -755,6 +756,14 @@ export default function MiraRoom() {
           </div>
         )}
       </div>
+
+      {!loading && (
+        <MiraDaftarTanya
+          pesan={messages}
+          scrollerRef={scrollerRef}
+          onPilih={(id) => scrollToMsg(id, "start")}
+        />
+      )}
 
       {/* Composer */}
       <div className="bg-white border-t border-[color:var(--border-default)] px-3 md:px-4 py-2.5 shrink-0">
