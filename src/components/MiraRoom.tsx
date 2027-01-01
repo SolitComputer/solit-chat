@@ -15,6 +15,7 @@ import ForwardModal from "@/components/ForwardModal";
 import { getCachedMessages, setCachedMessages } from "@/lib/msgCache";
 import { useClearChatNotification } from "@/lib/nativeNotif";
 import dynamic from "next/dynamic";
+import MiraDaftarPos from "@/components/MiraDaftarPos";
 import MiraDaftarTanya from "@/components/MiraDaftarTanya";
 import MiraProfil from "@/components/MiraProfil";
 import TombolMic from "@/components/TombolMic";
@@ -710,6 +711,7 @@ export default function MiraRoom() {
                               <MiraChart raw={m.metadata.chart} />
                             )
                           ) : null}
+                          {!mine && <MiraDaftarPos raw={m.metadata?.pending_pos?.item ?? m.metadata?.pos_result?.item} />}
                           {!mine && m.metadata?.sumber_internet ? <MiraSumber raw={m.metadata.sumber_internet} /> : null}
                           {showOptions && (
                             <div className="mt-2 flex flex-wrap gap-1.5">

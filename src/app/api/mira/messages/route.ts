@@ -604,6 +604,7 @@ async function sendMiraMessageTo(
 // dari fakta (berapa langkah sudah jalan), bukan janji otak.
 const SESI_MAX_LANGKAH = 8; // putaran alat per sesi sebelum jeda
 const SESI_MAX_MS = 80_000; // batas waktu per sesi (aman dari potongan ±100 dtk)
+const SESI_MAX_MS_KARTU_POS = 240_000; // kartu Kelompok/Pos sedang diisi bertahap (koneksi dijaga "detak")
 const TUGAS_MAX_LANGKAH = 300; // batas total satu tugas → setelah itu wajib menyimpulkan
 const TUGAS_KEDALUWARSA_JAM = 6;
 const BATAS_KONTEKS_CHAR = 350_000; // ±90rb token; lewat ini hasil query lama dipangkas
@@ -2185,23 +2186,39 @@ export const POST = withAuth(async (req, _ctx, user) => {
           name: "usulkan_pos_pengeluaran",
           description:
             "Siapkan kartu usulan Kelompok + Pos untuk uang keluar LAMA yang masih kosong. Panggil HANYA kalau Admin/CEO memintanya. " +
-            `Maks ${MAX_ITEM_PER_KARTU} baris per kartu (item) + beberapa kategori seragam (massal). Alat ini TIDAK menyimpan — data baru ` +
-            "ditulis sistem setelah penanya mengetik 'ya'. Hasil alat adalah SINYAL STATUS NYATA. Kode resmi: " + DAFTAR_POS_UNTUK_ALAT,
+            `Maks ${MAX_ITEM_PER_KARTU} baris per kartu + beberapa kategori seragam (massal). Boleh dipanggil beberapa kali di satu balasan: ` +
+            "panggilan berikutnya MENAMBAH ke kartu yang sama. Alat ini TIDAK menyimpan — data baru " +            "ditulis sistem setelah penanya mengetik 'ya'. Hasil alat adalah SINYAL STATUS NYATA. Kode resmi: " + DAFTAR_POS_UNTUK_ALAT,
           input_schema: {
             type: "object" as const,
             properties: {
-              item: {
+              grup: {
                 type: "array" as const,
-                description: "Usulan per baris.",
+                description: "Usulan baris, DIKELOMPOKKAN: baris dengan pos dan alasan yang sama jadi satu grup.",
                 items: {
                   type: "object" as const,
                   properties: {
-                    id: { type: "string" as const, description: "id baris cashflow_entries (UUID)." },
                     kelompok: { type: "string" as const, enum: ["OPERASIONAL", "PERBELANJAAN", "NON_BISNIS"] },
                     pos: { type: "string" as const, description: "Kode pos sesuai kelompoknya." },
-                    alasan: { type: "string" as const, description: "Alasan singkat (dari keterangan/foto/pengaju)." },
+                    alasan: { type: "string" as const, description: "Alasan singkat untuk grup ini, mis. 'bahan dapur, dari keterangan'." },
+                    id: { type: "string" as const, description: "8 huruf pertama id cashflow_entries, dipisah spasi. Contoh: 'a1b2c3d4 0f9e8d7c'." },
                   },
-                  required: ["id", "kelompok", "pos", "alasan"],
+                  required: ["kelompok", "pos", "alasan", "id"],
+                },
+              },
+              koreksi: {
+                type: "array" as const,
+                description:
+                  "Perbaiki kartu yang sedang menunggu (kartu_menunggu) pakai NOMOR barisnya. Baris lain tetap, jadi jangan kirim ulang daftarnya.",
+                items: {
+                  type: "object" as const,
+                  properties: {
+                    no: { type: "array" as const, items: { type: "integer" as const }, description: "Nomor baris di kartu." },
+                    kelompok: { type: "string" as const, enum: ["OPERASIONAL", "PERBELANJAAN", "NON_BISNIS"] },
+                    pos: { type: "string" as const },
+                    alasan: { type: "string" as const },
+                    keluarkan: { type: "boolean" as const, description: "true = keluarkan baris ini dari kartu (tidak ikut disimpan)." },
+                  },
+                  required: ["no"],
                 },
               },
               massal: {
@@ -2310,8 +2327,13 @@ export const POST = withAuth(async (req, _ctx, user) => {
               `[SISTEM] Batas langkah untuk tugas ini sudah habis (${batasTugas}). JANGAN panggil alat lagi dan JANGAN bilang akan menarik data. ` +
               `Susun jawaban terbaik dari data yang sudah kamu dapat, lalu sebutkan terus terang bagian yang belum sempat dikerjakan.`
             );
-          } else if (kerjaPanjang && (langkahSesi >= SESI_MAX_LANGKAH || Date.now() - mulaiSesi > SESI_MAX_MS)) {
-            jeda = true;
+          } else if (
+            kerjaPanjang &&
+            (langkahSesi >= SESI_MAX_LANGKAH ||
+              Date.now() - mulaiSesi > (kartuLain?.jenis === "pos" ? SESI_MAX_MS_KARTU_POS : SESI_MAX_MS))
+          ) {
+            // Kartu Kelompok/Pos sudah terisi sebagian → tampilkan yang sudah terkumpul, bukan dijeda.
+            jeda = kartuLain?.jenis !== "pos";
             break;
           }
         }
@@ -2424,9 +2446,14 @@ export const POST = withAuth(async (req, _ctx, user) => {
           } else if ((tu.name === "usulkan_pos_pengeluaran" || tu.name === "batalkan_pengisian_pos") && canUseDbTool) {
             // ⬅️ BARU: OUTPUT → OTAK: kartu disiapkan, BELUM disimpan. Sinyal nyata dikirim balik.
             const adaKartu: boolean = titipCard !== null || approvalCard !== null || kartuLain !== null;
+            const kartuPosIni: PendingPosData | null = kartuLain?.jenis === "pos" ? kartuLain.meta.pending_pos : null;
             const hasil: { signal: Record<string, any>; card: { text: string; meta: Record<string, any> } | null } =
               tu.name === "usulkan_pos_pengeluaran"
-                ? await handleUsulkanPos(tu.input, adaKartu)
+                ? await handleUsulkanPos(tu.input, {
+                    adaKartuLain: adaKartu && !kartuPosIni,
+                    kartuIni: kartuPosIni,
+                    kartuMenunggu: pendingPos?.data ?? null,
+                  })
                 : await handleSiapkanBatalPos(user, tu.input, adaKartu);
             if (hasil.card) kartuLain = { jenis: "pos", ...hasil.card };
             toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: JSON.stringify(hasil.signal) });

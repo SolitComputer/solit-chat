@@ -19,10 +19,14 @@ import {
   type PosPengeluaran,
 } from "@/lib/mira/posPengeluaran";
 
-export const MAX_ITEM_PER_KARTU = 30;
+export const MAX_ITEM_PER_KARTU = 300;
 export const MAX_MASSAL_PER_KARTU = 10;
 export const MAX_FOTO_PER_PANGGILAN = 5;
 
+// id per query .in(): lebih dari ini alamat permintaannya kepanjangan dan ditolak server.
+const ID_PER_QUERY = 100;
+// Otak menulis id pendek (8 huruf pertama) supaya 300 baris muat dalam satu jawaban.
+const ID_PENDEK_RE = /^[0-9a-f]{8}$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FOTO_BUCKETS = new Set<string>(["cashflow-photos", CHAT_BUCKET]);
 const MAX_FOTO_BYTES = 4_500_000;
@@ -35,6 +39,7 @@ export type PosItem = {
   pos: PosPengeluaran;
   alasan: string;
   ringkas: string; // "12 Des 2026 · Rp350.000 · kabel LAN" — untuk tampilan
+  nominal?: number; // untuk total per pos di kartu (kartu lama belum punya)
   kelompok_lama: string | null;
   pos_lama: string | null;
 };
@@ -99,7 +104,7 @@ export async function getPendingPos(userId: string): Promise<{ msgId: string; da
   return null;
 }
 
-/** Ringkasan untuk konteks otak (kartu_menunggu). id ikut supaya otak bisa mengoreksi. */
+/** Ringkasan untuk konteks otak (kartu_menunggu). Nomornya dipakai untuk koreksi. */
 export function ringkasPendingPos(d: PendingPosData): Record<string, any> {
   if (d.aksi === "batalkan") {
     return {
@@ -111,7 +116,8 @@ export function ringkasPendingPos(d: PendingPosData): Record<string, any> {
   }
   return {
     jenis: "usulan_pos_pengeluaran",
-    item: d.item.map((it, i) => ({ no: i + 1, id: it.id, kelompok: it.kelompok, pos: it.pos })),
+    format_item: "no|pos|tanggal · nominal · keterangan",
+    item: d.item.map((it, i) => `${i + 1}|${it.pos}|${it.ringkas}`),
     massal: d.massal.map((m) => ({ kategori: m.kategori, kelompok: m.kelompok, pos: m.pos, perkiraan_baris: m.jumlah })),
     ganti_yang_sudah_terisi: d.ganti,
     status: "BELUM disimpan — menunggu penanya ketik ya / batal, atau minta perbaikan",
@@ -217,80 +223,156 @@ export async function handleLihatFotoBukti(input: any): Promise<Record<string, a
 }
 
 // ---------- ALAT: usulkan_pos_pengeluaran → kartu konfirmasi ----------
+type KartuSimpan = Extract<PendingPosData, { aksi: "simpan" }>;
+
+/** Semua uang keluar yang posnya kosong (atau semuanya kalau termasukTerisi). null = gagal baca. */
+async function muatUangKeluar(termasukTerisi: boolean): Promise<any[] | null> {
+  const out: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    let q = supabaseAdmin
+      .from("cashflow_entries")
+      .select("id, category, nominal, tanggal, keterangan, kelompok_pengeluaran, pos_pengeluaran")
+      .eq("direction", "OUT");
+    if (!termasukTerisi) q = q.is("pos_pengeluaran", null);
+    const { data, error } = await q.order("id", { ascending: true }).range(from, from + 999);
+    if (error) return null;
+    out.push(...((data ?? []) as any[]));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
+function teksKartu(item: PosItem[], massal: PosMassal[]): string {
+  const baris: string[] = ["📋 **Usulan Kelompok / Pos uang keluar** (belum disimpan)"];
+  if (item.length > 0) {
+    const perPos = new Map<string, { n: number; total: number; adaNominal: boolean }>();
+    for (const it of item) {
+      const label = posLabel(it.kelompok, it.pos) ?? it.pos;
+      const g = perPos.get(label) ?? { n: 0, total: 0, adaNominal: true };
+      g.n++;
+      if (typeof it.nominal === "number") g.total += it.nominal;
+      else g.adaNominal = false;
+      perPos.set(label, g);
+    }
+    baris.push("");
+    for (const [label, g] of perPos) baris.push(`• **${label}**: ${g.n} baris${g.adaNominal ? ` · ${rupiah(g.total)}` : ""}`);
+  }
+  if (massal.length > 0) {
+    baris.push("", "**Per kategori** (semua baris yang masih kosong):");
+    for (const m of massal) {
+      baris.push(`• ${labelKategori(m.kategori)} (±${m.jumlah} baris) → **${posLabel(m.kelompok, m.pos)}**${m.alasan ? ` — ${m.alasan}` : ""}`);
+    }
+  }
+  const total = item.length + massal.reduce((s, m) => s + m.jumlah, 0);
+  baris.push("", `Total ${massal.length > 0 ? "±" : ""}${total} baris. Yang diisi hanya Kelompok/Pos — nominal, tanggal, keterangan, dan data lain tidak diubah.`);
+  if (item.length > 0) baris.push('Periksa daftarnya di bawah. Kalau ada yang salah, sebut nomornya, mis. "no 3 dan 7 itu Marketing".');
+  baris.push("<pilihan>\nYa, simpan semua | ya\nPerbaiki\nBatal\n</pilihan>");
+  return baris.join("\n");
+}
+
+/**
+ * kartuIni      = kartu pos yang sudah dibuat di balasan yang sama → panggilan berikutnya MENAMBAH ke situ.
+ * kartuMenunggu = kartu dari balasan sebelumnya yang belum dijawab → dasar untuk "koreksi".
+ */
 export async function handleUsulkanPos(
   input: any,
-  sudahAdaKartu: boolean
+  konteks: { adaKartuLain: boolean; kartuIni: PendingPosData | null; kartuMenunggu: PendingPosData | null }
 ): Promise<{ signal: Record<string, any>; card: Kartu | null }> {
-  if (sudahAdaKartu) {
-    return { signal: { status: "ditolak", disimpan: false, alasan: "Sudah ada kartu di balasan ini. Satu balasan maksimal satu kartu." }, card: null };
+  const tolak = (alasan: string, status = "ditolak", lain: Record<string, any> = {}) => ({
+    signal: { status, disimpan: false, alasan, ...lain },
+    card: null,
+  });
+  if (konteks.adaKartuLain || (konteks.kartuIni && konteks.kartuIni.aksi !== "simpan")) {
+    return tolak("Sudah ada kartu lain di balasan ini. Satu balasan maksimal satu kartu.");
   }
-  const ganti = input?.ganti_yang_sudah_terisi === true;
-  const rawItem: any[] = Array.isArray(input?.item) ? input.item : [];
+  const rawGrup: any[] = Array.isArray(input?.grup) ? input.grup : [];
   const rawMassal: any[] = Array.isArray(input?.massal) ? input.massal : [];
-  if (rawItem.length === 0 && rawMassal.length === 0) {
-    return { signal: { status: "gagal", disimpan: false, alasan: "Daftar usulan kosong." }, card: null };
-  }
-  if (rawItem.length > MAX_ITEM_PER_KARTU || rawMassal.length > MAX_MASSAL_PER_KARTU) {
-    return {
-      signal: { status: "ditolak", disimpan: false, alasan: `Maksimal ${MAX_ITEM_PER_KARTU} baris dan ${MAX_MASSAL_PER_KARTU} kategori massal per kartu.` },
-      card: null,
-    };
-  }
+  const rawKoreksi: any[] = Array.isArray(input?.koreksi) ? input.koreksi : [];
+  if (rawGrup.length === 0 && rawMassal.length === 0 && rawKoreksi.length === 0) return tolak("Daftar usulan kosong.", "gagal");
 
-  const ditolak: Array<{ id?: string; kategori?: string; alasan: string }> = [];
-
-  // --- per baris ---
-  const ids = Array.from(new Set(rawItem.map((x) => x?.id).filter((x): x is string => typeof x === "string" && UUID_RE.test(x))));
-  const rows = new Map<string, any>();
-  if (ids.length > 0) {
-    const { data, error } = await supabaseAdmin
-      .from("cashflow_entries")
-      .select("id, direction, category, nominal, tanggal, keterangan, kelompok_pengeluaran, pos_pengeluaran")
-      .in("id", ids);
-    if (error) return { signal: { status: "gagal", disimpan: false, alasan: "Gagal membaca data cashflow." }, card: null };
-    for (const r of (data ?? []) as any[]) rows.set(String(r.id), r);
+  let dasar: KartuSimpan | null = konteks.kartuIni?.aksi === "simpan" ? konteks.kartuIni : null;
+  if (!dasar && rawKoreksi.length > 0) {
+    if (konteks.kartuMenunggu?.aksi !== "simpan") return tolak("Tidak ada kartu usulan yang bisa dikoreksi.");
+    dasar = konteks.kartuMenunggu;
   }
-  const item: PosItem[] = [];
-  const sudah = new Set<string>();
-  for (const x of rawItem) {
-    const id = typeof x?.id === "string" ? x.id : "";
-    if (!UUID_RE.test(id)) { ditolak.push({ id, alasan: "id bukan UUID yang valid" }); continue; }
-    if (sudah.has(id)) continue;
-    sudah.add(id);
-    const r = rows.get(id);
-    if (!r) { ditolak.push({ id, alasan: "baris tidak ditemukan" }); continue; }
-    if (r.direction !== "OUT") { ditolak.push({ id, alasan: "bukan uang keluar" }); continue; }
-    if (!needsPos("OUT", r.category)) { ditolak.push({ id, alasan: `kategori ${r.category} bukan biaya (dikecualikan)` }); continue; }
-    if (!isKelompok(x?.kelompok) || !isPosOf(x.kelompok, x?.pos)) {
-      ditolak.push({ id, alasan: "kelompok/pos tidak ada di daftar resmi atau tidak cocok" });
+  const ganti = input?.ganti_yang_sudah_terisi === true || dasar?.ganti === true;
+  let item: PosItem[] = dasar ? dasar.item.map((it) => ({ ...it })) : [];
+  const massal: PosMassal[] = dasar ? [...dasar.massal] : [];
+  const ditolak: Array<{ id?: string; no?: unknown; kategori?: string; alasan: string }> = [];
+
+  // --- koreksi kartu yang menunggu, pakai nomor di daftar ---
+  let dikoreksi = 0;
+  const keluar = new Set<number>();
+  for (const x of rawKoreksi) {
+    const nomor: unknown[] = Array.isArray(x?.no) ? x.no : [x?.no];
+    const buang = x?.keluarkan === true;
+    if (!buang && (!isKelompok(x?.kelompok) || !isPosOf(x.kelompok, x?.pos))) {
+      ditolak.push({ no: nomor, alasan: "kelompok/pos tidak ada di daftar resmi atau tidak cocok" });
       continue;
     }
-    const k: KelompokPengeluaran = x.kelompok;
-    const p: PosPengeluaran = x.pos;
-    const terisi = r.pos_pengeluaran != null;
-    if (terisi && r.kelompok_pengeluaran === k && r.pos_pengeluaran === p) { ditolak.push({ id, alasan: "isiannya sudah sama" }); continue; }
-    if (terisi && !ganti) {
-      ditolak.push({ id, alasan: `sudah terisi (${posLabel(r.kelompok_pengeluaran, r.pos_pengeluaran) ?? r.pos_pengeluaran}) — tidak ditimpa` });
-      continue;
+    for (const no of nomor) {
+      const it = typeof no === "number" && Number.isInteger(no) ? item[no - 1] : undefined;
+      if (!it) { ditolak.push({ no, alasan: "nomor tidak ada di kartu" }); continue; }
+      if (buang) keluar.add((no as number) - 1);
+      else {
+        it.kelompok = x.kelompok;
+        it.pos = x.pos;
+        it.alasan = bersih(x?.alasan, 160) || "Koreksi Admin";
+      }
+      dikoreksi++;
     }
-    item.push({
-      id,
-      kelompok: k,
-      pos: p,
-      alasan: bersih(x?.alasan, 160),
-      ringkas: `${tgl(r.tanggal)} · ${rupiah(r.nominal)} · ${bersih(r.keterangan, 60) || labelKategori(String(r.category))}`,
-      kelompok_lama: r.kelompok_pengeluaran ?? null,
-      pos_lama: r.pos_pengeluaran ?? null,
-    });
+  }
+  item = item.filter((_, i) => !keluar.has(i));
+
+  // --- baris baru, dikelompokkan per pos ---
+  let tidakMuat = 0;
+  if (rawGrup.length > 0) {
+    const rows = await muatUangKeluar(ganti);
+    if (!rows) return tolak("Gagal membaca data cashflow.", "gagal");
+    const cari = new Map<string, any>(); // id lengkap & id pendek → baris; null = id pendek dipakai 2 baris
+    for (const r of rows) {
+      const id = String(r.id).toLowerCase();
+      cari.set(id, r);
+      const pendek = id.slice(0, 8);
+      cari.set(pendek, cari.has(pendek) ? null : r);
+    }
+    const sudah = new Set(item.map((it) => it.id));
+    for (const g of rawGrup) {
+      const ids: string[] = (Array.isArray(g?.id) ? g.id.join(" ") : String(g?.id ?? "")).toLowerCase().split(/[\s,]+/).filter(Boolean);
+      if (!isKelompok(g?.kelompok) || !isPosOf(g.kelompok, g?.pos)) {
+        ditolak.push({ alasan: `${ids.length} baris: kelompok/pos ${bersih(String(g?.pos ?? ""), 40)} tidak ada di daftar resmi atau tidak cocok` });
+        continue;
+      }
+      const k: KelompokPengeluaran = g.kelompok;
+      const p: PosPengeluaran = g.pos;
+      for (const id of ids) {
+        if (!UUID_RE.test(id) && !ID_PENDEK_RE.test(id)) { ditolak.push({ id: id.slice(0, 40), alasan: "id tidak valid" }); continue; }
+        const r = cari.get(id);
+        if (r === null) { ditolak.push({ id, alasan: "id pendek ini dipakai 2 baris — tulis id lengkapnya" }); continue; }
+        if (!r) { ditolak.push({ id, alasan: ganti ? "tidak ditemukan di uang keluar" : "tidak ditemukan, bukan uang keluar, atau sudah terisi" }); continue; }
+        if (sudah.has(String(r.id))) continue;
+        if (!needsPos("OUT", r.category)) { ditolak.push({ id, alasan: `kategori ${r.category} bukan biaya (dikecualikan)` }); continue; }
+        if (r.kelompok_pengeluaran === k && r.pos_pengeluaran === p) { ditolak.push({ id, alasan: "isiannya sudah sama" }); continue; }
+        if (item.length >= MAX_ITEM_PER_KARTU) { tidakMuat++; continue; }
+        sudah.add(String(r.id));
+        item.push({
+          id: String(r.id),
+          kelompok: k,
+          pos: p,
+          alasan: bersih(g?.alasan, 160),
+          ringkas: `${tgl(r.tanggal)} · ${rupiah(r.nominal)} · ${bersih(r.keterangan, 60) || labelKategori(String(r.category))}`,
+          nominal: Number(r.nominal) || 0,
+          kelompok_lama: r.kelompok_pengeluaran ?? null,
+          pos_lama: r.pos_pengeluaran ?? null,
+        });
+      }
+    }
   }
 
   // --- massal per kategori (hanya baris yang masih kosong) ---
-  const massal: PosMassal[] = [];
-  const katSudah = new Set<string>();
   for (const x of rawMassal) {
     const kategori = typeof x?.kategori === "string" ? x.kategori.trim().toUpperCase() : "";
-    if (!kategori || katSudah.has(kategori)) continue;
-    katSudah.add(kategori);
+    if (!kategori || massal.some((m) => m.kategori === kategori)) continue;
+    if (massal.length >= MAX_MASSAL_PER_KARTU) { ditolak.push({ kategori, alasan: `maksimal ${MAX_MASSAL_PER_KARTU} kategori massal per kartu` }); continue; }
     if (!needsPos("OUT", kategori)) { ditolak.push({ kategori, alasan: "kategori bukan biaya (dikecualikan)" }); continue; }
     if (!isKelompok(x?.kelompok) || !isPosOf(x.kelompok, x?.pos)) {
       ditolak.push({ kategori, alasan: "kelompok/pos tidak ada di daftar resmi atau tidak cocok" });
@@ -307,42 +389,30 @@ export async function handleUsulkanPos(
     massal.push({ kategori, kelompok: x.kelompok, pos: x.pos, alasan: bersih(x?.alasan, 160), jumlah: count });
   }
 
-  if (item.length === 0 && massal.length === 0) {
-    return { signal: { status: "ditolak", disimpan: false, alasan: "Tidak ada usulan yang lolos validasi.", ditolak }, card: null };
+  const info = {
+    ...(ditolak.length > 0 ? { jumlah_ditolak: ditolak.length, ditolak: ditolak.slice(0, 20) } : {}),
+    ...(tidakMuat > 0 ? { tidak_muat: tidakMuat } : {}),
+  };
+  if (item.length === 0 && massal.length === 0) return tolak("Tidak ada usulan yang lolos validasi.", "ditolak", info);
+  if (rawKoreksi.length > 0 && dikoreksi === 0 && rawGrup.length === 0 && rawMassal.length === 0) {
+    return tolak("Tidak ada koreksi yang bisa diterapkan. Kartu lama tidak berubah.", "ditolak", info);
   }
 
-  // --- kartu baku dari KODE ---
-  const baris: string[] = ["📋 **Usulan Kelompok / Pos uang keluar** (belum disimpan)"];
-  if (item.length > 0) {
-    baris.push("");
-    item.forEach((it, i) => {
-      const lama = it.pos_lama ? ` _(ganti dari ${posLabel(it.kelompok_lama, it.pos_lama) ?? it.pos_lama})_` : "";
-      baris.push(`${i + 1}. ${it.ringkas}\n   → **${posLabel(it.kelompok, it.pos)}**${lama}${it.alasan ? ` — ${it.alasan}` : ""}`);
-    });
-  }
-  if (massal.length > 0) {
-    baris.push("", "**Per kategori** (semua baris yang masih kosong):");
-    for (const m of massal) {
-      baris.push(`• ${labelKategori(m.kategori)} (±${m.jumlah} baris) → **${posLabel(m.kelompok, m.pos)}**${m.alasan ? ` — ${m.alasan}` : ""}`);
-    }
-  }
-  const totalPerkiraan = item.length + massal.reduce((s, m) => s + m.jumlah, 0);
-  baris.push(
-    "",
-    `Total ±${totalPerkiraan} baris. Yang diisi hanya Kelompok/Pos — nominal, tanggal, keterangan, dan data lain tidak diubah.`,
-    "<pilihan>\nYa, simpan semua | ya\nPerbaiki\nBatal\n</pilihan>"
-  );
   const pending: PendingPosData = { aksi: "simpan", item, massal, ganti };
   return {
     signal: {
       status: "menunggu_konfirmasi",
       disimpan: false,
-      jumlah_baris: item.length,
+      jumlah_baris_di_kartu: item.length,
+      sisa_muat: MAX_ITEM_PER_KARTU - item.length,
+      ...(dikoreksi > 0 ? { dikoreksi } : {}),
       kategori_massal: massal.map((m) => ({ kategori: m.kategori, perkiraan_baris: m.jumlah })),
-      ditolak,
-      catatan: "Kartu ditampilkan sistem di bawah jawabanmu — jangan tulis ulang daftarnya. Data baru disimpan setelah penanya ketik 'ya'.",
+      ...info,
+      catatan:
+        "Kartu + daftar lengkapnya ditampilkan sistem di bawah jawabanmu — jangan tulis ulang. Panggil alat ini lagi di balasan yang sama " +
+        "untuk MENAMBAH ke kartu ini selama masih muat. Data baru disimpan setelah penanya ketik 'ya'.",
     },
-    card: { text: baris.join("\n"), meta: { pending_pos: pending } },
+    card: { text: teksKartu(item, massal), meta: { pending_pos: pending } },
   };
 }
 
@@ -418,50 +488,70 @@ async function simpanPos(d: Extract<PendingPosData, { aksi: "simpan" }>, actor: 
   const logs: Record<string, any>[] = [];
   let tersimpan = 0;
   let gagal = 0;
-  const dilewati: string[] = [];
+  const dilewati = new Map<string, number>(); // alasan → jumlah baris
+  const lewati = (alasan: string, n = 1) => dilewati.set(alasan, (dilewati.get(alasan) ?? 0) + n);
+  const itemTersimpan: Array<Pick<PosItem, "kelompok" | "pos" | "ringkas">> = [];
 
   // --- per baris: cek ulang kondisi TERKINI, tulis dengan pengaman nilai lama ---
   if (d.item.length > 0) {
-    const { data } = await supabaseAdmin
-      .from("cashflow_entries")
-      .select("id, direction, category, kelompok_pengeluaran, pos_pengeluaran")
-      .in("id", d.item.map((it) => it.id));
-    const kini = new Map<string, any>(((data ?? []) as any[]).map((r) => [String(r.id), r]));
-    for (const [i, it] of d.item.entries()) {
-      const r = kini.get(it.id);
-      const no = `no. ${i + 1}`;
-      if (!r || r.direction !== "OUT" || !needsPos("OUT", r.category)) { dilewati.push(`${no} (baris berubah/tidak ditemukan)`); continue; }
-      if (!isKelompok(it.kelompok) || !isPosOf(it.kelompok, it.pos)) { dilewati.push(`${no} (pos tidak valid)`); continue; }
-      const posLama: string | null = r.pos_pengeluaran ?? null;
-      if (posLama !== null && !d.ganti) { dilewati.push(`${no} (sudah diisi orang lain)`); continue; }
-      let q = supabaseAdmin
+    const kini = new Map<string, any>();
+    for (const part of chunk(d.item, ID_PER_QUERY)) {
+      const { data, error } = await supabaseAdmin
         .from("cashflow_entries")
-        .update({
-          kelompok_pengeluaran: it.kelompok,
-          pos_pengeluaran: it.pos,
-          pos_diisi_oleh: "MIRA",
-          pos_dikonfirmasi_oleh: actor.id,
-          pos_diisi_at: now,
-          pos_alasan: it.alasan || null,
-        })
-        .eq("id", it.id)
-        .eq("direction", "OUT");
-      q = posLama === null ? q.is("pos_pengeluaran", null) : q.eq("pos_pengeluaran", posLama);
-      const { data: up, error } = await q.select("id");
-      if (error) { gagal++; continue; }
-      if (!Array.isArray(up) || up.length === 0) { dilewati.push(`${no} (berubah saat disimpan)`); continue; }
-      tersimpan++;
-      logs.push({
-        cashflow_id: it.id,
-        kelompok_lama: r.kelompok_pengeluaran ?? null,
-        pos_lama: posLama,
-        kelompok_baru: it.kelompok,
-        pos_baru: it.pos,
-        sumber: "MIRA",
-        alasan: it.alasan || null,
-        batch_id: batchId,
-        dikonfirmasi_oleh: actor.id,
-      });
+        .select("id, direction, category, kelompok_pengeluaran, pos_pengeluaran")
+        .in("id", part.map((it) => it.id));
+      if (error) throw new Error(`gagal membaca baris terkini: ${error.message}`); // belum ada yang ditulis
+      for (const r of (data ?? []) as any[]) kini.set(String(r.id), r);
+    }
+    // Baris dengan isian, alasan, dan nilai lama yang sama ditulis borongan.
+    const grup = new Map<string, Array<{ it: PosItem; kelompokLama: string | null; posLama: string | null }>>();
+    for (const it of d.item) {
+      const r = kini.get(it.id);
+      if (!r || r.direction !== "OUT" || !needsPos("OUT", r.category)) { lewati("berubah/tidak ditemukan"); continue; }
+      if (!isKelompok(it.kelompok) || !isPosOf(it.kelompok, it.pos)) { lewati("pos tidak valid"); continue; }
+      const posLama: string | null = r.pos_pengeluaran ?? null;
+      if (posLama !== null && !d.ganti) { lewati("sudah diisi orang lain"); continue; }
+      const key = JSON.stringify([it.kelompok, it.pos, it.alasan, posLama]);
+      if (!grup.has(key)) grup.set(key, []);
+      grup.get(key)!.push({ it, kelompokLama: r.kelompok_pengeluaran ?? null, posLama });
+    }
+    for (const anggota of grup.values()) {
+      const { it: g0, posLama } = anggota[0];
+      for (const part of chunk(anggota, ID_PER_QUERY)) {
+        let q = supabaseAdmin
+          .from("cashflow_entries")
+          .update({
+            kelompok_pengeluaran: g0.kelompok,
+            pos_pengeluaran: g0.pos,
+            pos_diisi_oleh: "MIRA",
+            pos_dikonfirmasi_oleh: actor.id,
+            pos_diisi_at: now,
+            pos_alasan: g0.alasan || null,
+          })
+          .in("id", part.map((a) => a.it.id))
+          .eq("direction", "OUT");
+        q = posLama === null ? q.is("pos_pengeluaran", null) : q.eq("pos_pengeluaran", posLama);
+        const { data: up, error } = await q.select("id");
+        if (error) { gagal += part.length; continue; }
+        const masuk = new Set(((up ?? []) as any[]).map((r) => String(r.id)));
+        if (masuk.size < part.length) lewati("berubah saat disimpan", part.length - masuk.size);
+        for (const a of part) {
+          if (!masuk.has(a.it.id)) continue;
+          tersimpan++;
+          itemTersimpan.push({ kelompok: a.it.kelompok, pos: a.it.pos, ringkas: a.it.ringkas });
+          logs.push({
+            cashflow_id: a.it.id,
+            kelompok_lama: a.kelompokLama,
+            pos_lama: a.posLama,
+            kelompok_baru: a.it.kelompok,
+            pos_baru: a.it.pos,
+            sumber: "MIRA",
+            alasan: a.it.alasan || null,
+            batch_id: batchId,
+            dikonfirmasi_oleh: actor.id,
+          });
+        }
+      }
     }
   }
 
@@ -488,7 +578,7 @@ async function simpanPos(d: Extract<PendingPosData, { aksi: "simpan" }>, actor: 
     }
     let n = 0;
     let g = 0;
-    for (const part of chunk(ids, 200)) {
+    for (const part of chunk(ids, ID_PER_QUERY)) {
       const { data: up, error } = await supabaseAdmin
         .from("cashflow_entries")
         .update({
@@ -531,13 +621,14 @@ async function simpanPos(d: Extract<PendingPosData, { aksi: "simpan" }>, actor: 
   if (tersimpan > 0) out.push(`✅ Tersimpan: **${tersimpan} baris** diisi Kelompok/Pos (batch \`${batchId.slice(0, 8)}\`).`);
   else out.push("⚠️ Tidak ada baris yang tersimpan.");
   if (hasilMassal.length > 0) out.push("Per kategori: " + hasilMassal.join("; ") + ".");
-  if (dilewati.length > 0) out.push(`Dilewati ${dilewati.length}: ${dilewati.join(", ")}.`);
+  const jumlahDilewati = Array.from(dilewati.values()).reduce((a, b) => a + b, 0);
+  if (jumlahDilewati > 0) out.push(`Dilewati ${jumlahDilewati} baris: ${Array.from(dilewati, ([a, n]) => `${n} ${a}`).join(", ")}.`);
   if (gagal > 0) out.push(`❌ Gagal ${gagal} baris karena kendala sistem — belum tersimpan.`);
   if (tersimpan > 0 && !logOk) out.push("⚠️ Catatan log gagal ditulis, jadi batch ini TIDAK bisa dibatalkan otomatis.");
   else if (tersimpan > 0) out.push("Kalau ada yang salah, bilang saja \"batalkan pengisian tadi\".");
   return {
     text: out.join("\n"),
-    meta: { pos_result: { aksi: "simpan", batch_id: tersimpan > 0 ? batchId : null, tersimpan, gagal, dilewati: dilewati.length, log_ok: logOk } },
+    meta: { pos_result: { aksi: "simpan", batch_id: tersimpan > 0 ? batchId : null, tersimpan, gagal, dilewati: jumlahDilewati, log_ok: logOk, item: itemTersimpan } },
   };
 }
 
@@ -573,7 +664,7 @@ async function batalkanPos(d: Extract<PendingPosData, { aksi: "batalkan" }>, _ac
   for (const items of grup.values()) {
     const g0 = items[0];
     const lamaKosong = g0.pos_lama == null;
-    for (const part of chunk(items, 200)) {
+    for (const part of chunk(items, ID_PER_QUERY)) {
       const { data: up, error } = await supabaseAdmin
         .from("cashflow_entries")
         .update({
@@ -595,7 +686,7 @@ async function batalkanPos(d: Extract<PendingPosData, { aksi: "batalkan" }>, _ac
       for (const l of part) if (balik.has(String(l.cashflow_id))) logSelesai.push(String(l.id));
     }
   }
-  for (const part of chunk(logSelesai, 500)) {
+  for (const part of chunk(logSelesai, ID_PER_QUERY)) {
     const { error } = await supabaseAdmin.from("cashflow_pos_log").update({ dibatalkan_at: now }).in("id", part);
     if (error) console.error("[mira.pos] gagal tandai log batal:", error.message);
   }
@@ -620,4 +711,4 @@ export async function eksekusiKartuPos(d: PendingPosData, actor: Aktor): Promise
 export const DAFTAR_POS_UNTUK_ALAT =
   (Object.keys(POS_BY_KELOMPOK) as KelompokPengeluaran[])
     .map((k) => `${k} (${KELOMPOK_PENGELUARAN[k]}): ${Object.entries(POS_BY_KELOMPOK[k]).map(([c, l]) => `${c}=${l}`).join(", ")}`)
-    .join(" | ");
+  .join(" | ");
