@@ -111,7 +111,7 @@ async function cariDiWeb(pertanyaan: string): Promise<{ isi: any[]; jumlahCari: 
 function alasanError(e: any): string {
   const msg = String(e?.message ?? e);
   if (/web.?search/i.test(msg) && /not enabled|disabled/i.test(msg)) {
-    return "Pencarian web sedang dimatikan di Claude Console. Programmer perlu mengaktifkannya dulu.";
+    return "Pencarian web sedang tidak aktif di DeepSeek. Programmer perlu mengeceknya dulu.";
   }
   if (/timed? ?out|timeout/i.test(msg)) return "Pencarian terlalu lama dan dihentikan.";
   return "Pencarian sedang bermasalah di sisi sistem.";
